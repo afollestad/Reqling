@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/afollestad/Reqling/releases/latest/download/Reqling.app.zip">
-    <img src=".github/download-macos.svg?v=240x42" alt="Download Reqling for macOS (latest release)" width="240" height="42">
+    <img src=".github/download-macos-github.svg" alt="Download Reqling for macOS (latest release)" width="280" height="48">
   </a>
 </p>
 
