@@ -10,24 +10,6 @@ import NIOWebSocket
 /// is not UTF-8, or a close code a server may not send closes it with 1002 or 1007, and the run ends in a `violation`.
 /// What arrived before stays reported.
 struct WebSocketSession: Sendable {
-    enum Input: Sendable {
-        case frame(WebSocketFrame)
-        case inboundEnded((any Error)?)
-        case command(WebSocketCommand)
-        /// From the keepalive timer `generation` started, so a tick queued just before a change is ignored.
-        case keepaliveTick(generation: Int)
-        case closeTimeout
-        /// A frame handed to the channel went out, or no longer can.
-        case settled(Outgoing?, wasWritten: Bool)
-    }
-
-    /// What a frame was, reported once it has gone out.
-    enum Outgoing: Sendable {
-        case message(index: Int)
-        case ping(id: UInt64)
-        case close(code: UInt16?, reason: String)
-    }
-
     let channel: NIOAsyncChannel<WebSocketFrame, WebSocketFrame>
     /// The channel under `channel`, closed directly when the server never finishes the close handshake.
     let underlying: any Channel
@@ -45,15 +27,9 @@ struct WebSocketSession: Sendable {
         do {
             return try await channel.executeThenClose { inbound, _ in
                 await withTaskGroup(of: Void.self) { group -> WebSocketEnd in
+                    let (handled, frameHandled) = AsyncStream.makeStream(of: Void.self)
                     group.addTask {
-                        do {
-                            for try await frame in inbound {
-                                feed.yield(.frame(frame))
-                            }
-                            feed.yield(.inboundEnded(nil))
-                        } catch {
-                            feed.yield(.inboundEnded(error))
-                        }
+                        await Self.forward(inbound, to: feed, awaiting: handled)
                     }
                     group.addTask {
                         for await command in outbox.commands {
@@ -72,6 +48,9 @@ struct WebSocketSession: Sendable {
                                 }
                             }
                         })
+                        if case .frame = input {
+                            frameHandled.yield()
+                        }
                         if let finished = loop.finished {
                             end = finished
                             break
@@ -108,6 +87,9 @@ private struct Loop {
     var serverClosedFirst = false
     var violation: (code: UInt16, message: String)?
     var dropped: String?
+    /// A pong hasn't gone out yet, and the newest ping since, which gets the next one.
+    var isPongQueued = false
+    var unansweredPing: [UInt8]?
     var outstandingPings: [UInt64: Date] = [:]
     var nextPingID: UInt64 = 1
     /// The keepalive ping waiting for any sign of life, which ends the connection when the next tick finds it waiting.
@@ -191,6 +173,11 @@ private struct Loop {
                 trafficSinceTick = true
             }
             session.sink.control(.pingSent(id: id))
+        case .pong:
+            isPongQueued = false
+            if let unansweredPing {
+                answer(ping: unansweredPing)
+            }
         case .close(let code, let reason):
             closeWentOut = true
             session.sink.control(.closeSent(code: code, reason: reason))
@@ -278,9 +265,7 @@ private struct Loop {
             session.sink.received(.binary, bytes)
         case .ping:
             session.sink.control(.serverPinged)
-            if sentClose == nil {
-                write(Self.frame(.pong, bytes))
-            }
+            answer(ping: bytes)
         case .pong:
             pong(bytes)
         case .connectionClose:
@@ -295,6 +280,21 @@ private struct Loop {
         let id = nextPingID
         nextPingID += 1
         write(Self.frame(.ping, Self.payload(for: id)), reporting: .ping(id: id))
+    }
+
+    /// Answers only the newest ping while an earlier answer waits to go out, as RFC 6455 §5.5.3 allows: a server that
+    /// pings without reading would queue pongs without end.
+    private mutating func answer(ping bytes: [UInt8]) {
+        guard !isPongQueued else {
+            unansweredPing = bytes
+            return
+        }
+        unansweredPing = nil
+        guard sentClose == nil else {
+            return
+        }
+        isPongQueued = true
+        write(Self.frame(.pong, bytes), reporting: .pong)
     }
 
     private mutating func pong(_ bytes: [UInt8]) {

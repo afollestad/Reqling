@@ -44,8 +44,8 @@ struct WebSocketExecutor: Sendable {
     }
 
     /// Opens `request` and runs it to the end. `onEvent` gets the events in order, one at a time, and has had them all
-    /// by the time this returns, except those `WebSocketEvent.omitted` counts. `outbox` is read once the connection
-    /// opens, so commands queued before then go out first.
+    /// by the time this returns, except those `WebSocketEvent.omitted` counts, and pings and unasked pongs a newer one
+    /// replaced. `outbox` is read once the connection opens, so commands queued before then go out first.
     func execute(
         _ request: WebSocketConnectRequest,
         outbox: WebSocketOutbox,

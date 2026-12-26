@@ -103,7 +103,8 @@ enum WebSocketControlEvent: Hashable, Sendable {
     /// A pong to our ping `id` after `roundTrip` seconds, or with both `nil`, one we never asked for (a one-way
     /// heartbeat the protocol allows).
     case pong(id: UInt64?, roundTrip: TimeInterval?)
-    /// The server pinged. Our pong may still be waiting behind other frames, or never go out while closing.
+    /// The server pinged. Our pong may still be waiting behind other frames, or never go out: while closing, or once
+    /// a newer ping replaced this one.
     case serverPinged
     /// `code` is `nil` for a close frame that carried none (1005, No Status): ours echoing such a frame, or the server's.
     case closeSent(code: UInt16?, reason: String)

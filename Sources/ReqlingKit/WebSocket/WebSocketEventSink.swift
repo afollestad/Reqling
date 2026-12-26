@@ -1,6 +1,7 @@
 import Foundation
 
-/// Where a connection's events go: messages bounded by `LiveEventBuffer`'s budget, everything else always kept.
+/// Where a connection's events go: messages bounded by `LiveEventBuffer`'s budget, everything else always kept, but for
+/// what a server can send without end, of which only the latest waits.
 struct WebSocketEventSink: Sendable {
     let buffer: LiveEventBuffer<WebSocketEvent>
     let now: @Sendable () -> Date
@@ -16,6 +17,14 @@ struct WebSocketEventSink: Sendable {
     }
 
     func control(_ event: WebSocketControlEvent) {
-        buffer.appendControl(.control(event, timestamp: now()))
+        let queued = WebSocketEvent.control(event, timestamp: now())
+        switch event {
+        case .serverPinged:
+            buffer.appendControl(queued) { if case .control(.serverPinged, _) = $0 { true } else { false } }
+        case .pong(id: nil, _):
+            buffer.appendControl(queued) { if case .control(.pong(id: nil, _), _) = $0 { true } else { false } }
+        default:
+            buffer.appendControl(queued)
+        }
     }
 }

@@ -138,6 +138,11 @@ final class TestWebSocketServer: Sendable {
         try await done.futureResult.get()
     }
 
+    /// Reads whatever comes on the newest connection, one `Behavior.reads` left unread.
+    func startReading() async throws {
+        try await latest().setOption(.autoRead, value: true).get()
+    }
+
     /// Ends the newest connection's TCP without a close frame.
     func disconnect() async throws {
         try await latest().close()
