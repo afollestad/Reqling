@@ -67,6 +67,19 @@ final class WorkspaceStateStoreTests: XCTestCase {
         XCTAssertNil(store.state.projects[project.description])
     }
 
+    /// Deleting a project leaves a file outside its folder, where another project can point a request body at it.
+    func testAForgottenProjectsCertificateFilesStayMarked() throws {
+        let directory = try TemporaryDirectory()
+        defer { directory.remove() }
+        let store = WorkspaceStateStore(fileURL: directory.file("workspace.json"))
+        for keepsLocalPaths in [true, false] {
+            let project = ProjectID()
+            store.markIdentityFiles(["/certs/\(project).pem"], in: project)
+            store.forgetProject(project, keepingLocalPaths: keepsLocalPaths)
+            XCTAssertTrue(store.identityFiles.contains("/certs/\(project).pem"))
+        }
+    }
+
     /// Project files hold only the entry, so anyone who edits one can state another project's ID, or point it elsewhere.
     func testAKeychainIdentityIsOnlyForTheProjectAndHostItWasChosenFor() throws {
         let directory = try TemporaryDirectory()

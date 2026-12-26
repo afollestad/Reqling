@@ -149,10 +149,10 @@ extension WorkspaceStateStore {
         }
     }
 
-    /// The resolved paths of `project`'s files ever used for a client certificate or key
-    /// (`ProjectWorkspaceState.identityFiles`).
-    public func identityFiles(in project: ProjectID) -> Set<String> {
-        projectState(project).identityFiles
+    /// The resolved paths of every project's files ever used for a client certificate or key
+    /// (`ProjectWorkspaceState.identityFiles`): another project in the same repository reaches them too.
+    public var identityFiles: Set<String> {
+        state.projects.values.reduce(into: []) { $0.formUnion($1.identityFiles) }
     }
 
     /// Marks `paths`, resolved, as client certificate or key files for good.

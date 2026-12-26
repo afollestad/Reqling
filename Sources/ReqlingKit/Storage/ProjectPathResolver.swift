@@ -7,8 +7,8 @@ public struct ProjectPathResolver: Sendable {
     /// The slots each file the person chose on this Mac was chosen for: a this-Mac-only reference, or a shared path
     /// outside the project's folder and repository (`WorkspaceStateStore.choices(in:)`). Each resolves only there.
     public let choices: [ProjectPathReference: Set<ProjectPathSlot>]
-    /// Resolved paths of files used for a client certificate or key, which only `identityData(for:in:)` reads
-    /// (`ProjectWorkspaceState.identityFiles`).
+    /// Resolved paths of files used for a client certificate or key in any project (`WorkspaceStateStore.identityFiles`);
+    /// see `url(for:in:)`.
     public let identityFiles: Set<String>
     /// The folder no repository at or above may widen a project's shared location to; see `sharesLocation`.
     let homeDirectory: URL
@@ -49,7 +49,7 @@ public struct ProjectPathResolver: Sendable {
             projectRoot: projectRoot,
             localPaths: workspace.localPaths(in: project),
             choices: workspace.choices(in: project),
-            identityFiles: workspace.identityFiles(in: project)
+            identityFiles: workspace.identityFiles
         )
     }
 
@@ -60,9 +60,11 @@ public struct ProjectPathResolver: Sendable {
     /// leads out, or the reference to a file the person chose for another request, would have a request read and send
     /// a file the person never chose for it. A shared path that leaves counts as missing unless the person chose it on
     /// this Mac, and any choice made here counts only in the slot it was made for (`choices`). A file chosen for a
-    /// client certificate or key is read only as one (`identityData(for:in:)`), even in a slot it was also chosen for.
+    /// client certificate or key is read only as one (`identityData(for:in:)`), even in a slot it was also chosen for,
+    /// except as a CA certificate, as a self-signed one can be both: that's never sent.
     public func url(for reference: ProjectPathReference, in slot: ProjectPathSlot) -> URL? {
-        guard let url = identityFileURL(for: reference, in: slot), !identityFiles.contains(Self.canonicalPath(of: url)) else {
+        guard let url = identityFileURL(for: reference, in: slot),
+              slot == .caCertificates || !identityFiles.contains(Self.canonicalPath(of: url)) else {
             return nil
         }
         return url

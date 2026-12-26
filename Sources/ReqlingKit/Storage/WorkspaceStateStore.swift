@@ -194,16 +194,18 @@ public final class WorkspaceStateStore {
 
     /// Drops what this Mac remembers about a project. Removing it from Reqling keeps its local paths and Keychain
     /// identities, so adding the folder back still finds what was chosen for it; deleting it passes
-    /// `keepingLocalPaths: false`.
+    /// `keepingLocalPaths: false`. Its certificate files stay marked either way, since one outside its folder is still
+    /// there, where other projects can reach it.
     public func forgetProject(_ id: ProjectID, keepingLocalPaths: Bool = true) {
         update { state in
             var kept = ProjectWorkspaceState()
-            if keepingLocalPaths, let current = state.projects[id.description] {
+            let current = state.projects[id.description]
+            kept.identityFiles = current?.identityFiles ?? []
+            if keepingLocalPaths, let current {
                 kept.localPaths = current.localPaths
                 kept.localPathSlots = current.localPathSlots
                 kept.chosenOutsidePaths = current.chosenOutsidePaths
                 kept.chosenOutsideSlots = current.chosenOutsideSlots
-                kept.identityFiles = current.identityFiles
                 kept.keychainIdentities = current.keychainIdentities
             }
             state.projects[id.description] = kept == ProjectWorkspaceState() ? nil : kept

@@ -39,7 +39,8 @@ public struct ProjectLifecycle {
         workspace.forgetProject(id)
     }
 
-    /// Moves the folder to the Trash and forgets everything this Mac kept for the project.
+    /// Moves the folder to the Trash and forgets what this Mac kept for the project, but not which files are its
+    /// certificates (`WorkspaceStateStore.forgetProject`).
     public func deleteProject(_ id: ProjectID) throws {
         try library.deleteProject(id)
         runner.forget(id)

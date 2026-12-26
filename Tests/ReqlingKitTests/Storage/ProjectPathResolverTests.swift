@@ -125,6 +125,26 @@ final class ProjectPathResolverTests: XCTestCase {
         }
     }
 
+    /// Projects in one repository reach each other's files.
+    @MainActor
+    func testAnotherProjectsClientCertificateFileCantBeSent() throws {
+        try folder(".git")
+        try folder("certs")
+        try Data("identity".utf8).write(to: root.appendingPathComponent("certs/client.pem"))
+        let workspace = WorkspaceStateStore(fileURL: root.appendingPathComponent("workspace.json"))
+        let owner = ProjectID()
+        let certificate = PlacedPathReference(.relative("../certs/client.pem"), in: .clientCertificate(CertificateEntryID()))
+        let owners = ProjectPathResolver(projectRoot: try folder("Owner.reqling"), workspace: workspace, project: owner)
+        let other = try folder("Other.reqling")
+
+        XCTAssertNotNil(ProjectPathResolver(projectRoot: other, workspace: workspace, project: ProjectID()).url(for: certificate.reference, in: body))
+        workspace.markIdentityFiles(owners.resolvedPaths(of: [certificate]), in: owner)
+        let resolver = ProjectPathResolver(projectRoot: other, workspace: workspace, project: ProjectID())
+
+        XCTAssertNil(resolver.url(for: certificate.reference, in: body))
+        XCTAssertNotNil(resolver.url(for: certificate.reference, in: .caCertificates), "A self-signed one can also be trusted")
+    }
+
     /// A this-Mac path may point anywhere, but only from the field it was chosen for: another Mac or a repository can
     /// move its reference, never choose it again.
     func testAThisMacPathResolvesOnlyInTheFieldItWasChosenFor() throws {
