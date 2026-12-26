@@ -107,6 +107,10 @@ enum GraphQLLexer {
         return tokens
     }
 
+    static func isName(_ text: String) -> Bool {
+        text.utf16.first.map(isNameStart) == true && text.utf16.allSatisfy(isNameContinue)
+    }
+
     private static func tokenText(_ kind: GraphQLToken.Kind, range: NSRange, in units: [UInt16]) -> String {
         switch kind {
         case .name, .punctuator, .spread, .number:

@@ -26,12 +26,38 @@ extension GraphQLTypeSystem {
     }
 
     /// Choices for validation. `assumesUnknownRepeatable` prints a directive whose repeatability the server did not
-    /// report as repeatable, so using it twice is never flagged by mistake. `dropsDefaults` leaves default values out,
-    /// for a server whose defaults are not valid GraphQL literals; arguments that had one become nullable, so leaving
-    /// them out stays valid.
+    /// report as repeatable, so using it twice is never flagged by mistake.
+    ///
+    /// `standsInForDefaults` replaces each default with a plain one of its type, since checking a query takes only
+    /// knowing that there is one, and GraphQLSwift can hang or overflow the stack working out what a server sends. An
+    /// argument no plain one fits becomes nullable, so leaving it out stays valid.
+    ///
+    /// `leavesOutDescriptions` because checking doesn't need them, and GraphQLSwift reads one of many lines slowly
+    /// enough to hang.
     struct SDLStyle {
+        static let forChecking = SDLStyle(assumesUnknownRepeatable: true, standsInForDefaults: true, leavesOutDescriptions: true)
+
         var assumesUnknownRepeatable = false
-        var dropsDefaults = false
+        var standsInForDefaults = false
+        var leavesOutDescriptions = false
+    }
+
+    /// A name GraphQL doesn't allow, which could read as anything once printed.
+    var invalidName: String? {
+        var names = Array(rootTypes.values)
+        var inputs: [InputValue] = []
+        for type in types {
+            names.append(type.name)
+            names += type.interfaces + type.possibleTypes + type.enumValues.map(\.name)
+            names += type.fields.map(\.name) + type.fields.map(\.type.namedType)
+            inputs += type.inputFields + type.fields.flatMap(\.args)
+        }
+        for directive in directives {
+            names.append(directive.name)
+            inputs += directive.args
+        }
+        names += inputs.map(\.name) + inputs.map(\.type.namedType)
+        return names.first { !GraphQLLexer.isName($0) }
     }
 
     func sdl(_ style: SDLStyle) -> String {
@@ -42,7 +68,7 @@ extension GraphQLTypeSystem {
                 roots.append("  \(operation.rawValue): \(name)")
             }
         }
-        blocks.append(Self.described(description, indent: "") + "schema {\n" + roots.joined(separator: "\n") + "\n}")
+        blocks.append(described(description, indent: "", style: style) + "schema {\n" + roots.joined(separator: "\n") + "\n}")
         blocks += directives
             .filter { !Self.builtInDirectives.contains($0.name) }
             .compactMap { print($0, style: style) }
@@ -53,7 +79,7 @@ extension GraphQLTypeSystem {
     }
 
     private func print(_ type: NamedType, style: SDLStyle) -> String {
-        let head = Self.described(type.description, indent: "")
+        let head = described(type.description, indent: "", style: style)
         switch type.kind {
         case .scalar:
             let specifiedBy = type.specifiedByURL.map { " @specifiedBy(url: \(Self.quoted($0)))" } ?? ""
@@ -62,7 +88,7 @@ extension GraphQLTypeSystem {
             let keyword = type.kind == .object ? "type" : "interface"
             let implements = type.interfaces.isEmpty ? "" : " implements " + type.interfaces.joined(separator: " & ")
             let fields = type.fields.map { field in
-                Self.described(field.description, indent: "  ") + "  \(field.name)\(Self.arguments(field.args, style: style)): \(field.type)"
+                described(field.description, indent: "  ", style: style) + "  \(field.name)\(arguments(field.args, style: style)): \(field.type)"
                     + Self.deprecated(field.deprecationReason)
             }
             return head + "\(keyword) \(type.name)\(implements)" + Self.body(fields)
@@ -71,11 +97,13 @@ extension GraphQLTypeSystem {
             return head + "union \(type.name)\(members)"
         case .enumeration:
             let values = type.enumValues.map { value in
-                Self.described(value.description, indent: "  ") + "  \(value.name)" + Self.deprecated(value.deprecationReason)
+                described(value.description, indent: "  ", style: style) + "  \(value.name)" + Self.deprecated(value.deprecationReason)
             }
             return head + "enum \(type.name)" + Self.body(values)
         case .inputObject:
-            let fields = type.inputFields.map { Self.described($0.description, indent: "  ") + "  " + Self.inputValue($0, style: style) }
+            let fields = type.inputFields.map { field in
+                described(field.description, indent: "  ", style: style) + "  " + inputValue(field, style: style)
+            }
             return head + "input \(type.name)\(type.isOneOf ? " @oneOf" : "")" + Self.body(fields)
         }
     }
@@ -85,29 +113,50 @@ extension GraphQLTypeSystem {
             return nil
         }
         let repeats = directive.isRepeatable ?? style.assumesUnknownRepeatable
-        return Self.described(directive.description, indent: "")
-            + "directive @\(directive.name)\(Self.arguments(directive.args, style: style))\(repeats ? " repeatable" : "") on "
+        return described(directive.description, indent: "", style: style)
+            + "directive @\(directive.name)\(arguments(directive.args, style: style))\(repeats ? " repeatable" : "") on "
             + directive.locations.map(\.rawValue).joined(separator: " | ")
     }
 
     /// Inline when no argument has a description; one per line otherwise, so each description sits above its argument.
-    private static func arguments(_ args: [InputValue], style: SDLStyle) -> String {
+    private func arguments(_ args: [InputValue], style: SDLStyle) -> String {
         guard !args.isEmpty else {
             return ""
         }
         if args.allSatisfy({ $0.description == nil }) {
             return "(" + args.map { inputValue($0, style: style) }.joined(separator: ", ") + ")"
         }
-        let lines = args.map { described($0.description, indent: "    ") + "    " + inputValue($0, style: style) }
+        let lines = args.map { described($0.description, indent: "    ", style: style) + "    " + inputValue($0, style: style) }
         return "(\n" + lines.joined(separator: "\n") + "\n  )"
     }
 
-    private static func inputValue(_ value: InputValue, style: SDLStyle) -> String {
-        if style.dropsDefaults, value.defaultValue != nil {
-            return "\(value.name): \(value.type.nullable)" + deprecated(value.deprecationReason)
+    private func inputValue(_ value: InputValue, style: SDLStyle) -> String {
+        var type = value.type
+        var defaultValue = value.defaultValue
+        if style.standsInForDefaults, defaultValue != nil {
+            defaultValue = plainValue(of: type)
+            type = defaultValue == nil ? type.nullable : type
         }
-        let defaultValue = value.defaultValue.map { " = \($0)" } ?? ""
-        return "\(value.name): \(value.type)\(defaultValue)" + deprecated(value.deprecationReason)
+        return "\(value.name): \(type)" + (defaultValue.map { " = \($0)" } ?? "") + Self.deprecated(value.deprecationReason)
+    }
+
+    /// A value of `type` that holds no other, or `nil` where there is none to give, as for an input object.
+    private func plainValue(of type: GraphQLTypeRef) -> String? {
+        switch type {
+        case .nonNull(let type): return plainValue(of: type)
+        case .list: return "[]"
+        case .named("String"), .named("ID"): return "\"\""
+        case .named("Boolean"): return "false"
+        case .named("Int"), .named("Float"): return "0"
+        case .named(let name):
+            let type = self.type(named: name)
+            guard type?.kind == .enumeration, let value = type?.enumValues.first?.name else {
+                return type?.kind == .scalar ? "0" : nil
+            }
+            // A server can say an enum has a value named `true`, or one so long that many arguments repeating it would
+            // take gigabytes.
+            return ["true", "false", "null"].contains(value) || value.utf8.count > 100 ? nil : value
+        }
     }
 
     private static func body(_ lines: [String]) -> String {
@@ -123,18 +172,18 @@ extension GraphQLTypeSystem {
 
     /// A description followed by a line break, or nothing. Block strings read best, but their value drops common
     /// indentation and blank first and last lines, so text that has those, or control characters, is quoted instead.
-    static func described(_ description: String?, indent: String) -> String {
-        guard let description else {
+    private func described(_ description: String?, indent: String, style: SDLStyle) -> String {
+        guard let description, !style.leavesOutDescriptions else {
             return ""
         }
-        guard isPrintableAsBlockString(description) else {
-            return indent + quoted(description) + "\n"
+        guard Self.isPrintableAsBlockString(description) else {
+            return indent + Self.quoted(description) + "\n"
         }
         let lines = description
-            .replacingOccurrences(of: tripleQuote, with: "\\" + tripleQuote)
+            .replacingOccurrences(of: Self.tripleQuote, with: "\\" + Self.tripleQuote)
             .split(separator: "\n", omittingEmptySubsequences: false)
             .map { $0.isEmpty ? "" : indent + $0 }
-        return indent + tripleQuote + "\n" + lines.joined(separator: "\n") + "\n" + indent + tripleQuote + "\n"
+        return indent + Self.tripleQuote + "\n" + lines.joined(separator: "\n") + "\n" + indent + Self.tripleQuote + "\n"
     }
 
     private static let tripleQuote = String(repeating: "\"", count: 3)

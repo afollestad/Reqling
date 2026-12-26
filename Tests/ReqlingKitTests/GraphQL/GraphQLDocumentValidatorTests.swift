@@ -1,5 +1,5 @@
 import Foundation
-import ReqlingKit
+@testable import ReqlingKit
 import XCTest
 
 /// Diagnostics for queries against the fixture schema: what GraphQLSwift reports, placed on what the problem names,
@@ -228,19 +228,120 @@ final class GraphQLDocumentValidatorTests: XCTestCase {
         }
     }
 
-    func testDefaultsThatAreNotLiteralsStillLeaveTheRestChecked() {
-        let query = GraphQLTypeSystem.NamedType(name: "Query", kind: .object, fields: [
-            GraphQLTypeSystem.Field(
-                name: "items",
-                args: [GraphQLTypeSystem.InputValue(name: "limit", type: .nonNull(.named("Int")), defaultValue: "ten, roughly")],
-                type: .named("Int")
-            )
-        ])
-        let odd = GraphQLDocumentValidator(typeSystem: GraphQLTypeSystem(rootTypes: [.query: "Query"], types: [query]))
+    /// GraphQLSwift would work out the default of `In.again` from `In`'s fields, and so without end, and compare one an
+    /// enum lacks with each of its values.
+    func testAServersDefaultsAreNeverReadForChecking() {
+        typealias Schema = GraphQLTypeSystem
+        func input(_ name: String, _ type: GraphQLTypeRef, _ defaultValue: String) -> Schema.InputValue {
+            Schema.InputValue(name: name, type: .nonNull(type), defaultValue: defaultValue)
+        }
+        func enumeration(_ name: String, _ values: String...) -> Schema.NamedType {
+            Schema.NamedType(name: name, kind: .enumeration, enumValues: values.map { .init(name: $0) })
+        }
+        let keepingTheirType = [
+            input("list", .list(.named("In")), "[{}]"), input("genre", .named("Genre"), "\"\\u"), input("limit", .named("Int"), "ten, roughly"),
+            input("price", .named("Float"), "{"), input("on", .named("Boolean"), "x"), input("text", .named("String"), "]"),
+            input("id", .named("ID"), "[1"), input("date", .named("Date"), "}"), input("short", .named("Short"), "\"\"")
+        ]
+        let nullable = [
+            input("in", .named("In"), "{}"), input("true", .named("True"), "true"), input("false", .named("False"), "false"),
+            input("null", .named("Null"), "null"), input("long", .named("Long"), "A"), input("lost", .named("Lost"), "1")
+        ]
+        let odd = GraphQLDocumentValidator(typeSystem: Schema(rootTypes: [.query: "Query"], types: [
+            Schema.NamedType(name: "Query", kind: .object, fields: [
+                Schema.Field(name: "a", args: keepingTheirType + nullable, type: .named("Int"))
+            ]),
+            Schema.NamedType(name: "In", kind: .inputObject, enumValues: [.init(name: "A")], inputFields: [input("again", .named("In"), "{}")]),
+            enumeration("Genre", "SCIENCE", "true"), enumeration("True", "true"), enumeration("False", "false"), enumeration("Null", "null"),
+            enumeration("Short", String(repeating: "A", count: 100)), enumeration("Long", String(repeating: "A", count: 101)),
+            Schema.NamedType(name: "Date", kind: .scalar), Schema.NamedType(name: "Lost", kind: .inputObject)
+        ]))
 
-        XCTAssertEqual(odd.diagnostics(for: "{ items }"), [], "the argument still has a default")
-        XCTAssertEqual(odd.diagnostics(for: "{ itemz }").count, 1)
+        XCTAssertEqual(odd.diagnostics(for: "{ a }"), [], "each argument still has a default")
         XCTAssertNil(odd.issue)
+        XCTAssertEqual(odd.diagnostics(for: "{ a(in: {}) }"), [])
+        for (inputs, errors) in [(keepingTheirType, 1), (nullable, 0)] {
+            for input in inputs {
+                XCTAssertEqual(odd.diagnostics(for: "{ a(\(input.name): null) }").count, errors, input.name)
+            }
+        }
+    }
+
+    /// Printed as SDL, such a name could read as anything.
+    func testASchemaWithANameGraphQLDoesntAllowLeavesOnlySyntaxChecked() {
+        typealias Schema = GraphQLTypeSystem
+        func issue(_ types: Schema.NamedType..., directives: [Schema.Directive] = [], query: String = "Query") -> String? {
+            let field = Schema.Field(name: "a", type: .named("Int"))
+            let odd = GraphQLDocumentValidator(typeSystem: Schema(
+                rootTypes: [.query: query],
+                types: [Schema.NamedType(name: "Query", kind: .object, fields: [field])] + types,
+                directives: directives
+            ))
+            XCTAssertEqual(odd.diagnostics(for: "{ nope }").isEmpty, odd.issue != nil)
+            return odd.issue
+        }
+        let bad = "Page<Book>"
+        let int = GraphQLTypeRef.named("Int")
+        let input = Schema.InputValue(name: "a", type: int)
+        let badInputs = [Schema.InputValue(name: bad, type: int), Schema.InputValue(name: "a", type: .list(.named(bad)))]
+
+        var issues = [
+            issue(query: bad),
+            issue(.init(name: bad, kind: .scalar)),
+            issue(.init(name: "A", kind: .object, fields: [.init(name: "a", type: int)], interfaces: [bad])),
+            issue(.init(name: "A", kind: .union, possibleTypes: [bad])),
+            issue(.init(name: "A", kind: .enumeration, enumValues: [.init(name: bad)])),
+            issue(.init(name: "A", kind: .object, fields: [.init(name: bad, type: int)])),
+            issue(.init(name: "A", kind: .object, fields: [.init(name: "a", type: .nonNull(.named(bad)))])),
+            issue(directives: [.init(name: bad, locations: [.field])])
+        ]
+        for value in badInputs {
+            issues.append(issue(.init(name: "A", kind: .inputObject, inputFields: [value])))
+            issues.append(issue(.init(name: "A", kind: .object, fields: [.init(name: "a", args: [value], type: int)])))
+            issues.append(issue(directives: [.init(name: "a", locations: [.field], args: [value])]))
+        }
+        for (index, issue) in issues.enumerated() {
+            XCTAssertEqual(issue?.contains("GraphQL doesn't allow the name “\(bad)”"), true, "\(index): \(issue ?? "")")
+        }
+        XCTAssertEqual(issue(.init(name: "1a", kind: .scalar))?.contains("the name “1a”"), true)
+        let marks = "a" + String(repeating: "\u{301}", count: 1_000)
+        XCTAssertEqual(issue(.init(name: marks, kind: .scalar))?.contains("the name “\(String(marks.unicodeScalars.prefix(80)))”"), true)
+        XCTAssertNil(issue(.init(name: "_A1", kind: .inputObject, inputFields: [input])))
+    }
+
+    func testDescriptionsAreLeftOutOfTheSDLForChecking() {
+        let described = GraphQLTypeSystem(
+            description: "Words",
+            rootTypes: [.query: "Query"],
+            types: [
+                .init(name: "Query", kind: .object, description: "Words", fields: [
+                    .init(name: "a", description: "Words", args: [.init(name: "a", description: "Words", type: .named("In"))], type: .named("E"))
+                ]),
+                .init(name: "In", kind: .inputObject, description: "Words", inputFields: [.init(name: "a", description: "Words", type: .named("E"))]),
+                .init(name: "E", kind: .enumeration, description: "Words", enumValues: [.init(name: "A", description: "Words")])
+            ],
+            directives: [.init(name: "d", description: "Words", locations: [.field])]
+        )
+
+        XCTAssertEqual(described.sdl().components(separatedBy: "Words").count, 10)
+        XCTAssertFalse(described.sdl(.forChecking).contains("Words"))
+    }
+
+    func testASchemaTooDeepToRebuildLeavesOnlySyntaxChecked() {
+        func validator(nesting levels: Int) -> GraphQLDocumentValidator {
+            let type = (0..<levels).reduce(GraphQLTypeRef.named("Int")) { type, _ in .list(type) }
+            let query = GraphQLTypeSystem.NamedType(name: "Query", kind: .object, fields: [GraphQLTypeSystem.Field(name: "id", type: type)])
+            return GraphQLDocumentValidator(typeSystem: GraphQLTypeSystem(rootTypes: [.query: "Query"], types: [query]))
+        }
+
+        // The type's own braces are the 64th level.
+        let deep = validator(nesting: 63)
+        XCTAssertEqual(deep.diagnostics(for: "{ nmae }").count, 1)
+        XCTAssertNil(deep.issue)
+
+        let tooDeep = validator(nesting: 64)
+        XCTAssertEqual(tooDeep.diagnostics(for: "{ nmae }"), [])
+        XCTAssertEqual(tooDeep.issue, "Only syntax is checked: the schema could not be rebuilt for validation (it nests too deep).")
     }
 
     /// The conservative introspection query cannot tell whether a directive repeats; validation must not guess no.

@@ -92,18 +92,25 @@ public final class GraphQLDocumentValidator: Sendable {
         }
         let checker: GraphQLDocumentChecker
         do {
-            checker = try GraphQLDocumentChecker(sdl: typeSystem.sdl(.init(assumesUnknownRepeatable: true)))
+            checker = try Self.checker(for: typeSystem)
         } catch {
-            // Defaults a server printed as something other than GraphQL literals are the usual culprit.
-            do {
-                checker = try GraphQLDocumentChecker(sdl: typeSystem.sdl(.init(assumesUnknownRepeatable: true, dropsDefaults: true)))
-            } catch {
-                state.buildIssue = "Only syntax is checked: the schema could not be rebuilt for validation (\(error.message))."
-                checker = .syntaxOnly
-            }
+            state.buildIssue = "Only syntax is checked: the schema could not be rebuilt for validation (\(error.message))."
+            checker = .syntaxOnly
         }
         state.checker = checker
         return checker
+    }
+
+    private static func checker(for typeSystem: GraphQLTypeSystem) throws(GraphQLEngineError) -> GraphQLDocumentChecker {
+        if let name = typeSystem.invalidName {
+            throw GraphQLEngineError("GraphQL doesn't allow the name “\(String(name.unicodeScalars.prefix(80)))”")
+        }
+        let sdl = typeSystem.sdl(.forChecking)
+        // A server can wrap a type in any number of lists.
+        guard GraphQLNesting.tooDeep(in: GraphQLLexer.tokens(in: sdl, readsTemplates: false)) == nil else {
+            throw GraphQLEngineError("it nests too deep")
+        }
+        return try GraphQLDocumentChecker(sdl: sdl)
     }
 
     private static func depthDiagnostic(_ token: GraphQLToken) -> GraphQLDiagnostic {
