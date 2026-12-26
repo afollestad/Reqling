@@ -59,6 +59,21 @@ extension ProtobufJSONCodecTests {
         try CodecFixtures.assertJSON(codec.decode(bytes, as: Self.everything), #"{"counts": {"": 0, "a": 2}, "byId": {"4": {}}}"#)
     }
 
+    func testDecodeKeepsMapKeysThatDifferOnlyInNormalization() throws {
+        let (composed, decomposed) = ("\u{E9}", "e\u{301}")
+        // counts (6): the composed key with value 1, then the decomposed one with value 2.
+        let bytes: [UInt8] = [0x32, 0x06, 0x0A, 0x02] + Array(composed.utf8) + [0x10, 0x01]
+            + [0x32, 0x07, 0x0A, 0x03] + Array(decomposed.utf8) + [0x10, 0x02]
+
+        let json = try OrderedJSONParser.parse(codec.decode(bytes, as: Self.everything))
+
+        guard case .object(let fields) = json, case .object(let counts)? = fields.first?.value else {
+            return XCTFail("Expected one map: \(json)")
+        }
+        XCTAssertEqual(counts.map { Array($0.key.utf8) }, [Array(composed.utf8), Array(decomposed.utf8)])
+        XCTAssertEqual(counts.map(\.value), [.number("1"), .number("2")])
+    }
+
     func testDecodeWritesUnknownEnumNumbersAsNumbers() throws {
         var message = Reqling_Test_V1_Everything()
         message.color = .UNRECOGNIZED(42)

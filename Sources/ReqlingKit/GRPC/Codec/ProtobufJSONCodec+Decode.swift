@@ -97,19 +97,24 @@ extension ProtobufJSONCodec {
         guard let keyField = entry.field(number: 1), let valueField = entry.field(number: 2) else {
             throw GRPCCodecError("`\(field.typeName)` is not a map entry")
         }
-        var keys: [String] = []
-        var entries: [String: OrderedJSON] = [:]
+        var members: [OrderedJSONMember] = []
+        // By bytes: keys that differ only in Unicode normalization are equal as `String`s.
+        var indices: [[UInt8]: Int] = [:]
         for case .lengthDelimited(let payload) in values {
             let collected = try collect(payload, schema: entry, unknown: &unknown)
             let key = Self.mapKeyText(try presentJSON(collected[keyField.index], field: keyField, depth: depth, unknown: &unknown))
             let value = try within(Self.keySegment(key)) { () throws(GRPCCodecError) -> OrderedJSON in
                 try presentJSON(collected[valueField.index], field: valueField, depth: depth, unknown: &unknown)
             }
-            if entries.updateValue(value, forKey: key) == nil {
-                keys.append(key)
+            let member = OrderedJSONMember(key: key, value: value)
+            if let index = indices[Array(key.utf8)] {
+                members[index] = member
+            } else {
+                indices[Array(key.utf8)] = members.count
+                members.append(member)
             }
         }
-        return .object(keys.compactMap { key in entries[key].map { OrderedJSONMember(key: key, value: $0) } })
+        return .object(members)
     }
 
     private static func mapKeyText(_ json: OrderedJSON) -> String {
