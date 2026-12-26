@@ -23,6 +23,31 @@ final class HostPatternTests: XCTestCase {
         XCTAssertFalse(HostPattern("example.com:8443")!.matches(host: "example.com", port: 443))
     }
 
+    func testIPv6AddressesMatchWithTheirPort() throws {
+        let pattern = try XCTUnwrap(HostPattern("[FE80::1]:8443"))
+
+        XCTAssertTrue(pattern.matches(host: "fe80::1", port: 8443))
+        XCTAssertTrue(pattern.matches(host: "[fe80::1]", port: 8443))
+        XCTAssertFalse(pattern.matches(host: "fe80::1", port: 443))
+        XCTAssertFalse(pattern.matches(host: "fe80::2", port: 8443))
+        for bare in ["[::1]", "::1"] {
+            XCTAssertTrue(try XCTUnwrap(HostPattern(bare)).matches(host: "::1", port: 443), bare)
+        }
+        for invalid in ["[::1]8443", "[::1]:", "[::1]:99999", "[::1", "[]:443", "[api.test]:443", "api.test:84:43"] {
+            XCTAssertNil(HostPattern(invalid), invalid)
+        }
+    }
+
+    func testAnIPv6AddressWithoutBracketsThatCouldEndInAPortMatchesEitherWay() throws {
+        let pattern = try XCTUnwrap(HostPattern("::1:8443"))
+
+        XCTAssertTrue(pattern.matches(host: "::1", port: 8443))
+        XCTAssertFalse(pattern.matches(host: "::1", port: 443))
+        XCTAssertTrue(pattern.matches(host: "::1:8443", port: 443))
+        XCTAssertTrue(try XCTUnwrap(HostPattern("2001:db8:0:0:0:0:0:5:443")).matches(host: "2001:db8:0:0:0:0:0:5", port: 443))
+        XCTAssertFalse(try XCTUnwrap(HostPattern("[::1:8443]")).matches(host: "::1", port: 8443))
+    }
+
     func testTheMostSpecificPatternWins() throws {
         let entries = ["*.example.com", "api.example.com", "*.api.example.com", "api.example.com:8443"].map {
             ClientCertificateEntry(hostPattern: $0, source: .keychainIdentity)
