@@ -1,4 +1,4 @@
-import ReqlingKit
+@testable import ReqlingKit
 import XCTest
 
 final class JSONFormatterTests: XCTestCase {
@@ -113,6 +113,22 @@ final class JSONFormatterTests: XCTestCase {
             XCTAssertEqual(JSONFormatter.pretty(body, keepingTemplates: true), pretty)
         }
         XCTAssertNotEqual(JSONFormatter.pretty("[{{a}}]"), JSONFormatter.pretty("[{{a}}]", keepingTemplates: true), "A response has none")
+    }
+
+    func testDeepNestingDoesntMultiplyTheText() throws {
+        let limit = JSONFormatter.indentationLimit(forCount: 0)
+        let deep = String(repeating: "[", count: 20_000)
+        let wide = String(repeating: "[", count: 1_000) + String(repeating: "1,", count: 100_000)
+
+        for text in [deep, wide] {
+            let pretty = try XCTUnwrap(JSONFormatter.pretty(text))
+
+            XCTAssertLessThan(pretty.utf8.count, limit + 20 * text.utf8.count)
+            XCTAssertTrue(pretty.filter { !$0.isWhitespace } == text)
+        }
+        let large = String(repeating: "[", count: 10) + String(repeating: "1,", count: 250_000) + "2"
+        let lastLine = "\n" + String(repeating: " ", count: 20) + "2"
+        XCTAssertEqual(JSONFormatter.pretty(large)?.hasSuffix(lastLine), true, "Size alone never costs a document its indentation")
     }
 }
 

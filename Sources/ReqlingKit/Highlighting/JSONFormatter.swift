@@ -71,6 +71,12 @@ public enum JSONFormatter {
         return printer.output
     }
 
+    /// The most indentation `count` bytes get, in bytes; the lines after it's spent have none. No realistic document needs
+    /// as much, while without a limit 8 KB of `[` would take 64 MB.
+    static func indentationLimit(forCount count: Int) -> Int {
+        4 * 1024 * 1024 + 16 * count
+    }
+
     static func isWhitespace(_ byte: UInt8) -> Bool {
         byte == 0x20 || byte == 0x0A || byte == 0x0D || byte == 0x09
     }
@@ -86,6 +92,7 @@ public enum JSONFormatter {
         private(set) var output: [UInt8] = []
         /// A newline plus each depth's indentation, so a line costs one append however deep it is.
         private var lineStarts: [[UInt8]] = [[UInt8(ascii: "\n")]]
+        private var indentationLeft: Int
         private var depth = 0
         /// Set after `{` or `[`, so an empty container can close on the same line.
         private var pendingNewline = false
@@ -99,6 +106,7 @@ public enum JSONFormatter {
             self.count = count
             self.indent = indent
             self.templates = templates
+            indentationLeft = JSONFormatter.indentationLimit(forCount: count)
             output.reserveCapacity(count + count / 4)
         }
 
@@ -224,6 +232,12 @@ public enum JSONFormatter {
 
         private mutating func newline() {
             let level = max(depth, 0)
+            guard level * indent.count <= indentationLeft else {
+                indentationLeft = 0
+                output.append(UInt8(ascii: "\n"))
+                return
+            }
+            indentationLeft -= level * indent.count
             while lineStarts.count <= level {
                 lineStarts.append(lineStarts[lineStarts.count - 1] + indent)
             }
