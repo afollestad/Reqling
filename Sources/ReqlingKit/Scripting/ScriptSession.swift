@@ -292,7 +292,7 @@ final class ScriptSession {
     }
 
     private func apply(_ event: ScriptRunnerEvent, in phase: ScriptPhase, to phaseReport: inout ScriptPhaseReport) {
-        switch event {
+        switch event.trimmed(to: .standard) {
         case .variable(let write):
             phaseReport.variableChanges.append(absorb(write))
         case .request(let change) where phase == .preRequest:

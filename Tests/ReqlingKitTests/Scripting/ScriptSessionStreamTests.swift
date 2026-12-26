@@ -22,7 +22,9 @@ final class ScriptSessionStreamTests: XCTestCase {
             mode: .run,
             scope: scope,
             environments: VariableScope.Environments(global: .global(), defaultEnvironment: document.defaultEnvironment, active: nil),
-            levels: [.stream: [ScriptLevelSource(kind: .request, name: "Feed", path: "feed.stream.js", source: "")]],
+            levels: Dictionary(uniqueKeysWithValues: [ScriptPhase.preRequest, .stream].map { phase in
+                (phase, [ScriptLevelSource(kind: .request, name: "Feed", path: "feed.\(phase.fileSuffix).js", source: "")])
+            }),
             secretSink: nil,
             cookieJar: { _ in nil }
         )
@@ -30,7 +32,7 @@ final class ScriptSessionStreamTests: XCTestCase {
         return session
     }
 
-    private func start(_ session: ScriptSession, _ runner: ScriptedStreamRunner) {
+    private func start(_ session: ScriptSession, _ runner: ScriptedStreamRunner, failure: ScriptSendFailure? = nil) {
         session.startStream(
             .eventStream(code: 200, status: "OK", headers: []),
             canSend: false,
@@ -41,7 +43,7 @@ final class ScriptSessionStreamTests: XCTestCase {
                     self?.changes += 1
                     self?.changeSignals.continuation.yield()
                 },
-                send: { _ in nil }
+                send: { _ in failure }
             )
         )
     }
@@ -162,6 +164,66 @@ final class ScriptSessionStreamTests: XCTestCase {
         )
     }
 
+    func testTextTheHelperSentWithoutCuttingItIsCut() async throws {
+        let long = String(repeating: "x", count: 20_000)
+        let events: [ScriptRunnerEvent] = [
+            .console(level: 0, severity: .log, text: long),
+            .test(level: 0, name: long, result: .failed, message: long),
+            .levelFailed(level: 0, error: ScriptError(name: long, message: long, stack: long))
+        ]
+        for phase in [ScriptPhase.preRequest, .stream] {
+            let session = session()
+            if phase == .stream {
+                _ = await run(events, in: session)
+            } else {
+                let runner = ScriptedStreamRunner(termination: ScriptStreamTermination(reason: .finished, item: nil, abandoned: 0))
+                runner.write(events)
+                _ = await session.run(phase, response: nil, runner: runner, timeLimit: .seconds(10))
+            }
+
+            let report = try XCTUnwrap(session.report.phase(phase))
+            let level = try XCTUnwrap(report.levels.first)
+            let limits = ScriptLimits.standard
+            XCTAssertEqual(report.console.first?.text.utf16.count, limits.consoleEntryLength)
+            XCTAssertEqual(level.tests.first?.name.utf16.count, limits.testNameLength)
+            XCTAssertEqual(level.tests.first?.message?.utf16.count, limits.testMessageLength)
+            for text in [level.error?.name, level.error?.message, level.error?.stack] {
+                XCTAssertEqual(text?.utf16.count, limits.errorTextLength)
+            }
+        }
+    }
+
+    /// What Reqling says itself can quote them whole.
+    func testWhatIsSaidOfALongMessageOrRequestIsCut() async throws {
+        let long = String(repeating: "x", count: 20_000)
+        let limits = ScriptLimits.standard
+        let session = session()
+        let runner = ScriptedStreamRunner(termination: ScriptStreamTermination(reason: .finished, item: nil, abandoned: 0))
+        start(session, runner, failure: .invalid(long))
+        runner.write([.send(level: 0, message: .text("{}"))])
+        _ = await session.finishStream()
+        XCTAssertEqual(session.report.phase(.stream)?.levels.first?.error?.message.utf16.count, limits.errorTextLength)
+
+        let pending = ScriptFetchQueue.Pending(id: 1, level: 0, fetch: .run(request: long, variables: [:]), group: 0)
+        let queue = ScriptFetchQueue(limit: 0, perform: { _ in ScriptFetchCompletion(outcome: .failed("")) }, finish: { _, _ in })
+        queue.add(pending)
+        let failed = ScriptSession.line(for: pending, ScriptFetchCompletion(outcome: .failed("Not found \(long)"))).text
+        XCTAssertEqual(failed.utf16.count, limits.consoleEntryLength)
+        XCTAssertTrue(failed.contains("… failed: Not found x"), "What became of it still shows")
+        let response = ScriptHTTPResponse(
+            code: 200, status: "OK", headers: [], body: ScriptBlob(index: 0, size: 0), size: 0, truncated: false, responseTime: 3
+        )
+        let sent = "GET https://api.test/\(long)"
+        let answered = ScriptSession.line(for: pending, ScriptFetchCompletion(sent: sent, outcome: .response(response))).text
+        XCTAssertTrue(answered.hasPrefix("→ GET https://api.test/x"))
+        XCTAssertTrue(answered.hasSuffix("… · 200 OK · 3 ms"))
+        XCTAssertLessThan(answered.utf16.count, limits.consoleEntryLength)
+        var unfinished: [String] = []
+        session.endFetches(queue, group: 0) { unfinished.append($0.text) }
+        XCTAssertEqual(unfinished.map { $0.hasSuffix("… didn't finish before its script ended.") }, [true])
+        XCTAssertLessThan(unfinished[0].utf16.count, limits.consoleEntryLength)
+    }
+
     func testMaskingKeepsWhatAddsUpAndQuittingEndsThePhaseAtOnce() async throws {
         let session = session()
         let runner = ScriptedStreamRunner(termination: ScriptStreamTermination(reason: .cancelled, item: nil, abandoned: 0), waiting: 2)
@@ -226,7 +288,7 @@ private final class ScriptedStreamRunner: ScriptRunning {
     }
 
     func run(_ input: ScriptRunnerInput, blobs: [Data], timeLimit: Duration) -> ScriptExecution {
-        .failed("Only stream phases run here.")
+        ScriptExecution(events: stream.stream, reply: { _, _ in }, termination: { .finished }, cancel: {})
     }
 
     func syntaxErrors(in sources: [String]) async -> [ScriptSyntaxError?] {

@@ -256,8 +256,7 @@ final class ScriptLevelHost {
         }
         let name = string(value, "name")
         let message = string(value, "message") ?? value.toString() ?? "An error was thrown."
-        // A runaway recursion's stack has thousands of frames; a few dozen locate it.
-        let stack = string(value, "stack").map { ScriptReporter.trimmed($0, to: 4_096) }
+        let stack = string(value, "stack")
         var location = stack.flatMap(scriptLocation(inStack:))
         if location == nil, string(value, "sourceURL") == sourceURL.absoluteString,
            let line = int(value, "line") {

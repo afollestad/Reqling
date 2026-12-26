@@ -150,7 +150,7 @@ extension ScriptSession {
     }
 
     private func apply(_ event: ScriptRunnerEvent, in run: ScriptStreamRun) {
-        switch event {
+        switch event.trimmed(to: .standard) {
         case .callStarted(let item):
             run.currentItem = item
         case .callFinished:
@@ -191,7 +191,8 @@ extension ScriptSession {
             case .closed(let reason)?:
                 log(ScriptConsoleEntry(level: level, severity: .warn, text: "rq.send: \(reason)"), in: run)
             case .invalid(let reason)?:
-                fail(level, ScriptError(message: "rq.send: \(reason)"), in: run)
+                // `reason` can quote the whole message.
+                apply(.levelFailed(level: level, error: ScriptError(message: "rq.send: \(reason)")), in: run)
             case nil:
                 break
             }

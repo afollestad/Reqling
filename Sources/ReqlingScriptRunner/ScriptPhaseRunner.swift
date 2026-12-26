@@ -59,7 +59,7 @@ final class ScriptPhaseRunner {
             }
             let host = ScriptLevelHost(index: index, level: level, context: context, phase: self)
             if let error = host.run() {
-                events.write(.levelFailed(level: index, error: error))
+                reporter.failed(level: index, error: error)
                 if input.phase == .preRequest {
                     return true
                 }
@@ -83,7 +83,7 @@ final class ScriptPhaseRunner {
             }
             let host = ScriptLevelHost(index: index, level: level, context: context, phase: self)
             if let error = host.run() {
-                events.write(.levelFailed(level: index, error: error))
+                reporter.failed(level: index, error: error)
             } else {
                 events.write(.levelFinished(level: index))
                 hosts.append(host)
@@ -99,7 +99,7 @@ final class ScriptPhaseRunner {
             events.write(.callStarted(item: item.number))
             for host in hosts where host.handles(item) {
                 if let error = host.handle(item) {
-                    events.write(.levelFailed(level: host.index, error: error))
+                    reporter.failed(level: host.index, error: error)
                 }
             }
             events.write(.callFinished(item: item.number))
@@ -179,8 +179,8 @@ final class ScriptPhaseRunner {
     }
 }
 
-/// Console messages and test results, trimmed to the phase's limits across all its levels, or in a stream phase, to
-/// the top level's and then each call's.
+/// Console messages, test results, and errors, trimmed to the phase's limits across all its levels, or in a stream
+/// phase, to the top level's and then each call's.
 final class ScriptReporter {
     private let limits: ScriptLimits
     private let events: EventWriter
@@ -208,7 +208,7 @@ final class ScriptReporter {
         guard consoleCount <= limits.consoleEntries else {
             return
         }
-        events.write(.console(level: level, severity: severity, text: Self.trimmed(text, to: limits.consoleEntryLength)))
+        events.write(.console(level: level, severity: severity, text: text).trimmed(to: limits))
     }
 
     func test(level: Int, name: String, result: ScriptTestResult, message: String?) {
@@ -219,15 +219,11 @@ final class ScriptReporter {
         guard testCount <= limits.tests else {
             return
         }
-        let trimmedMessage = message.map { Self.trimmed($0, to: limits.testMessageLength) }
-        events.write(.test(level: level, name: Self.trimmed(name, to: limits.testNameLength), result: result, message: trimmedMessage))
+        events.write(.test(level: level, name: name, result: result, message: message).trimmed(to: limits))
     }
 
-    static func trimmed(_ text: String, to length: Int) -> String {
-        guard text.utf16.count > length else {
-            return text
-        }
-        return String(text.prefix(length)) + "…"
+    func failed(level: Int, error: ScriptError) {
+        events.write(.levelFailed(level: level, error: error).trimmed(to: limits))
     }
 }
 

@@ -96,13 +96,46 @@ extension ScriptRunnerTests {
 
         XCTAssertEqual(run.failures[0]?.name, "RangeError")
         XCTAssertEqual(run.failures[0]?.line, 1)
-        XCTAssertLessThanOrEqual(run.failures[0]?.stack?.utf16.count ?? .max, 4_097)
+        XCTAssertLessThanOrEqual(run.failures[0]?.stack?.utf16.count ?? .max, 4_096)
     }
 
     func testALargeEventCrossesThePipeWhole() async {
-        let run = await fixtures.run(ScriptFixtures.input(.preRequest, ["throw new Error('x'.repeat(1000000))"]))
+        let run = await fixtures.run(ScriptFixtures.input(.preRequest, ["rq.variables.set('large', 'x'.repeat(1000000))"]))
 
-        XCTAssertEqual(run.failures[0]?.message.count, 1_000_000)
+        XCTAssertEqual(run.writes.first?.value?.count, 1_000_000)
+    }
+
+    /// In UTF-16 units, as JavaScript counts them: one character can hold any number of them.
+    func testLongErrorsConsoleTextAndTestsAreCut() async {
+        var limits = ScriptLimits()
+        limits.errorTextLength = 10
+        limits.consoleEntryLength = 10
+        limits.testNameLength = 10
+        limits.testMessageLength = 10
+        let texts = [
+            "1234567890": "1234567890",
+            "12345678901": "123456789…",
+            "😀😀😀😀😀😀": "😀😀😀😀…",
+            "e" + String(repeating: "\u{301}", count: 20): "e" + String(repeating: "\u{301}", count: 8) + "…"
+        ]
+        for (text, cut) in texts {
+            let run = await fixtures.run(ScriptFixtures.input(.preRequest, ["""
+                console.log("\(text)")
+                rq.test("\(text)", () => { throw "\(text)" })
+                """, "throw Object.assign(new Error('\(text)'), { name: '\(text)' })"], limits: limits))
+
+            XCTAssertEqual(run.console, [cut])
+            XCTAssertEqual(run.tests.map(\.name), [cut])
+            XCTAssertEqual(run.tests.map(\.message), [cut])
+            XCTAssertEqual(run.failures[1]?.message, cut)
+            XCTAssertEqual(run.failures[1]?.name, cut)
+            XCTAssertEqual(run.failures[1]?.stack?.utf16.count, 10)
+        }
+
+        // Made by the runtime, whose error names the script's line only in its stack.
+        let refused = await fixtures.run(ScriptFixtures.input(.preRequest, ["\n\nrq.variables.set('', 'x')"], limits: limits))
+        XCTAssertEqual(refused.failures[0]?.line, 3)
+        XCTAssertEqual(refused.failures[0]?.stack?.utf16.count, 10)
     }
 
     func testThePostmanShimMapsOntoRqAndRefusesWhatItLacks() async {

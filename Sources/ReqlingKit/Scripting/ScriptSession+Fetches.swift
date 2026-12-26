@@ -45,7 +45,19 @@ extension ScriptSession {
     }
 
     private static func unfinished(_ pending: ScriptFetchQueue.Pending) -> ScriptConsoleEntry {
-        ScriptConsoleEntry(level: pending.level, severity: .warn, text: "→ \(label(of: pending.fetch)) didn't finish before its script ended.")
+        entry(for: pending, .warn, label(of: pending.fetch), " didn't finish before its script ended.")
+    }
+
+    /// A line held to the length of what scripts print, with `label` cut first, so a long URL never hides what became of it.
+    private static func entry(
+        for pending: ScriptFetchQueue.Pending,
+        _ severity: ScriptConsoleSeverity,
+        _ label: String,
+        _ result: String
+    ) -> ScriptConsoleEntry {
+        let length = ScriptLimits.standard.consoleEntryLength
+        let text = "→ \(ScriptLimits.trimmed(label, to: length / 2))\(result)"
+        return ScriptConsoleEntry(level: pending.level, severity: severity, text: ScriptLimits.trimmed(text, to: length))
     }
 
     /// The project's jar as the scripts should now see it (`ScriptFetchReply.cookies`).
@@ -77,9 +89,9 @@ extension ScriptSession {
         case .response(let response):
             let status = [String(response.code), response.status].filter { !$0.isEmpty }.joined(separator: " ")
             let time = Int(response.responseTime.rounded())
-            return ScriptConsoleEntry(level: pending.level, severity: .info, text: "→ \(label) · \(status) · \(time) ms")
+            return entry(for: pending, .info, label, " · \(status) · \(time) ms")
         case .failed(let message):
-            return ScriptConsoleEntry(level: pending.level, severity: .error, text: "→ \(label) failed: \(message)")
+            return entry(for: pending, .error, label, " failed: \(message)")
         }
     }
 
