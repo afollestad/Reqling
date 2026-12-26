@@ -1,4 +1,5 @@
 import Foundation
+import ReqlingScriptProtocol
 import ReqlingTemplating
 
 /// Masks a run's secret values in text that no masked resolution produced: URLSession and Security error messages,
@@ -34,6 +35,7 @@ struct SecretRedaction: Sendable {
         for value in Set(secrets) {
             plainValues.insert(value)
             values.insert(value)
+            values.formUnion(RequestURLText.escapings(of: value))
             values.insert(HTTPEncoding.queryComponent(value))
             values.insert(HTTPEncoding.formComponent(value))
             if let encoded = value.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) {
