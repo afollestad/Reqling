@@ -53,4 +53,18 @@ extension ResponseBodyShaperTests {
         XCTAssertEqual(language(pretty), .yaml)
         XCTAssertEqual(text(raw), "{a: 1,   b: [x, y]}  # flow style\n")
     }
+
+    func testPrettyLeavesAliasesThatExpandTooFarAsSent() throws {
+        func list(_ item: String, count: Int) -> String {
+            "[\(Array(repeating: item, count: count).joined(separator: ","))]"
+        }
+        let aliases = "a: &a \(list("~", count: 500))\nb: \(list("*a", count: 300))\n"
+        let writtenOut = list("~", count: 150_000)
+
+        XCTAssertEqual(text(try ResponseBodyShaper.shape(Data(aliases.utf8), as: .yaml, mode: .pretty)), aliases)
+        XCTAssertEqual(
+            text(try ResponseBodyShaper.shape(Data(writtenOut.utf8), as: .yaml, mode: .pretty)),
+            String(repeating: "- null\n", count: 150_000)
+        )
+    }
 }

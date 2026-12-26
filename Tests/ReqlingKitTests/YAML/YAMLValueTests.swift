@@ -334,9 +334,34 @@ final class YAMLValueTests: XCTestCase {
     func testAStreamEmitsEachDocumentAfterAMarker() throws {
         let documents: [YAMLValue] = [.object([YAMLMember(key: "a", value: .number("1"))]), .array([.number("2")])]
 
-        let text = YAML.text(documents)
+        let text = try XCTUnwrap(YAML.text(documents))
 
         XCTAssertEqual(try YAML.parseAll(text), documents)
         XCTAssertTrue(text.hasPrefix("---"), text)
+    }
+
+    /// Each alone within the parser's budget.
+    func testWhatAliasesExpandToIsWrittenOnlyWithinALimit() throws {
+        func nested(_ value: YAMLValue, levels: Int) -> YAMLValue {
+            (0..<levels).reduce(value) { value, _ in .array([value]) }
+        }
+        let wide = { (count: Int) in YAMLValue.array(Array(repeating: .null, count: count)) }
+        let lines = { (count: Int) in YAMLValue.string(String(repeating: "x\n", count: count)) }
+        let long = String(repeating: "x", count: 4_200_000)
+
+        for (name, small, large) in [
+            ("values", wide(100_000), wide(125_000)),
+            ("levels", nested(wide(15_000), levels: 90), nested(wide(20_000), levels: 90)),
+            ("lines", nested(lines(20_000), levels: 90), nested(lines(24_000), levels: 90))
+        ] {
+            XCTAssertNotNil(YAML.text([small]), name)
+            XCTAssertNil(YAML.text([large]), name)
+            XCTAssertNil(YAML.text([small, small]), name)
+            XCTAssertNotNil(YAML.text([large], sourceSize: 100_000), name)
+        }
+        XCTAssertNil(YAML.text([.string(long)]))
+        XCTAssertNil(YAML.text([.number(String(repeating: "7", count: 4_200_000))]))
+        XCTAssertNil(YAML.text([.object([YAMLMember(key: long, value: .null)])]))
+        XCTAssertEqual(wide(125_000).yamlText(), wide(125_000).jsonText())
     }
 }

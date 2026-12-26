@@ -4,14 +4,16 @@ internal import ReqlingYAML
 /// YAML bodies re-emitted and turned into JSON, for a YAML response's Pretty and Tree views. Unlike `JSONFormatter`,
 /// it parses, so comments, anchors, and quoting style aren't kept: Pretty shows the data, laid out evenly.
 public enum YAMLFormatter {
-    /// The body's documents as two-space block YAML, several separated by `---`; `nil` when it isn't YAML.
+    /// The body's documents as two-space block YAML, several separated by `---`; `nil` when it isn't YAML, or holds
+    /// more than can be laid out, as aliases can (`YAML.text`).
     public static func pretty(_ body: Data) -> String? {
-        (try? YAML.parseAll(body)).map(YAML.text)
+        (try? YAML.parseAll(body)).flatMap { YAML.text($0, sourceSize: body.count) }
     }
 
-    /// A JSON value as YAML, for copying a YAML tree's object or array as the body wrote it; `nil` when it isn't JSON.
+    /// A JSON value as YAML, for copying a YAML tree's object or array as the body wrote it; `nil` when it isn't JSON, or
+    /// is too large, as above.
     public static func yaml(fromJSON text: String) -> String? {
-        (try? YAML.parse(text)).map { $0.yamlText() }
+        (try? YAML.parse(text)).flatMap { YAML.text([$0], sourceSize: text.utf8.count) }
     }
 
     /// The body as one JSON value for `JSONStructureIndex`: its document, or a list of them for a stream of several, or

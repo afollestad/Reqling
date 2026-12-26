@@ -5,9 +5,10 @@ import Foundation
 /// JSON, in member order, for the trees that index JSON.
 extension YAMLValue {
     /// Two-space block YAML. A string that would read back as something else (`"true"`, `"1.0"`, `""`) is
-    /// double-quoted and a multi-line one written as a literal block.
+    /// double-quoted and a multi-line one written as a literal block. One too large for that (`YAML.text`) is written as
+    /// compact JSON, which is YAML too.
     public func yamlText() -> String {
-        YAML.text([self])
+        YAML.text([self]) ?? jsonText()
     }
 
     /// Compact JSON with members in order and non-ASCII characters as they are, never as `\u` escapes.
@@ -73,6 +74,33 @@ extension YAMLValue {
         output += "\""
     }
 
+    /// Takes about what writing this as block YAML costs from `budget`: 32 bytes for its node, and its text, not counting
+    /// what escapes add, with two spaces a level before each line. Stops once that's below zero.
+    func spendWriting(at depth: Int, from budget: inout Int) {
+        budget -= 32 + 2 * depth
+        switch self {
+        case .null, .bool: break
+        case .number(let text): budget -= text.utf8.count
+        case .string(let text): Self.spendWriting(text, at: depth, from: &budget)
+        case .array(let values):
+            for value in values where budget >= 0 {
+                value.spendWriting(at: depth + 1, from: &budget)
+            }
+        case .object(let members):
+            for member in members where budget >= 0 {
+                Self.spendWriting(member.key, at: depth, from: &budget)
+                member.value.spendWriting(at: depth + 1, from: &budget)
+            }
+        }
+    }
+
+    private static func spendWriting(_ text: String, at depth: Int, from budget: inout Int) {
+        budget -= text.utf8.count
+        if budget >= 0 {
+            budget -= 2 * depth * text.unicodeScalars.count { ["\n", "\r", "\u{85}", "\u{2028}", "\u{2029}"].contains($0) }
+        }
+    }
+
     var node: Node {
         switch self {
         case .null: Node("null", .implicit, .plain)
@@ -93,8 +121,16 @@ extension YAMLValue {
 }
 
 extension YAML {
-    /// The documents as one stream: a lone document as is, and several each after a `---`.
-    public static func text(_ documents: [YAMLValue]) -> String {
+    /// The documents as one stream: a lone document as is, and several each after a `---`. `nil` when that would pass
+    /// about 4 MB and 16 bytes for each of the `sourceSize` they were read from, as a few KB of aliases can.
+    public static func text(_ documents: [YAMLValue], sourceSize: Int = 0) -> String? {
+        var budget = 4 * 1024 * 1024 + 16 * sourceSize
+        for document in documents where budget >= 0 {
+            document.spendWriting(at: 0, from: &budget)
+        }
+        guard budget >= 0 else {
+            return nil
+        }
         let text = try? serialize(
             nodes: documents.map(\.node),
             indent: 2,
