@@ -40,6 +40,67 @@ extension RequestRunner {
         }
     }
 
+    public func hasSentRequests(in project: ProjectID) -> Bool {
+        workspace.projectState(project).hasSentRequests
+    }
+
+    /// Called as a run's transport starts: one refused before that sent nothing, and doesn't count.
+    func noteSending(from project: ProjectID) {
+        workspace.updateProject(project) { $0.hasSentRequests = true }
+    }
+
+    /// Takes a project with runs from before sends were noted as sent from. Only once, since a request moved into a
+    /// project brings its runs along.
+    func countEarlierRuns() {
+        guard !workspace.state.notesSends else {
+            return
+        }
+        for project in library.projects where history.hasRuns(in: project.id) {
+            noteSending(from: project.id)
+        }
+        workspace.update { $0.notesSends = true }
+    }
+
+    /// Whether introspecting for `request` should wait until the person reloads or something is sent from `project`.
+    /// Opening a request introspects by itself, and whoever made an imported or cloned project chose the server and
+    /// what it's sent, so until then nothing goes out that resolves a value of this person's own, or that scripts add.
+    public func introspectionWaits(for request: RequestNodeID, in project: ProjectID) -> Bool {
+        guard !hasSentRequests(in: project),
+              let found = try? graphQLContext(request, in: project, options: RunOptions()),
+              case .introspection = found.spec.body.graphQL.schema else {
+            return false
+        }
+        let runsScripts = workspace.projectState(project).scriptTrust == .trusted
+            && !found.context.document.scriptLevels(of: found.context.item, phase: .preRequest).isEmpty
+        return runsScripts || resolvesPersonalVariables(found)
+    }
+
+    /// Whether what introspection sends for `found` resolves a value the project's files don't hold (a secret, a Global
+    /// variable, or a current value a script set), in an auth it inherits or another variable's value included.
+    private func resolvesPersonalVariables(_ found: GraphQLContext) -> Bool {
+        let entries = found.context.resolver.scope.entries
+        let global = library.globalEnvironment.id
+        let personal = entries.filter { _, entry in
+            if case .environment(global, _) = entry.source {
+                return true
+            }
+            return entry.isSecret || entry.isCurrentValue
+        }
+        guard !personal.isEmpty else {
+            return false
+        }
+        var without = found.context
+        without.resolver = TemplateResolver(scope: VariableScope(entries: entries.filter { personal[$0.key] == nil }), dynamic: dynamic)
+        let options = Self.probeOptions(RunOptions())
+        let spec = Self.introspectionSpec(found.spec, query: GraphQLIntrospection.probeQuery)
+        do {
+            return try preparedHTTP(spec, context: without, options: options).unresolvedVariables.contains { personal[$0] != nil }
+        } catch {
+            // Such as a URL that is one only once a Global variable gives its host.
+            return (try? preparedHTTP(spec, context: found.context, options: options)) != nil
+        }
+    }
+
     /// For a lookup that only reads the cache key, so a name only the pre-request scripts define doesn't fail before
     /// they run.
     private static func probeOptions(_ options: RunOptions) -> RunOptions {

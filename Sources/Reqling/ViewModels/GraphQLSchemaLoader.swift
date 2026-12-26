@@ -5,18 +5,19 @@ import ReqlingKit
 /// One GraphQL request's schema for its editor: what completion, checking, and the schema browser read, where it came
 /// from, and why loading failed.
 ///
-/// It loads only through `RequestRunner.graphQLSchema(for:in:refresh:options:)`, which reads the *saved* request, so
-/// `prepare` (the editor's flush) runs before every load. A newer load supersedes one still in flight. Reloads also
-/// follow what can change the schema while the request stays the same: the schema cache
-/// (`GraphQLSchemaService.revision`), and the variables the request resolves against, which an environment switch
-/// changes. Those reloads are quiet, keeping the shown status until their result lands, so a cache fill never flashes
-/// the status row.
+/// It loads only through `RequestRunner.graphQLSchema(for:in:refresh:options:)`, or `cachedGraphQLSchema(for:in:options:)`
+/// where asking the server must wait. Both read the *saved* request, so `prepare` (the editor's flush) runs before every
+/// load. A newer load supersedes one still in flight. Reloads also follow what can change the schema while the request
+/// stays the same: the schema cache (`GraphQLSchemaService.revision`), the variables the request resolves against, which
+/// an environment switch changes, and the project's first send, which introspection may wait for
+/// (`RequestRunner.introspectionWaits(for:in:)`). Those reloads are quiet, keeping the shown status until their result
+/// lands, so a cache fill never flashes the status row.
 @MainActor
 @Observable
 final class GraphQLSchemaLoader {
     enum Status: Equatable {
         case loading
-        /// Nothing can load yet; the text says what is missing.
+        /// Nothing can load yet; the text says what is missing, or what it waits for.
         case idle(String)
         /// `issue` says why the schema may be stale or partial.
         case ready(GraphQLSchemaSnapshot.Source, typeCount: Int, issue: String?)
@@ -41,8 +42,9 @@ final class GraphQLSchemaLoader {
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var loadTask: Task<Void, Never>?
     @ObservationIgnored private var reloadTask: Task<Void, Never>?
-    /// The cache revision and variables the last watch saw, so a save of the project that changes neither reloads
-    /// nothing.
+    /// Whether a reload the person asked for hasn't landed: a load that supersedes it asks the server too.
+    @ObservationIgnored private var isRefreshing = false
+    /// What the last watch saw, so a save of the project that changes none of it reloads nothing.
     @ObservationIgnored private var watched: Watched?
 
     init(projectID: ProjectID, requestID: RequestNodeID, app: AppModel) {
@@ -115,13 +117,18 @@ final class GraphQLSchemaLoader {
         let runner = app.runner
         let projectID = projectID
         let requestID = requestID
+        isRefreshing = isRefreshing || refresh
+        let refreshes = isRefreshing
+        let waits = !refreshes && runner.introspectionWaits(for: requestID, in: projectID)
         loadTask = Task { [weak self] in
             let status: Status
             let snapshot: GraphQLSchemaSnapshot?
             do throws(RunFailure) {
-                let loaded = try await runner.graphQLSchema(for: requestID, in: projectID, refresh: refresh)
-                status = .ready(loaded.source, typeCount: loaded.typeSystem.browsableTypes.count, issue: loaded.issues.first)
-                snapshot = loaded
+                snapshot = waits
+                    ? await runner.cachedGraphQLSchema(for: requestID, in: projectID)
+                    : try await runner.graphQLSchema(for: requestID, in: projectID, refresh: refreshes)
+                status = snapshot.map { .ready($0.source, typeCount: $0.typeSystem.browsableTypes.count, issue: $0.issues.first) }
+                    ?? .idle(Self.waitingReason)
             } catch {
                 guard error.kind != .cancelled else {
                     return
@@ -137,6 +144,7 @@ final class GraphQLSchemaLoader {
     }
 
     private func apply(_ status: Status, snapshot: GraphQLSchemaSnapshot?) {
+        isRefreshing = false
         let changed = snapshot != self.snapshot
         self.snapshot = snapshot
         self.status = status
@@ -144,6 +152,10 @@ final class GraphQLSchemaLoader {
             onLoad?(snapshot)
         }
     }
+
+    /// The label shows one line, the rest on hover, so what to do comes first.
+    private static let waitingReason = "Reload to read the schema. Nothing has been sent from this project on this Mac yet, and "
+        + "this request uses secrets, Global variables, scripts, or values they set."
 
     /// Introspection with no URL has nowhere to ask; a new request starts there, so it reads as a next step instead
     /// of an error.
@@ -157,15 +169,14 @@ final class GraphQLSchemaLoader {
     }
 
     /// Re-arms itself on each change, as `withObservationTracking` reports only the first. The project's variables are
-    /// read through its document, which every save changes, so a change counts only when they or the cache did.
+    /// read through its document, which every save changes, so a change counts only when what's watched did.
     private func watch() {
-        let schemas = app.runner.graphQLSchemas
-        if watched == nil {
-            watched = Watched(revision: schemas?.revision ?? 0, tokens: app.tokenContext(for: projectID))
-        }
-        withObservationTracking {
-            _ = schemas?.revision
-            _ = app.tokenContext(for: projectID)
+        watched = withObservationTracking {
+            Watched(
+                revision: app.runner.graphQLSchemas?.revision ?? 0,
+                tokens: app.tokenContext(for: projectID),
+                hasSentRequests: app.runner.hasSentRequests(in: projectID)
+            )
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 self?.watchedDidChange()
@@ -174,19 +185,18 @@ final class GraphQLSchemaLoader {
     }
 
     private func watchedDidChange() {
-        let now = Watched(revision: app.runner.graphQLSchemas?.revision ?? 0, tokens: app.tokenContext(for: projectID))
         let before = watched
-        watched = now
         watch()
-        if now.tokens != before?.tokens {
+        if watched?.tokens != before?.tokens {
             scheduleReload()
-        } else if now.revision != before?.revision {
+        } else if watched != before {
             load(quietly: true)
         }
     }
 
-    private struct Watched {
+    private struct Watched: Equatable {
         let revision: Int
         let tokens: TemplateTokenContext
+        let hasSentRequests: Bool
     }
 }

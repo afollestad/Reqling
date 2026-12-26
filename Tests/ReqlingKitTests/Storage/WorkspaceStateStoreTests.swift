@@ -51,7 +51,10 @@ final class WorkspaceStateStoreTests: XCTestCase {
         defer { directory.remove() }
         let store = WorkspaceStateStore(fileURL: directory.file("workspace.json"))
         let project = ProjectID()
-        store.updateProject(project) { $0.isCollapsed = true }
+        store.updateProject(project) { state in
+            state.isCollapsed = true
+            state.hasSentRequests = true
+        }
         let root = store.addLocalPath("/protos", for: .protoRoots, in: project)
         store.addChosenOutsidePath("../schemas/api.graphql", for: .protoRoots, in: project)
         let choices: [ProjectPathReference: Set<ProjectPathSlot>] = [root: [.protoRoots], .relative("../schemas/api.graphql"): [.protoRoots]]
@@ -59,6 +62,7 @@ final class WorkspaceStateStoreTests: XCTestCase {
         store.forgetProject(project)
 
         XCTAssertFalse(store.projectState(project).isCollapsed)
+        XCTAssertFalse(store.projectState(project).hasSentRequests, "What comes back in its folder may be sent elsewhere")
         XCTAssertEqual(store.choices(in: project), choices, "Adding the folder back still finds its files, where they were chosen")
         XCTAssertEqual(WorkspaceStateStore(fileURL: directory.file("workspace.json")).choices(in: project), choices)
 

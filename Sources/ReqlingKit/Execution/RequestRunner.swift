@@ -108,6 +108,7 @@ public final class RequestRunner {
         history.onPrune = { [weak self] removal in
             self?.dropPruned(removal)
         }
+        countEarlierRuns()
     }
 
     /// The latest exchange: from this session, or else the newest in the history.
@@ -316,7 +317,7 @@ public final class RequestRunner {
     struct RunContext {
         let item: RequestItem
         let document: ProjectDocument
-        let resolver: TemplateResolver
+        var resolver: TemplateResolver
         /// Errors thrown before a prepared request exists are scrubbed with the same secrets it would carry.
         let redaction: SecretRedaction
         let paths: ProjectPathResolver

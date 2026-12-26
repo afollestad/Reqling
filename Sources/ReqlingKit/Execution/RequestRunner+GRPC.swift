@@ -86,6 +86,10 @@ extension RequestRunner {
         guard !Task.isCancelled else {
             return failedExchange(request, in: project, startedAt: stamp.startedAt, RunFailure(GRPCCallError.cancelled))
         }
+        // Metadata gRPC refuses fails the call before it connects.
+        if (try? GRPCMetadataCoding.metadata(from: call.metadata)) != nil {
+            noteSending(from: project)
+        }
         liveCalls[key] = live
         if live.method.kind.clientStreams, options.keepsStreamOpen {
             openStreams.insert(key)

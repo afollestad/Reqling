@@ -1,8 +1,8 @@
 import Foundation
-import ReqlingKit
 import XCTest
 
 @testable import Reqling
+@testable import ReqlingKit
 
 /// A GraphQL request's editor: its schema loads from a file in the project (app graphs never introspect), its query is
 /// checked against it, and only what changes how the schema is asked for reloads it.
@@ -92,6 +92,65 @@ final class GraphQLEditorModelTests: XCTestCase {
             return XCTFail("\(model.schema.status)")
         }
         XCTAssertTrue(message.contains("Introspection is turned off"), message)
+    }
+
+    func testARequestThatUsesASecretWaitsForAReloadOrASendToIntrospect() async throws {
+        try fixture.library.mutate(project) { $0.defaultEnvironment.variables.append(Variable(key: "token", value: "s3cret", isSecret: true)) }
+        editor.spec.auth = .bearer(token: "{{token}}")
+        editor.spec.body.graphQL.schema = .introspection
+        await model.settled()
+        guard case .idle(let reason) = model.schema.status else {
+            return XCTFail("\(model.schema.status)")
+        }
+        XCTAssertTrue(reason.hasPrefix("Reload"), reason)
+        XCTAssertNil(model.schema.snapshot)
+
+        model.schema.refresh()
+        await model.settled()
+        XCTAssertTrue(wasAsked, "\(model.schema.status)")
+        model.schema.load()
+        await model.settled()
+        XCTAssertFalse(wasAsked, "One reload asks once")
+
+        model.schema.refresh()
+        // As when a variable changes before the server answers.
+        model.schema.load(quietly: true)
+        await model.settled()
+        XCTAssertTrue(wasAsked, "The reload still stands: \(model.schema.status)")
+
+        model.schema.load()
+        await model.settled()
+        fixture.component.workspaceState.updateProject(project) { $0.hasSentRequests = true }
+        await waitUntil("the first send to be seen") { wasAsked }
+    }
+
+    func testAWaitingRequestShowsTheSchemaCachedOnThisMac() async throws {
+        let entry = GraphQLSchemaStore.Entry(fetchedAt: Date(), shownURL: "http://api.test/graphql", capabilities: nil, introspection: Data("""
+            {"__schema": {"queryType": {"name": "Query"}, "types": [{"kind": "OBJECT", "name": "Query",
+            "fields": [{"name": "ping", "args": [], "type": {"kind": "SCALAR", "name": "String"}}]}]}}
+            """.utf8), issues: [])
+        let store = fixture.component.graphQLSchemas.store
+        store.store(entry, for: "http://api.test/graphql\nverified\n", in: project)
+        store.flush()
+        try fixture.library.mutate(project) { $0.defaultEnvironment.variables.append(Variable(key: "token", value: "s3cret", isSecret: true)) }
+        editor.spec.url = "http://api.test/graphql"
+        editor.spec.auth = .bearer(token: "{{token}}")
+        editor.spec.body.graphQL.schema = .introspection
+        await model.settled()
+        await model.settled()
+
+        guard case .ready(.introspection, _, nil) = model.schema.status else {
+            return XCTFail("\(model.schema.status)")
+        }
+        XCTAssertNotNil(model.schema.snapshot?.typeSystem.type(named: "Query"))
+
+        model.schema.refresh()
+        // As when a variable changes before the server answers.
+        model.schema.load(quietly: true)
+        await model.settled()
+        guard case .ready(.introspection, _, .some) = model.schema.status else {
+            return XCTFail("The reload still asks the server, which fails here: \(model.schema.status)")
+        }
     }
 
     // MARK: - Checking
@@ -275,6 +334,14 @@ final class GraphQLEditorModelTests: XCTestCase {
     }
 
     // MARK: - Support
+
+    /// Whether the last load asked the server, which app graphs refuse.
+    private var wasAsked: Bool {
+        if case .failed(let message) = model.schema.status {
+            return message.contains("Introspection is turned off")
+        }
+        return false
+    }
 
     /// Waits twice: a load that reads the file changes the service's revision, which starts one quiet reload after it
     /// (a cache hit), so each test starts with nothing in flight.

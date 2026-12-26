@@ -62,6 +62,7 @@ extension RequestRunnerTests {
         let exchange = await run.value
         let record = try XCTUnwrap(exchange.webSocket)
 
+        XCTAssertTrue(runner.hasSentRequests(in: key.projectID))
         XCTAssertEqual(first?.text, #"{"auth":"s3cr3t-token"}"#, "The server gets the secret")
         XCTAssertEqual(second?.data, Array("hi".utf8), "Binary goes as the base64's bytes, padding or not")
         XCTAssertEqual(texts(record, .sent), [#"{"auth":"••••••"}"#, "aGk="], "The record shows what was sent, masked")

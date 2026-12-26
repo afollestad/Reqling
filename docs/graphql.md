@@ -14,6 +14,7 @@ A GraphQL body's query editor knows the API's schema. `{{variables}}` inside the
 Chosen in the **Schema** row:
 
 - **Introspection** is sent to the request's URL, with its own headers, auth, and TLS settings, as soon as the request opens. It's cached on this Mac per endpoint, so the schema is there at once next time. The row says how old it is; reload to ask the server again.
+  - Until something has been sent from the project on this Mac, a request that uses a secret, a Global variable, or a [current value](projects.md#current-values), or runs a pre-request script, waits for you to reload or send. A project you just imported or cloned can't send your secrets to its server just because you opened a request.
 - **A schema file**, for servers that turn introspection off: SDL (`.graphql`, `.graphqls`, `.gql`) or a saved introspection result (`.json`).
   - A file inside the project's folder or repository is stored relative to it.
   - For one elsewhere, Reqling asks whether to share its path or remember it on this Mac only.

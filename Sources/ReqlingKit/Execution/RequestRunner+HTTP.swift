@@ -57,6 +57,7 @@ extension RequestRunner {
         } catch {
             return failedExchange(request, in: project, startedAt: stamp.startedAt, error)
         }
+        noteSending(from: project)
         let executor = executor(for: project)
         let live = EventStreamLive(context: EventStreamLive.Context(
             runID: stamp.id,

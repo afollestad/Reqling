@@ -19,6 +19,9 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
     /// The inspector panel last chosen. The GraphQL schema shows only beside a GraphQL request; elsewhere the run
     /// history does, and this choice waits for the next GraphQL request.
     public var inspectorPanel: InspectorPanel = .history
+    /// Whether each project's `hasSentRequests` is kept: `false` in a file from an earlier version, until the runs it
+    /// recorded are counted (`RequestRunner.countEarlierRuns()`).
+    public var notesSends = true
 
     public init() {}
 
@@ -30,6 +33,7 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
         selection = try container.decodeIfPresent(WorkspaceSelection.self, forKey: .selection)
         showsRunHistory = try container.decodeIfPresent(Bool.self, forKey: .showsRunHistory) ?? false
         inspectorPanel = (try? container.decodeIfPresent(InspectorPanel.self, forKey: .inspectorPanel)) ?? .history
+        notesSends = (try? container.decodeIfPresent(Bool.self, forKey: .notesSends)) ?? false
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -39,6 +43,7 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
         case selection
         case showsRunHistory
         case inspectorPanel
+        case notesSends
     }
 }
 
@@ -74,6 +79,9 @@ public struct ProjectWorkspaceState: Codable, Equatable, Sendable {
     public var keychainIdentities: [String: KeychainIdentityChoice] = [:]
     /// Whether this project's scripts may run on this Mac.
     public var scriptTrust: ScriptTrust = .unknown
+    /// Whether a request was sent from this project on this Mac; `RequestRunner.introspectionWaits(for:in:)` says what
+    /// waits for one.
+    public var hasSentRequests = false
 
     public init() {}
 
@@ -89,6 +97,7 @@ public struct ProjectWorkspaceState: Codable, Equatable, Sendable {
         identityFiles = try container.decodeIfPresent(Set<String>.self, forKey: .identityFiles) ?? []
         keychainIdentities = try container.decodeIfPresent([String: KeychainIdentityChoice].self, forKey: .keychainIdentities) ?? [:]
         scriptTrust = (try? container.decodeIfPresent(ScriptTrust.self, forKey: .scriptTrust)) ?? .unknown
+        hasSentRequests = (try? container.decodeIfPresent(Bool.self, forKey: .hasSentRequests)) ?? false
     }
 
     /// The slots recorded for `choices`. One a newer Reqling wrote, which this version can't name, drops alone rather
@@ -120,6 +129,7 @@ public struct ProjectWorkspaceState: Codable, Equatable, Sendable {
         case identityFiles
         case keychainIdentities
         case scriptTrust
+        case hasSentRequests
     }
 }
 

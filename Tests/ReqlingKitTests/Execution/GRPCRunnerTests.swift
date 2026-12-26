@@ -28,6 +28,21 @@ final class GRPCRunnerTests: XCTestCase {
         fixture.directory.remove()
     }
 
+    func testACallRefusedForItsMetadataSendsNothing() async throws {
+        let server = try await start()
+        var spec = echoSpec("Unary")
+        spec.metadata = [KeyValuePair(key: "trace-bin", value: "{{missing}}")]
+        let (project, request) = try makeProject(spec, server: server)
+        let runner = makeRunner()
+
+        let exchange = await runner.run(request, in: project, options: RunOptions(allowUnresolved: true))
+
+        XCTAssertEqual(exchange.failure?.kind, .invalidRequest, "\(exchange.outcome)")
+        XCTAssertEqual(exchange.unresolvedVariables, ["missing"])
+        XCTAssertEqual(log.received.count, 0)
+        XCTAssertFalse(runner.hasSentRequests(in: project))
+    }
+
     func testATemplatedUnaryCallIsRecordedWithoutSecrets() async throws {
         let server = try await start()
         var spec = echoSpec("Unary", messages: [#"{"text": "hi {{name}}", "index": {{count}}}"#])
@@ -42,6 +57,7 @@ final class GRPCRunnerTests: XCTestCase {
         let runner = makeRunner()
         let exchange = await runner.run(request, in: project)
 
+        XCTAssertTrue(runner.hasSentRequests(in: project))
         let call = try XCTUnwrap(exchange.grpc, "\(exchange.outcome)")
         XCTAssertEqual(call.status?.name, "OK")
         XCTAssertEqual(call.method, "\(EchoService.name)/Unary")

@@ -55,6 +55,10 @@ public final class RunHistory {
         return projectOutcomes(project)[request] ?? .notSent
     }
 
+    func hasRuns(in project: ProjectID) -> Bool {
+        !projectOutcomes(project).isEmpty
+    }
+
     /// One stored run, decoded off the main actor; `nil` once pruning or a clear has taken it.
     public func exchange(_ run: RunID, for request: RequestNodeID, in project: ProjectID) async -> RequestExchange? {
         await writer.load(run, for: request, in: project)

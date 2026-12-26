@@ -59,6 +59,7 @@ extension RequestRunner {
         } catch {
             return failedExchange(request, in: project, startedAt: stamp.startedAt, error)
         }
+        noteSending(from: project)
         return await connectWebSocket(preparation, key: key, options: options, stamp: stamp, session: session)
     }
 
