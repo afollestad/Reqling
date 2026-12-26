@@ -614,28 +614,33 @@
       native.test(title, 'failed', 'rq.test needs a function to run.');
       return;
     }
+    // Both, since the callback can still throw once it has called `done`.
+    const awaited = new Set(callback.length > 0 ? ['callback', 'done'] : ['callback']);
+    const entry = { title, awaited };
+    const finish = (part) => {
+      awaited.delete(part);
+      if (awaited.size === 0 && pendingTests.delete(entry)) {
+        native.test(title, 'passed', undefined);
+      }
+    };
+    const failTest = (error) => {
+      if (pendingTests.delete(entry)) {
+        native.test(title, 'failed', errorMessage(error));
+      }
+    };
+    pendingTests.add(entry);
     let outcome;
     try {
-      outcome = callback();
+      outcome = callback.length > 0 ? callback((error) => (error ? failTest(error) : finish('done'))) : callback();
     } catch (error) {
-      native.test(title, 'failed', errorMessage(error));
+      failTest(error);
       return;
     }
     if (outcome !== null && typeof outcome === 'object' && typeof outcome.then === 'function') {
-      const entry = { title };
-      pendingTests.add(entry);
-      outcome.then(() => {
-        if (pendingTests.delete(entry)) {
-          native.test(title, 'passed', undefined);
-        }
-      }, (error) => {
-        if (pendingTests.delete(entry)) {
-          native.test(title, 'failed', errorMessage(error));
-        }
-      });
-      return;
+      outcome.then(() => finish('callback'), failTest);
+    } else {
+      finish('callback');
     }
-    native.test(title, 'passed', undefined);
   }
   test.skip = function (name) {
     native.test(String(name), 'skipped', undefined);
@@ -807,7 +812,8 @@
       pendingTestCount: () => pendingTests.size,
       abandonPendingTests() {
         for (const entry of pendingTests) {
-          native.test(entry.title, 'failed', 'The test didn\'t finish before its script ended.');
+          const missed = entry.awaited.has('done') ? 'call "done", which its callback takes, in time' : 'finish before its script ended';
+          native.test(entry.title, 'failed', `The test didn't ${missed}.`);
         }
         pendingTests.clear();
       },

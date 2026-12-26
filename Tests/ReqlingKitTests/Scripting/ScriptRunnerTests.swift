@@ -152,4 +152,36 @@ final class ScriptRunnerTests: XCTestCase {
         XCTAssertEqual(run.tests[1].message, "expected 1 to equal 2")
         XCTAssertEqual(run.tests[5].message, "The test didn't finish before its script ended.")
     }
+
+    func testATestThatTakesDoneWaitsForIt() async {
+        let run = await fixtures.run(ScriptFixtures.input(.preRequest, ["""
+        pm.test("passes later", (done) => { setTimeout(() => done(), 1) })
+        await new Promise((r) => setTimeout(r, 20))
+        rq.test("fails later", function (done) { setTimeout(() => { done(new Error("too late")); done() }, 1) })
+        await new Promise((r) => setTimeout(r, 20))
+        rq.test("passes at once", (done) => done())
+        rq.test("throws after done", (done) => { done(); rq.expect(1).to.equal(2) })
+        rq.test("rejects after done", async (done) => { done(); throw new Error("nope") })
+        rq.test("throws before done", (done) => { throw new Error("early") })
+        rq.test("fails twice", (done) => { done(new Error("first")); throw new Error("second") })
+        rq.test("resolves after done", async (done) => { done() })
+        rq.test("rejects long after done", async (done) => { await null; done(); throw new Error("late") })
+        rq.test("resolves without done", async (done) => {})
+        rq.test("never resolves", (done) => { done(); return new Promise(() => {}) })
+        """]))
+
+        XCTAssertEqual(run.tests.map { [$0.name, $0.message ?? "\($0.result)"] }, [
+            ["passes later", "passed"],
+            ["fails later", "too late"],
+            ["passes at once", "passed"],
+            ["throws after done", "expected 1 to equal 2"],
+            ["throws before done", "early"],
+            ["fails twice", "first"],
+            ["rejects after done", "nope"],
+            ["resolves after done", "passed"],
+            ["rejects long after done", "late"],
+            ["resolves without done", #"The test didn't call "done", which its callback takes, in time."#],
+            ["never resolves", "The test didn't finish before its script ended."]
+        ])
+    }
 }

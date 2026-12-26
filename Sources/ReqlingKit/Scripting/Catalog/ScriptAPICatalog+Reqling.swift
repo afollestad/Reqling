@@ -57,7 +57,11 @@ extension ScriptAPICatalog {
     /// `rq.test`'s, which `pm.test` shares.
     static let testParameters = [
         ScriptParameter("name", .string, "The test's name, as results show it."),
-        ScriptParameter("callback", .function, "The test's body; the test fails when it throws or its promise rejects.")
+        ScriptParameter(
+            "callback",
+            .callback([ScriptParameter("done", .function, "Ends the test, failing it when given an error.", isOptional: true)]),
+            "The test's body; the test fails when it throws or its promise rejects."
+        )
     ]
 
     /// `rq.expect`'s, which `pm.expect` shares.
@@ -104,7 +108,9 @@ extension ScriptAPICatalog {
                 "Sends a saved HTTP request as a run resolves it, auth included, without running its scripts or keeping it "
                     + "in its history."),
         .method("test", testParameters, returns: .void,
-                "Runs a named test; it fails when the callback throws or its promise rejects.", functionType: "TestFunction"),
+                "Runs a named test; it fails when the callback throws, its promise rejects, or it calls `done` with an error. One that "
+                    + "takes `done` must call it before the script's top level, or the handler call the test is in, ends.",
+                functionType: "TestFunction"),
         .method("expect", expectParameters, returns: .named("Expectation"), "Starts a Chai-style assertion about a value."),
         .property("crypto", .named("Crypto"), "Hashes and HMACs for signing requests.")
     ]

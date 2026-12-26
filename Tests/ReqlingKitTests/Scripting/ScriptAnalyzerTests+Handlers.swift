@@ -33,7 +33,7 @@ extension ScriptAnalyzerTests {
         XCTAssertEqual(streamWarnings("rq.onEvent(e => e.nope)", protocols: events), ["e has no “nope”."])
         XCTAssertEqual(streamWarnings("rq.onEvent(e => e.json().anything)", protocols: events), [])
         XCTAssertEqual(streamWarnings("[1].map(x => x.nope)", protocols: events), [])
-        XCTAssertEqual(streamWarnings("rq.test(\"t\", x => x.nope)", protocols: events), [], "A test's callback gets nothing")
+        XCTAssertEqual(streamWarnings("rq.test(\"t\", x => x.nope)", protocols: events), [], "A test's callback gets a function")
         XCTAssertEqual(streamWarnings("rq.onEvent(c ? e => e.nope : null)", protocols: events), [])
         XCTAssertEqual(streamWarnings("rq.onMessage(m => m.direction)", protocols: nil), [])
         XCTAssertEqual(

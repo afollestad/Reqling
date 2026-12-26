@@ -242,7 +242,7 @@ final class ScriptLevelHost {
         Int(runtimeCall("pendingTestCount")?.toInt32() ?? 0)
     }
 
-    /// Fails each test still waiting on a promise, so a level that ends early never drops one silently.
+    /// Fails each test still waiting on a promise or for `done`, so a level that ends early never drops one silently.
     private func abandonPendingTests() {
         runtimeCall("abandonPendingTests")
     }

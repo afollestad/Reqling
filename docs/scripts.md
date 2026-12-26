@@ -227,7 +227,7 @@ Reqling's script API.
 - `send(message: any): void`: Sends a message on the call's open request stream, as given: `{{variables}}` in it aren't resolved. *(stream, gRPC only)*
 - `sendRequest(request: string | OutgoingRequest): Promise<IncomingResponse>`: Sends a request from Reqling, as given: `{{variables}}` in it aren't resolved. Resolves with the response, whatever its status, and rejects when none comes back.
 - `runRequest(request: string, options?: RunRequestOptions): Promise<IncomingResponse>`: Sends a saved HTTP request as a run resolves it, auth included, without running its scripts or keeping it in its history.
-- `test(name: string, callback: function): void`: Runs a named test; it fails when the callback throws or its promise rejects.
+- `test(name: string, callback: (done?: function) => void): void`: Runs a named test; it fails when the callback throws, its promise rejects, or it calls `done` with an error. One that takes `done` must call it before the script's top level, or the handler call the test is in, ends.
 - `expect(value: any, message?: string): Expectation`: Starts a Chai-style assertion about a value.
 - `crypto: Crypto`: Hashes and HMACs for signing requests.
 
