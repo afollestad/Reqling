@@ -35,16 +35,24 @@ extension SyntaxTokenizerTests {
         }
     }
 
-    /// The regex rules, as `CompiledSpec` still holds them for JSON.
+    /// The regex rules JSON had: its keys and strings first, then the rest around them.
     private func regexTokens(_ json: String) throws -> [SyntaxToken] {
-        let spec = try XCTUnwrap(CompiledSpec.specs[.json])
+        func rules(_ patterns: [(String, SyntaxRole)]) throws -> [(regex: NSRegularExpression, role: SyntaxRole)] {
+            try patterns.map { (try NSRegularExpression(pattern: $0.0), $0.1) }
+        }
+        let protected = try rules([(#""([^"\\]|\\.)*"(?=\s*:)"#, .property), (#""([^"\\]|\\.)*""#, .string)])
+        let unprotected = try rules([
+            (#"(?<![\w$])(true|false|null)(?![\w$])"#, .keyword),
+            (#"-?\b\d+(\.\d+)?([eE][+-]?\d+)?\b"#, .number),
+            (#"[{}\[\]:,]"#, .symbol)
+        ])
         let source = json as NSString
         let range = NSRange(location: 0, length: source.length)
         var tokens: [SyntaxToken] = []
         var colored = IndexSet()
         var cursor = 0
         while cursor < source.length {
-            let matches = spec.protected.compactMap { rule -> (NSRange, SyntaxRole)? in
+            let matches = protected.compactMap { rule -> (NSRange, SyntaxRole)? in
                 let found = rule.regex.rangeOfFirstMatch(in: json, range: NSRange(location: cursor, length: source.length - cursor))
                 return found.location == NSNotFound ? nil : (found, rule.role)
             }
@@ -58,7 +66,7 @@ extension SyntaxTokenizerTests {
             colored.insert(integersIn: Range(best.0)!)
             cursor = NSMaxRange(best.0)
         }
-        for rule in spec.unprotected {
+        for rule in unprotected {
             for match in rule.regex.matches(in: json, range: range) where !colored.intersects(integersIn: Range(match.range)!) {
                 colored.insert(integersIn: Range(match.range)!)
                 tokens.append(SyntaxToken(range: match.range, role: rule.role))

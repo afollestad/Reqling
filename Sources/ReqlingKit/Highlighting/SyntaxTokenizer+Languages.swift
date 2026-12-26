@@ -1,28 +1,27 @@
 import Foundation
 
-/// The per-language rules, compiled once. Patterns follow Alveary's `SyntaxHighlighter+Languages.swift`, plus a
-/// protected `property` rule for object keys and a GraphQL spec.
+/// The per-language rules, compiled once. Patterns follow Alveary's `SyntaxHighlighter+Languages.swift`, plus a GraphQL
+/// spec.
 struct CompiledSpec: @unchecked Sendable {
     // `NSRegularExpression` is immutable and documented thread-safe, but not annotated `Sendable`.
     struct Rule {
         let regex: NSRegularExpression
         let role: SyntaxRole
-        /// Colors only this capture group, so a rule can require what comes before its match without coloring it (YAML keys
-        /// exclude their indentation, and its quotes and comments need a scalar's start or a blank before them).
+        /// Colors only this capture group, so a rule can require what comes before its match without coloring it, as YAML
+        /// keys exclude their indentation.
         let captureGroup: Int?
     }
 
-    let protected: [Rule]
+    let protected: [ProtectedLexer.Rule]
+    /// Each must take linear time on any text: none may search past where the next match could start.
     let unprotected: [Rule]
 
     static let specs: [SyntaxLanguage: CompiledSpec] = {
-        let doubleQuoted = #""([^"\\]|\\.)*""#
-        let singleQuoted = #"'([^'\\]|\\.)*'"#
         let markup = CompiledSpec(
-            protected: [rule(#"<!--[\s\S]*?-->"#, .comment), rule(doubleQuoted, .string), rule(singleQuoted, .string)],
+            protected: [.block(open: "<!--", close: "-->", .comment), .string(quote: "\""), .string(quote: "'")],
             unprotected: [
-                rule(#"<!DOCTYPE[\s\S]*?>"#, .keyword, options: [.caseInsensitive]),
-                rule(#"<\?xml[\s\S]*?\?>"#, .keyword),
+                rule(#"<!DOCTYPE[^<>\[]*+[>\[]"#, .keyword, options: [.caseInsensitive]),
+                rule(#"<\?xml[^<?]*+\?>"#, .keyword),
                 rule(#"</?[A-Za-z_][A-Za-z0-9:._-]*"#, .keyword),
                 rule(#"\s([A-Za-z_:][A-Za-z0-9:._-]*)(?=\s*=)"#, .property, group: 1),
                 rule(#"&[A-Za-z0-9#]+;"#, .keyword),
@@ -30,32 +29,18 @@ struct CompiledSpec: @unchecked Sendable {
             ]
         )
         return [
-            .json: CompiledSpec(
-                protected: [rule(#""([^"\\]|\\.)*"(?=\s*:)"#, .property), rule(doubleQuoted, .string)],
-                unprotected: [
-                    keywords(["true", "false", "null"]),
-                    rule(#"-?\b\d+(\.\d+)?([eE][+-]?\d+)?\b"#, .number),
-                    rule(#"[{}\[\]:,]"#, .symbol)
-                ]
-            ),
             .xml: markup,
             .html: markup,
             .yaml: CompiledSpec(
-                // A quote opens a string only where a value starts (a line's indentation, `: `, `- `, `[`, `{`, `,`), and
-                // a `#` a comment only after a blank, so `don't`, a block scalar's apostrophes, and `/#anchor` stay plain.
-                protected: [
-                    rule(#"(^|[ \t])(#.*$)"#, .comment, group: 2),
-                    rule(#"(^[ \t]*|[:?-][ \t]+|[\[{,][ \t]*)("(?:[^"\\\n]|\\.)*")"#, .string, group: 2),
-                    rule(#"(^[ \t]*|[:?-][ \t]+|[\[{,][ \t]*)('(?:[^'\n]|'')*')"#, .string, group: 2)
-                ],
+                protected: [.yamlComment, .yamlString(quote: "\""), .yamlString(quote: "'")],
                 unprotected: [
-                    rule(#"^[\s-]*([A-Za-z_][A-Za-z0-9_.-]*)\s*:"#, .property, group: 1),
+                    rule(#"^[ \t-]*([A-Za-z_][A-Za-z0-9_.-]*)[ \t]*:"#, .property, group: 1),
                     keywords(["true", "false", "null", "yes", "no", "~"]),
                     rule(#"\b-?\d+(\.\d+)?\b"#, .number)
                 ]
             ),
             .css: CompiledSpec(
-                protected: [rule(#"/\*[\s\S]*?\*/"#, .comment), rule(doubleQuoted, .string), rule(singleQuoted, .string)],
+                protected: [.block(open: "/*", close: "*/", .comment), .string(quote: "\""), .string(quote: "'")],
                 unprotected: [
                     rule(#"@[A-Za-z-]+"#, .keyword),
                     rule(#"(^|[;\{\s])([-A-Za-z_][-\w]*)\s*(?=:)"#, .property, group: 2),
@@ -66,7 +51,7 @@ struct CompiledSpec: @unchecked Sendable {
                 ]
             ),
             .graphQL: CompiledSpec(
-                protected: [rule("#.*$", .comment), rule(#""""[\s\S]*?""""#, .string), rule(doubleQuoted, .string)],
+                protected: [.comment, .block(open: "\"\"\"", close: "\"\"\"", .string), .string(quote: "\"")],
                 unprotected: [
                     keywords([
                         "query", "mutation", "subscription", "fragment", "on", "type", "input", "enum", "interface",

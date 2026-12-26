@@ -22,11 +22,10 @@ public struct JSONLexState: Hashable, Sendable {
     public static let start = JSONLexState()
 }
 
-/// A single-pass JSON lexer over UTF-8 bytes, coloring as the regex rules in `SyntaxTokenizer+Languages` did: keys,
-/// strings, `true`/`false`/`null`, numbers, and structure.
+/// A single-pass JSON lexer over UTF-8 bytes: keys, strings, `true`/`false`/`null`, numbers, and structure.
 ///
-/// Unlike those rules it has no size limit, and it can start anywhere given the state there, which is how the response
-/// viewer colors only the rows on screen, including chunks deep inside one enormous minified line.
+/// Unlike the other languages' rules it has no size limit, and it can start anywhere given the state there, which is how
+/// the response viewer colors only the rows on screen, including chunks deep inside one enormous minified line.
 enum JSONLexer {
     /// The tokens in `range`, clipped to it, lexing from `state` at its start. Deciding whether a string is a key looks
     /// past the range to the string's end and the `:` after it.

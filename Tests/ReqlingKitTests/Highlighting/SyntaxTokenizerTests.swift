@@ -45,6 +45,34 @@ final class SyntaxTokenizerTests: XCTestCase {
         assertRoles("text: |-\n  it's a block\n  'quoted' line", .yaml, [("text", .property), ("'quoted'", .string)])
     }
 
+    func testYAMLKeysColorOnEveryLine() {
+        assertRoles("---\n\n- a : 1\r\n\n  - - b: x\nc", .yaml, [("a", .property), ("1", .number), ("b", .property)])
+        assertRoles("a: 'it''s' # x\nb: 'open\n", .yaml, [("a", .property), ("'it''s'", .string), ("# x", .comment), ("b", .property)])
+    }
+
+    func testAMarkNothingClosesOpensNothing() {
+        assertRoles(#"<!-- "a" <!-- 'b\'"#, .xml, [("<", .symbol), (#""a""#, .string), ("<", .symbol)])
+        assertRoles("/* a: 1", .css, [("a", .property), (":", .symbol), ("1", .number)])
+        assertRoles("\"\"\" # \"x\"", .graphQL, [("\"\"", .string), ("\" # \"", .string)])
+        assertRoles("<!DOCTYPE <!DOCTYPE html>", .html, [("<", .symbol), ("<!DOCTYPE html>", .keyword)])
+        assertRoles("<!DOCTYPE note [<!ELEMENT", .xml, [("<!DOCTYPE note [", .keyword), ("<", .symbol)])
+    }
+
+    /// Each took quadratic time as a regex, so this would run for many minutes: a search went on to the end from every
+    /// mark.
+    func testTextFullOfMarksIsReadOnce() {
+        func text(_ mark: String) -> String {
+            String(repeating: mark, count: 200_000 / mark.utf16.count)
+        }
+        for (mark, language) in [
+            ("<!--", .html), ("\"<!--\"", .xml), ("\\\"", .xml), ("<!DOCTYPE ", .html), ("<?xml ", .xml),
+            ("/* ", .css), ("\\'", .css), ("\"#\"", .graphQL), ("\n", .yaml), ("\"a #\", ", .yaml)
+        ] as [(String, SyntaxLanguage)] {
+            let tokens = SyntaxTokenizer.tokens(in: text(mark), language: language)
+            XCTAssertTrue(tokens.allSatisfy { $0.role != .comment }, mark)
+        }
+    }
+
     func testMarkup() {
         assertRoles(#"<a href="x">&amp;</a>"#, .xml, [
             ("<a", .keyword), ("href", .property), ("=", .symbol), (#""x""#, .string), (">", .symbol),
