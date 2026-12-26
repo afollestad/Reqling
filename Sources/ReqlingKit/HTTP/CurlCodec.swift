@@ -92,9 +92,31 @@ public enum CurlCodec {
         return isPlain ? name : quote(name)
     }
 
-    /// Single-quotes a word for a POSIX shell. Literal, since matching whole characters misses a `'` before a combining mark.
+    /// Quotes a word for a shell: `'…'`, or `$'…'` with escapes when it holds a control character, which a terminal acts on
+    /// as it's pasted, before a shell reads any quote. Literal, since matching whole characters misses a `'` before a
+    /// combining mark.
     static func quote(_ word: String) -> String {
-        "'" + word.replacingOccurrences(of: "'", with: #"'\''"#, options: .literal) + "'"
+        guard word.unicodeScalars.contains(where: isControl) else {
+            return "'" + word.replacingOccurrences(of: "'", with: #"'\''"#, options: .literal) + "'"
+        }
+        var quoted = "$'"
+        for scalar in word.unicodeScalars {
+            switch scalar {
+            case "\\":
+                quoted += #"\\"#
+            // Never `\'`: bash 3.2 at a prompt takes that for the end of the quote, and expands any `!` after it.
+            case _ where scalar == "'" || isControl(scalar):
+                quoted += scalar.utf8.map { String(format: #"\x%02x"#, $0) }.joined()
+            default:
+                quoted.unicodeScalars.append(scalar)
+            }
+        }
+        return quoted + "'"
+    }
+
+    /// A line break only continues an open quote, and keeps a long body readable.
+    private static func isControl(_ scalar: Unicode.Scalar) -> Bool {
+        scalar.properties.generalCategory == .control && scalar != "\n"
     }
 
     /// Splits a shell command into words the way a POSIX shell would for the quoting forms cURL commands use.

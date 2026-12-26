@@ -145,9 +145,20 @@ final class CurlCodecTests: XCTestCase {
         XCTAssertEqual(try CurlCodec.tokenize("\"a\\\"\u{301}\" $'b\\'\u{301}'"), ["a\"\u{301}", "b'\u{301}"])
     }
 
+    /// A terminal takes U+0003 as Ctrl-C and a carriage return as Return, inside quotes or not.
+    func testAControlCharacterIsExportedAsAnEscape() throws {
+        let word = "a'b\\\u{3}1\r; id\t\u{7F}\u{85}é\nend"
+
+        let quoted = CurlCodec.quote(word)
+
+        XCTAssertEqual(quoted, #"$'a\x27b\\\x031\x0d; id\x09\x7f\xc2\x85é"# + "\nend'")
+        XCTAssertEqual(try CurlCodec.tokenize(quoted), [word])
+        XCTAssertEqual(CurlCodec.quote("two\nlines"), "'two\nlines'")
+    }
+
     func testANSIQuotingDecodesTheEscapesBrowsersWrite() throws {
-        // Chrome writes `!` as `!`; Firefox writes "é" as `\xe9`.
-        let chrome = try CurlCodec.importCommand(#"curl https://x --data-raw $'{"p":"Secret!","t":"a\tb"}'"#)
+        // Chrome writes `!` as `\u0021`; Firefox writes "é" as `\xe9`.
+        let chrome = try CurlCodec.importCommand(#"curl https://x --data-raw $'{"p":"Secret\u0021","t":"a\tb"}'"#)
         XCTAssertEqual(chrome.spec.body.raw.text, "{\"p\":\"Secret!\",\"t\":\"a\tb\"}")
 
         let escapes = [#"caf\xe9"#, #"\xc3\xa9"#, #"\101\102"#, #"\0102"#, #"\U0001F600"#, #"\q"#, #"\x"#]

@@ -97,7 +97,7 @@ struct ShellTokenizer {
         throw .unterminatedQuote
     }
 
-    /// Bash's ANSI-C quoting, which browsers' "Copy as cURL" uses for anything unusual: Chrome writes `!` as `!`,
+    /// Bash's ANSI-C quoting, which browsers' "Copy as cURL" uses for anything unusual: Chrome writes `!` as `\u0021`,
     /// Firefox writes non-ASCII as `\xHH` or `\uHHHH`.
     ///
     /// `\xHH` and octal escapes are bytes: consecutive ones decode together as UTF-8 (`\xc3\xa9` is "é"), or as
