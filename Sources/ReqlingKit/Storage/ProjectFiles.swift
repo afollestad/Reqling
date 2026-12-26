@@ -212,8 +212,9 @@ public struct ProjectLoadIssue: Hashable, Sendable {
     public let path: String
     public let message: String
     /// Whether the loaded document lacks, or holds a stand-in for, something on disk, such as a request file that
-    /// couldn't be read; one that only replaced a duplicate ID or restored an interrupted save doesn't. Sync neither
-    /// sends nor applies changes for a project with such an issue, since the stand-in would read as an edit.
+    /// couldn't be read; one that only replaced a duplicate ID, restored an interrupted save, or left out another
+    /// tool's file under `requests` that no order lists doesn't. Sync neither sends nor applies changes for a project
+    /// with such an issue, since the stand-in would read as an edit.
     public let losesContent: Bool
 
     public init(path: String, message: String, losesContent: Bool = true) {

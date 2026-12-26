@@ -51,7 +51,9 @@ extension ProjectReader {
                 }
             } else if name.hasSuffix(".\(ProjectLayout.jsonExtension)") {
                 let slug = String(name.dropLast(ProjectLayout.jsonExtension.count + 1))
-                if let request = loadRequest(path: path, isListed: order.contains(slug), siblings: siblings, paired: &paired, state: &state) {
+                // An order names folders and requests alike, and beside a folder of its name the entry is the folder's.
+                let isListed = order.contains(slug) && !siblings.contains(slug)
+                if let request = loadRequest(path: path, isListed: isListed, siblings: siblings, paired: &paired, state: &state) {
                     loaded.append((slug, .request(request)))
                 }
             } else if ProjectLayout.scriptOwner(ofFileNamed: name) != nil {
@@ -121,12 +123,20 @@ extension ProjectReader {
         guard let data = readTrackedFile(path, state: &state) else {
             return nil
         }
+        let probe = try? ProjectJSON.decode(RequestProbe.self, from: data)
+        if let probe, !probe.isRequest {
+            let message = "This isn't a Reqling request, so Reqling leaves it alone."
+            state.index.untrackedPaths.insert(path)
+            // One its folder's order lists was the project's own, so what it held is missing.
+            state.issues.append(ProjectLoadIssue(path: path, message: message, losesContent: isListed))
+            return nil
+        }
         guard let item = try? ProjectJSON.decode(RequestItem.self, from: data) else {
             state.index.untrackedPaths.insert(path)
             state.issues.append(ProjectLoadIssue(path: path, message: "This request file could not be read."))
             return nil
         }
-        let statedID = (try? ProjectJSON.decode(IDProbe.self, from: data))?.id == nil ? nil : item.id
+        let statedID = probe?.id == nil ? nil : item.id
         state.cache(path, raw: data, decoded: item)
         var scripts = ScriptSet()
         for phase in ScriptPhase.allCases {

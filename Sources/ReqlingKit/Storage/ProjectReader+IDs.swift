@@ -110,8 +110,51 @@ extension ProjectReader {
         let id: String?
     }
 
-    struct EnvironmentIDProbe: Decodable {
+    /// What a file under `requests` states. Every key of a request has a default, so any JSON object decodes as one;
+    /// adopted, another tool's file would be rewritten as Reqling's, losing what it held.
+    struct RequestProbe: Decodable {
+        let id: String?
+        /// Whether it states `kind`, or `http` alone: `kind` defaults to HTTP, so a file written by hand may leave it out.
+        /// Another protocol's key alone would load as an empty HTTP request.
+        let isRequest: Bool
+
+        init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: StatedKey.self)
+            id = try? container.decode(String.self, forKey: StatedKey("id"))
+            isRequest = container.contains(StatedKey("kind")) || container.contains(StatedKey("http"))
+        }
+    }
+
+    /// `RequestProbe`, for a file under `environments`.
+    struct EnvironmentProbe: Decodable {
         let id: String?
         let variables: [IDProbe]?
+        /// Whether it states `variables`, which Reqling always writes, or nothing Reqling wouldn't keep. An `id` isn't
+        /// enough: an environment exported from Postman has one too.
+        let isEnvironment: Bool
+
+        init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: StatedKey.self)
+            id = try? container.decode(String.self, forKey: StatedKey("id"))
+            variables = try? container.decode([IDProbe].self, forKey: StatedKey("variables"))
+            isEnvironment = container.contains(StatedKey("variables")) || container.allKeys.allSatisfy { ["id", "name"].contains($0.stringValue) }
+        }
+    }
+}
+
+private struct StatedKey: CodingKey {
+    let stringValue: String
+    let intValue: Int? = nil
+
+    init(_ key: String) {
+        stringValue = key
+    }
+
+    init(stringValue: String) {
+        self.init(stringValue)
+    }
+
+    init?(intValue: Int) {
+        nil
     }
 }

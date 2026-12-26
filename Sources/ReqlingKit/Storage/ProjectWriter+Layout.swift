@@ -54,7 +54,8 @@ struct ProjectSaveLayout {
     }
 
     /// Puts unreadable entries' slugs back where the stored order had them, each after the nearest earlier slug still
-    /// listed. Dropping them would rewrite a parent file nobody touched, and lose where they belong once fixed.
+    /// listed. Dropping them would rewrite a parent file nobody touched, and lose where they belong once fixed. A slug a
+    /// loaded item held was that item's, not the unreadable file's of the same name.
     private func keepingUnreadable(in order: [String], previousPath: String?) -> [String] {
         guard let previousPath, let stored = previous.orders[previousPath] else {
             return order
@@ -62,6 +63,9 @@ struct ProjectSaveLayout {
         let unreadable = Set(previous.untrackedPaths
             .filter { ($0 as NSString).deletingLastPathComponent == previousPath }
             .map(Self.slug(ofPath:)))
+            .subtracting(previous.nodePaths.values
+                .filter { ($0 as NSString).deletingLastPathComponent == previousPath }
+                .map(Self.slug(ofPath:)))
         var result = order
         for (position, slug) in stored.enumerated() where unreadable.contains(slug) && !result.contains(slug) {
             let anchor = stored[..<position].last { result.contains($0) }

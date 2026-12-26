@@ -228,17 +228,20 @@ final class LibrarySyncTests: XCTestCase {
         XCTAssertTrue(environment.payload.prettyPrinted().contains("https://staging"))
     }
 
-    /// A file that can't be read drops out of the document, which mustn't reach Mac A as a deletion.
+    /// A file that can't be read, or no longer holds a request, drops out of the document, which mustn't reach Mac A as
+    /// a deletion.
     func testAFileThatCantBeReadIsNeverSentAsDeleted() async throws {
         let id = try await shareProject()
         let requestID = try XCTUnwrap(request(in: macB, id)).id
 
-        try macB.storage.write("{ not json", to: "requests/users/list-users.json", in: id)
-        macB.library.reload(id)
-        await macB.sync.syncNow()
+        for contents in ["{ not json", #"{"version": "1.0.0"}"#] {
+            try macB.storage.write(contents, to: "requests/users/list-users.json", in: id)
+            macB.library.reload(id)
+            await macB.sync.syncNow()
 
-        XCTAssertNotNil(cloud.record(SyncRecordID(zone: .project(id), name: requestID.description)))
-        XCTAssertNotNil(request(in: macA, id))
+            XCTAssertNotNil(cloud.record(SyncRecordID(zone: .project(id), name: requestID.description)), contents)
+            XCTAssertNotNil(request(in: macA, id), contents)
+        }
     }
 
     /// Records from a newer Reqling hold the project back, untouched, rather than being half understood.

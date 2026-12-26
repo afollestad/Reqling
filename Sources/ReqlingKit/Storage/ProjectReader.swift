@@ -103,12 +103,18 @@ struct ProjectReader {
             guard let data = readTrackedFile(path, state: &state) else {
                 continue
             }
+            let probe = try? ProjectJSON.decode(EnvironmentProbe.self, from: data)
+            if let probe, !probe.isEnvironment {
+                // Unlike a request's, nothing on disk says whether it was the project's own, so it counts as lost content.
+                state.index.untrackedPaths.insert(path)
+                state.issues.append(ProjectLoadIssue(path: path, message: "This isn't a Reqling environment, so Reqling leaves it alone."))
+                continue
+            }
             guard let environment = try? ProjectJSON.decode(RequestEnvironment.self, from: data) else {
                 state.index.untrackedPaths.insert(path)
                 state.issues.append(ProjectLoadIssue(path: path, message: "This environment file could not be read."))
                 continue
             }
-            let probe = try? ProjectJSON.decode(EnvironmentIDProbe.self, from: data)
             let probedVariables = probe?.variables ?? []
             let statedVariableIDs = environment.variables.enumerated().map { index, variable in
                 probedVariables.indices.contains(index) && probedVariables[index].id != nil ? variable.id : nil
@@ -144,7 +150,9 @@ struct ProjectReader {
         let storedDefault = stored.first { $0.path == defaultPath }
         if storedDefault == nil {
             claims.append(IDClaim(path: defaultPath, stated: nil, preference: []))
-            state.issues.append(ProjectLoadIssue(path: defaultPath, message: "The Default environment was missing and has been recreated."))
+            if !state.issues.contains(where: { $0.path == defaultPath }) {
+                state.issues.append(ProjectLoadIssue(path: defaultPath, message: "The Default environment was missing and has been recreated."))
+            }
         }
         let settled = Self.settle(claims) { state.derivedID(for: $0) }
 
