@@ -163,7 +163,7 @@ enum ProtoWorkspaceBuilder {
         var registry = DescriptorRegistry.empty
         var diagnostics: [ProtocDiagnostic] = []
         for path in paths {
-            guard let url = path.url, let data = try? Data(contentsOf: url) else {
+            guard let url = path.url, let data = try? Data(contentsOfRegularFile: url) else {
                 missing.append(path.description)
                 continue
             }

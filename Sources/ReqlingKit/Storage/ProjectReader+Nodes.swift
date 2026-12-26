@@ -58,12 +58,14 @@ extension ProjectReader {
                 }
             } else if ProjectLayout.scriptOwner(ofFileNamed: name) != nil {
                 scripts.append(name)
+            } else if replacesFolder(path, isListed: order.contains(name)) {
+                leaveLink(path, state: &state)
             } else {
                 state.index.untrackedPaths.insert(path)
             }
         }
         for name in scripts where !paired.contains(name) {
-            state.index.untrackedPaths.insert(ProjectLayout.join(directory, name))
+            leaveUnpairedScript(ProjectLayout.join(directory, name), state: &state)
         }
         return loaded.sorted { lhs, rhs in
             let lhsIndex = order.firstIndex(of: lhs.slug) ?? Int.max
@@ -73,6 +75,15 @@ extension ProjectReader {
             }
             return lhs.slug.localizedStandardCompare(rhs.slug) == .orderedAscending
         }.map(\.node)
+    }
+
+    /// Renaming a request leaves its linked script behind, and what that held may have synced, so it still counts as lost.
+    private func leaveUnpairedScript(_ path: String, state: inout ReadState) {
+        if kind(of: path) == .other {
+            leaveLink(path, state: &state)
+        } else {
+            state.index.untrackedPaths.insert(path)
+        }
     }
 
     private func loadFolder(path: String, isListed: Bool, state: inout ReadState) -> LoadedFolder? {
@@ -98,6 +109,10 @@ extension ProjectReader {
             // A folder created by another tool: adopt it under its directory name. Its ID is derived when settled.
             folderFile = FolderFile(id: RequestNodeID(), name: (path as NSString).lastPathComponent, order: [], auth: .inherit)
             statedID = nil
+        case .failed(ProjectStorageError.notAFile):
+            state.index.untrackedPaths.insert(path)
+            leaveLink(folderFilePath, state: &state)
+            return nil
         case .failed:
             state.index.untrackedPaths.insert(path)
             state.issues.append(ProjectLoadIssue(path: folderFilePath, message: "This folder file could not be read."))
@@ -250,7 +265,7 @@ extension ProjectReader {
     /// the next save moves them into the project proper. Anything that cannot be loaded is reported, never skipped.
     func loadScratch(state: inout ReadState) -> (nodes: [LoadedNode], environments: [LoadedEnvironment]) {
         let scratch = ProjectLayout.syncScratchDirectory
-        guard isDirectory(scratch), let names = listEntries(scratch, state: &state) else {
+        guard let names = listEntries(scratch, state: &state) else {
             return ([], [])
         }
         var nodes: [LoadedNode] = []

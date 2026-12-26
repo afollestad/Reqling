@@ -29,6 +29,7 @@ struct ProjectWriter {
         let files = try plannedFiles(document, layout: layout, rootOrder: rootOrder, previous: previous) + scripts.files
         let untracked = layout.projectedUntrackedPaths()
         try checkTargets(files, layout: layout, untracked: untracked)
+        try checkFolders(of: files, previous: previous)
         try checkUnchangedOnDisk(files, previous: previous)
         try checkUnchangedOnDisk(scripts.removals, previous: previous)
         let vacated = vacatedPaths(document: document, layout: layout, previous: previous) + scripts.removals.map { $0.source.lowercased() }
@@ -138,6 +139,20 @@ struct ProjectWriter {
         }
     }
 
+    /// Refuses to save while a link stands in for one of the project's folders, since a write, a move, or the Trash would
+    /// follow it out of the project.
+    private func checkFolders(of files: [PlannedFile], previous: ProjectDiskIndex) throws {
+        let entries = files.map(\.path) + files.compactMap(\.source) + previous.nodePaths.values + previous.environmentPaths.values
+        let folders = Set(entries.map(Self.parent(of:))).union([
+            ProjectLayout.requestsDirectory, ProjectLayout.environmentsDirectory,
+            ProjectLayout.syncScratchDirectory, ProjectLayout.scratchRequestsDirectory, ProjectLayout.scratchEnvironmentsDirectory
+        ])
+        // The project's own folder may be a link: that's where the person keeps it.
+        for folder in folders.sorted() where !folder.isEmpty && ProjectEntryKind(at: url(folder)) == .other {
+            throw ProjectStorageError.unreadableFileInTheWay(folder)
+        }
+    }
+
     /// Refuses to overwrite a file whose bytes changed since they were read: the change monitor has not delivered that
     /// edit yet, and the reload that follows the failed save picks it up instead of losing it.
     private func checkUnchangedOnDisk(_ files: [PlannedFile], previous: ProjectDiskIndex) throws {
@@ -212,8 +227,7 @@ struct ProjectWriter {
     }
 
     func isDirectory(_ relativePath: String) -> Bool {
-        var isDirectory: ObjCBool = false
-        return fileManager.fileExists(atPath: url(relativePath).path, isDirectory: &isDirectory) && isDirectory.boolValue
+        ProjectEntryKind(at: url(relativePath)) == .directory
     }
 
     func exists(_ relativePath: String) -> Bool {

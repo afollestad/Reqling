@@ -195,7 +195,7 @@ extension ProjectWriter {
         (path as NSString).lastPathComponent
     }
 
-    private static func parent(of path: String) -> String {
+    static func parent(of path: String) -> String {
         (path as NSString).deletingLastPathComponent
     }
 

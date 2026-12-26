@@ -440,7 +440,7 @@ public enum HTTPRequestBuilder {
         guard let reference else {
             throw .missingFile("The body file")
         }
-        guard let url = paths.url(for: reference, in: slot), let data = try? Data(contentsOf: url) else {
+        guard let url = paths.url(for: reference, in: slot), let data = try? Data(contentsOfRegularFile: url) else {
             throw .missingFile(paths.describe(reference, in: slot))
         }
         return (data, url.lastPathComponent)

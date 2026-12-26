@@ -39,7 +39,7 @@ extension ProjectLibrary {
         let children = (try? FileManager.default.contentsOfDirectory(at: parent, includingPropertiesForKeys: nil)) ?? []
         return children.first { folder in
             guard !listed.contains(folder.standardizedFileURL.path),
-                  let data = try? Data(contentsOf: folder.appendingPathComponent(ProjectLayout.projectFile)),
+                  case .data(let data) = ProjectReader(root: folder).readFile(ProjectLayout.projectFile),
                   let file = try? ProjectJSON.decode(ProjectFile.self, from: data) else {
                 return false
             }

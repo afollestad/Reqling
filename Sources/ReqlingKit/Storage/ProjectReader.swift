@@ -150,7 +150,7 @@ struct ProjectReader {
         let storedDefault = stored.first { $0.path == defaultPath }
         if storedDefault == nil {
             claims.append(IDClaim(path: defaultPath, stated: nil, preference: []))
-            if !state.issues.contains(where: { $0.path == defaultPath }) {
+            if !state.issues.contains(where: { [defaultPath, ProjectLayout.environmentsDirectory].contains($0.path) }) {
                 state.issues.append(ProjectLoadIssue(path: defaultPath, message: "The Default environment was missing and has been recreated."))
             }
         }
@@ -216,6 +216,9 @@ struct ProjectReader {
     }
 
     func readFile(_ relativePath: String) -> FileRead {
+        guard kind(of: relativePath) != .other else {
+            return .failed(ProjectStorageError.notAFile(relativePath))
+        }
         do {
             return .data(try Data(contentsOf: url(relativePath)))
         } catch let error where Self.isMissing(error) {
@@ -232,6 +235,9 @@ struct ProjectReader {
         case .data(let data):
             return data
         case .missing:
+            return nil
+        case .failed(ProjectStorageError.notAFile):
+            leaveLink(path, state: &state)
             return nil
         case .failed:
             state.index.untrackedPaths.insert(path)
@@ -260,6 +266,10 @@ struct ProjectReader {
     /// The visible entries of `relativeDirectory`, sorted; empty when it does not exist, and `nil` (with the
     /// directory untracked) when it exists but cannot be listed.
     func listEntries(_ relativeDirectory: String, state: inout ReadState) -> [String]? {
+        guard kind(of: relativeDirectory) != .other else {
+            leaveLink(relativeDirectory, state: &state)
+            return nil
+        }
         do {
             let names = try fileManager.contentsOfDirectory(atPath: url(relativeDirectory).path)
             return names.filter { !$0.hasPrefix(".") }.sorted()
@@ -282,9 +292,29 @@ struct ProjectReader {
         }
     }
 
+    /// Leaves a link or special file where an item could be. It counts as lost content, since a link may have led to
+    /// one that synced, whose absence would otherwise go out as a deletion.
+    func leaveLink(_ path: String, state: inout ReadState) {
+        state.index.untrackedPaths.insert(path)
+        state.issues.append(ProjectLoadIssue(path: path, message: "This is a link or a special file, so Reqling leaves it alone."))
+    }
+
     func isDirectory(_ relativePath: String) -> Bool {
+        kind(of: relativePath) == .directory
+    }
+
+    func kind(of relativePath: String) -> ProjectEntryKind? {
+        ProjectEntryKind(at: url(relativePath))
+    }
+
+    /// Whether a link at `relativePath` leads to a folder, or did when its parent's order came to list it: one on a
+    /// volume that isn't mounted leads nowhere now.
+    func replacesFolder(_ relativePath: String, isListed: Bool) -> Bool {
+        guard kind(of: relativePath) == .other else {
+            return false
+        }
         var isDirectory: ObjCBool = false
-        return fileManager.fileExists(atPath: url(relativePath).path, isDirectory: &isDirectory) && isDirectory.boolValue
+        return isListed || fileManager.fileExists(atPath: url(relativePath).path, isDirectory: &isDirectory) && isDirectory.boolValue
     }
 
     private func url(_ relativePath: String) -> URL {

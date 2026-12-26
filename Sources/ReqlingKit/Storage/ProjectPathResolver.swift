@@ -112,7 +112,7 @@ public struct ProjectPathResolver: Sendable {
 
     /// Reads the file `slot` refers to, failing with a description of what is missing.
     public func data(for reference: ProjectPathReference, in slot: ProjectPathSlot) throws(TLSError) -> Data {
-        guard let url = url(for: reference, in: slot), let data = try? Data(contentsOf: url) else {
+        guard let url = url(for: reference, in: slot), let data = try? Data(contentsOfRegularFile: url) else {
             throw .missingFile(describe(reference, in: slot))
         }
         return data
@@ -120,7 +120,7 @@ public struct ProjectPathResolver: Sendable {
 
     /// Reads a client certificate's or key's file, which `data(for:in:)` refuses.
     public func identityData(for reference: ProjectPathReference, in slot: ProjectPathSlot) throws(TLSError) -> Data {
-        guard let url = identityFileURL(for: reference, in: slot), let data = try? Data(contentsOf: url) else {
+        guard let url = identityFileURL(for: reference, in: slot), let data = try? Data(contentsOfRegularFile: url) else {
             throw .missingFile(describe(reference, in: slot))
         }
         return data

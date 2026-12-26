@@ -232,6 +232,8 @@ public enum ProjectStorageError: Error, Equatable, LocalizedError {
     case destinationExists(URL)
     /// A save would have written over, or into, an entry the reader could not load.
     case unreadableFileInTheWay(String)
+    /// A link, pipe, or device where the project's own file should be (`ProjectEntryKind`).
+    case notAFile(String)
     /// A file changed on disk after Reqling last read it; the save stopped so the change is not overwritten.
     case changedOnDisk(String)
 
@@ -251,6 +253,8 @@ public enum ProjectStorageError: Error, Equatable, LocalizedError {
             "“\(url.lastPathComponent)” already exists."
         case .unreadableFileInTheWay(let path):
             "Reqling could not read “\(path)”, so it will not save over it. Fix or remove that file, then try again."
+        case .notAFile(let path):
+            "“\(path)” is a link or a special file, which Reqling doesn't read."
         case .changedOnDisk(let path):
             "“\(path)” changed on disk since Reqling read it. The project was reloaded with that change; make your edit again."
         }
