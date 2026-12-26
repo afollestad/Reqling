@@ -137,6 +137,14 @@ final class CurlCodecTests: XCTestCase {
         XCTAssertEqual(Array(CurlCodec.quote("a'\u{301}; id; '").utf8), Array("'a'\\''\u{301}; id; '\\'''".utf8))
     }
 
+    func testWordsWithCombiningMarksImportAsExported() throws {
+        for words in [["it'\u{301}s"], ["\u{301}x"], ["'\u{FE0F}x", "it's", "2"], ["a\\\u{301}'\u{301}"]] {
+            let command = words.map(CurlCodec.quote).joined(separator: " \\\n  ")
+            XCTAssertEqual(try CurlCodec.tokenize(command).map { Array($0.utf8) }, words.map { Array($0.utf8) }, command)
+        }
+        XCTAssertEqual(try CurlCodec.tokenize("\"a\\\"\u{301}\" $'b\\'\u{301}'"), ["a\"\u{301}", "b'\u{301}"])
+    }
+
     func testANSIQuotingDecodesTheEscapesBrowsersWrite() throws {
         // Chrome writes `!` as `!`; Firefox writes "é" as `\xe9`.
         let chrome = try CurlCodec.importCommand(#"curl https://x --data-raw $'{"p":"Secret!","t":"a\tb"}'"#)

@@ -1,34 +1,36 @@
 /// The quoting forms cURL commands use: backslash escapes and line continuations, `'…'`, `"…"`, and `$'…'`.
+///
+/// It reads scalars, not characters, as a shell does: a quote or backslash that a combining mark follows still counts.
 struct ShellTokenizer {
-    private var characters: ArraySlice<Character>
+    private var scalars: ArraySlice<Unicode.Scalar>
     private var current = ""
     private var inWord = false
 
     init(_ command: String) {
-        characters = Array(command)[...]
+        scalars = Array(command.unicodeScalars)[...]
     }
 
     mutating func words() throws(CurlImportError) -> [String] {
         var words: [String] = []
-        while let character = characters.popFirst() {
-            switch character {
+        while let scalar = scalars.popFirst() {
+            switch scalar {
             case "\\":
                 readEscape()
             case "'":
                 try readSingleQuoted()
             case "\"":
                 try readDoubleQuoted()
-            case "$" where characters.first == "'":
-                characters.removeFirst()
+            case "$" where scalars.first == "'":
+                scalars.removeFirst()
                 try readANSIQuoted()
-            case _ where character.isWhitespace:
+            case _ where scalar.properties.isWhitespace:
                 if inWord {
                     words.append(current)
                     current = ""
                     inWord = false
                 }
             default:
-                current.append(character)
+                append(scalar)
                 inWord = true
             }
         }
@@ -38,41 +40,58 @@ struct ShellTokenizer {
         return words
     }
 
-    /// A backslash before a line break continues the line. `Character` holds `\r\n` as one newline, so Windows line
-    /// endings continue too.
+    /// A backslash before a line break continues the line.
     private mutating func readEscape() {
-        guard let escaped = characters.popFirst() else {
+        guard !skipLineBreak(), let escaped = scalars.popFirst() else {
             return
         }
-        if escaped.isNewline {
-            return
-        }
-        current.append(escaped)
+        append(escaped)
         inWord = true
+    }
+
+    /// Drops a line break that comes next, a Windows one whole; `false` when none does.
+    private mutating func skipLineBreak() -> Bool {
+        guard let next = scalars.first, Character(next).isNewline else {
+            return false
+        }
+        scalars.removeFirst()
+        if next == "\r", scalars.first == "\n" {
+            scalars.removeFirst()
+        }
+        return true
+    }
+
+    private mutating func append(_ scalar: Unicode.Scalar) {
+        current.unicodeScalars.append(scalar)
     }
 
     private mutating func readSingleQuoted() throws(CurlImportError) {
         inWord = true
-        guard let end = characters.firstIndex(of: "'") else {
+        guard let end = scalars.firstIndex(of: "'") else {
             throw .unterminatedQuote
         }
-        current += String(characters[..<end])
-        characters = characters[characters.index(after: end)...]
+        current.unicodeScalars.append(contentsOf: scalars[..<end])
+        scalars = scalars[scalars.index(after: end)...]
     }
 
     private mutating func readDoubleQuoted() throws(CurlImportError) {
         inWord = true
-        while let character = characters.popFirst() {
-            if character == "\"" {
+        while let scalar = scalars.popFirst() {
+            if scalar == "\"" {
                 return
             }
-            if character == "\\", let escaped = characters.first, escaped.isNewline || "\"\\$`".contains(escaped) {
-                characters.removeFirst()
-                if !escaped.isNewline {
-                    current.append(escaped)
-                }
+            guard scalar == "\\" else {
+                append(scalar)
+                continue
+            }
+            if skipLineBreak() {
+                continue
+            }
+            if let escaped = scalars.first, ["\"", "\\", "$", "`"].contains(escaped) {
+                scalars.removeFirst()
+                append(escaped)
             } else {
-                current.append(character)
+                append(scalar)
             }
         }
         throw .unterminatedQuote
@@ -87,49 +106,49 @@ struct ShellTokenizer {
     private mutating func readANSIQuoted() throws(CurlImportError) {
         inWord = true
         var bytes: [UInt8] = []
-        while let character = characters.popFirst() {
-            if character == "'" {
+        while let scalar = scalars.popFirst() {
+            if scalar == "'" {
                 flush(&bytes)
                 return
             }
-            guard character == "\\", let escaped = characters.popFirst() else {
+            guard scalar == "\\", let escaped = scalars.popFirst() else {
                 flush(&bytes)
-                current.append(character)
+                append(scalar)
                 continue
             }
             if escaped == "x", let value = readNumber(radix: 16, maximumDigits: 2) {
                 bytes.append(UInt8(value))
                 continue
             }
-            if let digit = escaped.asciiValue, (UInt8(ascii: "0")...UInt8(ascii: "7")).contains(digit) {
-                let rest = readNumber(radix: 8, maximumDigits: 2, prefix: Int(digit - UInt8(ascii: "0")))
-                bytes.append(UInt8(truncatingIfNeeded: rest ?? Int(digit - UInt8(ascii: "0"))))
+            if ("0"..."7").contains(escaped) {
+                let digit = Int(escaped.value - 0x30)
+                bytes.append(UInt8(truncatingIfNeeded: readNumber(radix: 8, maximumDigits: 2, prefix: digit) ?? digit))
                 continue
             }
             flush(&bytes)
             switch escaped {
             case "u", "U":
                 if let value = readNumber(radix: 16, maximumDigits: escaped == "u" ? 4 : 8) {
-                    current.unicodeScalars.append(Unicode.Scalar(UInt32(value)) ?? "\u{FFFD}")
+                    append(Unicode.Scalar(UInt32(value)) ?? "\u{FFFD}")
                 } else {
                     current += "\\\(escaped)"
                 }
             case "c":
-                if let control = characters.first?.asciiValue {
-                    characters.removeFirst()
-                    current.unicodeScalars.append(Unicode.Scalar(control & 0x1F))
+                if let control = scalars.first, control.isASCII {
+                    scalars.removeFirst()
+                    append(Unicode.Scalar(UInt8(control.value & 0x1F)))
                 } else {
                     current += "\\c"
                 }
-            case "a": current.append("\u{07}")
-            case "b": current.append("\u{08}")
-            case "e", "E": current.append("\u{1B}")
-            case "f": current.append("\u{0C}")
-            case "n": current.append("\n")
-            case "r": current.append("\r")
-            case "t": current.append("\t")
-            case "v": current.append("\u{0B}")
-            case "\\", "'", "\"", "?": current.append(escaped)
+            case "a": append("\u{07}")
+            case "b": append("\u{08}")
+            case "e", "E": append("\u{1B}")
+            case "f": append("\u{0C}")
+            case "n": append("\n")
+            case "r": append("\r")
+            case "t": append("\t")
+            case "v": append("\u{0B}")
+            case "\\", "'", "\"", "?": append(escaped)
             default: current += "\\\(escaped)"
             }
         }
@@ -140,8 +159,8 @@ struct ShellTokenizer {
     private mutating func readNumber(radix: Int, maximumDigits: Int, prefix: Int? = nil) -> Int? {
         var value = prefix
         var count = 0
-        while count < maximumDigits, let next = characters.first, next.isASCII, let digit = next.hexDigitValue, digit < radix {
-            characters.removeFirst()
+        while count < maximumDigits, let next = scalars.first, next.isASCII, let digit = Character(next).hexDigitValue, digit < radix {
+            scalars.removeFirst()
             value = (value ?? 0) * radix + digit
             count += 1
         }
