@@ -62,11 +62,9 @@ struct OpenAPISchemaExample {
     /// The schema a `$ref` leads to, combined with its siblings where they combine; `nil` for a reference the
     /// example is already inside, or one that can't be followed.
     private mutating func target(of schema: OpenAPINode, depth: Int, references: inout Set<String>) -> Target? {
-        guard let reference = schema.value["$ref"]?.string else {
+        guard let key = resolver.targetKey(of: schema) else {
             return .schema(schema)
         }
-        // By target, so a schema reached again through a reference written another way still stops.
-        let key = resolver.targetKey(of: reference, from: schema.document) ?? "\(schema.document.absoluteString)\u{0}\(reference)"
         guard references.insert(key).inserted else {
             return nil
         }
@@ -233,25 +231,33 @@ extension OpenAPIPlanner {
 
     /// The properties an object schema requires, its `allOf` parts' included.
     mutating func requiredProperties(_ schema: OpenAPINode?, owner: ImportNote.Owner) -> Set<String> {
-        guard let schema = resolved(schema, owner: owner) else {
-            return []
-        }
-        var required = Set((schema["required"]?.value.array ?? []).compactMap(\.string))
-        for part in schema["allOf"]?.elements ?? [] {
-            required.formUnion(requiredProperties(part, owner: owner))
-        }
-        return required
+        Set(parts(of: schema, owner: owner).flatMap { $0["required"]?.value.array ?? [] }.compactMap(\.string))
     }
 
-    /// An object schema's properties in order, its `allOf` parts' included.
+    /// An object schema's properties in order, its `allOf` parts' included, the first of each name.
     mutating func objectProperties(_ schema: OpenAPINode?, owner: ImportNote.Owner) -> [(name: String, schema: OpenAPINode)] {
-        guard let schema = resolved(schema, owner: owner) else {
-            return []
+        var names: Set<String> = []
+        return parts(of: schema, owner: owner).flatMap { $0["properties"]?.members ?? [] }
+            .filter { names.insert($0.key).inserted }
+            .map { (name: $0.key, schema: $0.node) }
+    }
+
+    /// A schema, then its `allOf` parts, each followed by its own. A reference counts once, since parts can lead back to
+    /// a schema they're in, or name the same one at every level. Not recursive, since a document can chain thousands.
+    private mutating func parts(of schema: OpenAPINode?, owner: ImportNote.Owner) -> [OpenAPINode] {
+        var parts: [OpenAPINode] = []
+        var visited: Set<String> = []
+        var waiting = schema.map { [$0] } ?? []
+        while let next = waiting.popLast() {
+            if let key = resolver.targetKey(of: next), !visited.insert(key).inserted {
+                continue
+            }
+            guard let part = resolved(next, owner: owner) else {
+                continue
+            }
+            parts.append(part)
+            waiting += (part["allOf"]?.elements ?? []).reversed()
         }
-        var properties = (schema["properties"]?.members ?? []).map { (name: $0.key, schema: $0.node) }
-        for part in schema["allOf"]?.elements ?? [] {
-            properties += objectProperties(part, owner: owner).filter { part in !properties.contains { $0.name == part.name } }
-        }
-        return properties
+        return parts
     }
 }

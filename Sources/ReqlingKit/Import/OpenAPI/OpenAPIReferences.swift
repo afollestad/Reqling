@@ -149,11 +149,18 @@ struct OpenAPIResolver {
         return .failure(OpenAPIReferenceFailure(reference: node.value["$ref"]?.string ?? "", reason: "It goes through too many references."))
     }
 
-    /// What a reference names, document and pointer, however it's written: `#/a` and `api.yaml#/a` inside `api.yaml`
-    /// are the same target. `nil` for one that isn't a URL.
-    func targetKey(of reference: String, from document: URL) -> String? {
+    /// What `node`'s reference names, document and pointer, however it's written: `#/a` and `api.yaml#/a` inside
+    /// `api.yaml` are the same target. `nil` for a node that isn't a reference.
+    func targetKey(of node: OpenAPINode) -> String? {
+        guard let reference = node.value["$ref"]?.string else {
+            return nil
+        }
+        let document = node.document
         let base = source.documents[document].map { OpenAPIReferences.base(of: $0, retrievedFrom: document) } ?? document
-        return OpenAPIReferences.split(reference, base: base, document: document).map { "\($0.document.absoluteString)#\($0.pointer)" }
+        guard let target = OpenAPIReferences.split(reference, base: base, document: document) else {
+            return "\(document.absoluteString)\u{0}\(reference)"
+        }
+        return "\(target.document.absoluteString)#\(target.pointer)"
     }
 
     private func target(of reference: String, from document: URL) -> Result<OpenAPINode, OpenAPIReferenceFailure> {

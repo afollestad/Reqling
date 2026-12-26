@@ -56,6 +56,26 @@ extension OpenAPIImporterTests {
         XCTAssertEqual(order.body.urlEncoded.map { "\($0.key)=\($0.value) \($0.isEnabled)" }, ["petId=0 true", "note=string false"])
     }
 
+    /// `Node` is a part of itself, directly and through `Base`, which it also names twice.
+    func testAFormReadsASchemaThatIsPartOfItselfOnce() async throws {
+        let plan = try await plan(Self.body("multipart/form-data", schema: "$ref: '#/components/schemas/Node'", schemas: """
+        Node:
+          allOf:
+            - $ref: '#/components/schemas/Node'
+            - $ref: '#/components/schemas/Base'
+            - $ref: '#/components/schemas/Base'
+            - {type: object, required: [kind], properties: {photo: {type: string}, size: {type: integer}}}
+          required: [name]
+          properties: {name: {type: string}}
+        Base:
+          allOf: [{$ref: '#/components/schemas/Node'}]
+          properties: {kind: {type: string}, photo: {type: string, format: binary}}
+        """))
+
+        let fields = try spec(plan, "Body").body.formData.map { "\($0.key) \($0.kind) \($0.isEnabled)" }
+        XCTAssertEqual(fields, ["kind text true", "photo file false", "size text false", "name text true"], "The first part's photo counts")
+    }
+
     func testAnIntegersExampleIsOnePastItsExclusiveMinimum() async throws {
         let plan = try await plan(Self.body(schema: """
         type: object
