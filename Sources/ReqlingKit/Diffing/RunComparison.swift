@@ -31,7 +31,7 @@ public struct RunComparisonSection: Sendable, Identifiable {
 }
 
 public enum RunComparer {
-    /// Compares `older` with `newer`. JSON bodies are re-indented first (`JSONFormatter`), keeping key order, so two
+    /// Compares `older` with `newer`. JSON is re-indented first (`JSONFormatter`), keeping key order, so two
     /// responses that differ only in whitespace read as identical. Throws once the current task is cancelled; a large
     /// body takes a while, so run it off the main actor.
     public static func compare(_ older: RequestExchange, _ newer: RequestExchange) throws(CancellationError) -> RunComparison {
@@ -41,6 +41,10 @@ public enum RunComparer {
         // Every kind has three sections; titled as the newer run's, should the two ever be of different kinds.
         for index in new.titles.indices {
             sections.append(RunComparisonSection(title: new.titles[index], content: try content(old.sections[index], new.sections[index])))
+        }
+        // `isJSON` takes text whose check was cancelled for text that isn't JSON.
+        guard !Task.isCancelled else {
+            throw CancellationError()
         }
         return RunComparison(sections: sections)
     }
@@ -129,8 +133,9 @@ private struct Facets {
         switch ResponseBodyShaper.classify(response.body, contentType: contentType) {
         case .empty:
             return .text("", .plainText)
-        case .json:
-            if let pretty = try JSONFormatter.pretty(response.body), let text = String(bytes: pretty, encoding: .utf8) {
+        case .json(let source):
+            if source != .sniffed || isJSON(response.body),
+               let pretty = try JSONFormatter.pretty(response.body), let text = String(bytes: pretty, encoding: .utf8) {
                 return .text(text, .json)
             }
         case .image:
@@ -142,6 +147,20 @@ private struct Facets {
             return .binary(response.body)
         }
         return .text(text, ContentTypeLanguage.language(forContentType: contentType))
+    }
+
+    /// `text` re-indented when it's JSON, and not just text that starts like it, whose spacing is a difference to show.
+    /// A masked secret may stand for any value, or the start of a number, which can't be a 0.
+    private static func pretty(_ text: String, isDeclaredJSON: Bool = false) -> String {
+        guard isDeclaredJSON || isJSON(Data(text.replacingOccurrences(of: TemplateResolver.mask, with: "1", options: .literal).utf8)) else {
+            return text
+        }
+        return JSONFormatter.pretty(text) ?? text
+    }
+
+    /// Cut short included, as the run history leaves a long one.
+    private static func isJSON(_ text: Data) -> Bool {
+        (try? JSONStructureIndex.build(text, allowsSequence: true, allowsTruncation: true)) != nil
     }
 
     /// Sorted by name, so two servers' orderings don't read as changes.
@@ -158,7 +177,8 @@ private struct Facets {
             lines += ["", headerLines(request.headers)]
         }
         if let body = request.bodyPreview, !body.isEmpty {
-            lines += ["", JSONFormatter.pretty(body) ?? body]
+            let contentType = request.headers.first { $0.key.caseInsensitiveCompare("Content-Type") == .orderedSame }?.value
+            lines += ["", pretty(body, isDeclaredJSON: ContentTypeLanguage.language(forContentType: contentType) == .json)]
         }
         return lines.joined(separator: "\n")
     }
@@ -178,7 +198,7 @@ private struct Facets {
             switch entry.kind {
             case .event(let event):
                 let heading = "event: \(event.type)" + (event.id.map { " · id: \($0)" } ?? "")
-                return heading + "\n" + (JSONFormatter.pretty(event.data) ?? event.data)
+                return heading + "\n" + pretty(event.data)
             case .note(let note):
                 return "— \(note)"
             }
@@ -194,7 +214,7 @@ private struct Facets {
             case .message(let message):
                 let direction = message.direction == .sent ? "→ Sent" : "← Received"
                 let format = message.isBase64 ? " (base64)" : ""
-                let text = message.isBase64 ? message.text : JSONFormatter.pretty(message.text) ?? message.text
+                let text = message.isBase64 ? message.text : pretty(message.text)
                 return "\(direction) #\(entry.sequence + 1)\(format)\n\(text)"
             case .control(let direction, let text):
                 return "\(direction == .sent ? "→" : "←") \(text)"
@@ -214,7 +234,7 @@ private struct Facets {
                 lines += ["", headerLines(head.headers)]
             }
             if let body = String(data: head.body, encoding: .utf8), !body.isEmpty {
-                lines += ["", JSONFormatter.pretty(body) ?? body]
+                lines += ["", pretty(body)]
             }
         }
         if let close = record.close {

@@ -18,6 +18,45 @@ final class RunComparisonTests: XCTestCase {
         XCTAssertEqual([body.addedCount, body.removedCount], [1, 1])
     }
 
+    func testTextThatOnlyStartsLikeJSONComparesAsItIs() throws {
+        func hasChanges(_ older: String, _ newer: String, contentType: String = "text/plain") throws -> Bool {
+            let runs = [older, newer].map { exchange(body: $0, headers: [("Content-Type", contentType)]) }
+            return try RunComparer.compare(runs[0], runs[1]).sections[0].hasChanges
+        }
+
+        XCTAssertTrue(try hasChanges("[info] ready", "[info]  ready"))
+        XCTAssertFalse(try hasChanges("[1,2]", "[1, 2]"))
+        XCTAssertFalse(try hasChanges("[NaN,1]", "[NaN, 1]", contentType: "application/json"), "Declared")
+        XCTAssertFalse(try hasChanges(#"{"a":[1,"b"#, #"{"a": [1, "b"#), "Cut short")
+    }
+
+    func testSentJSONComparesByContentWhenDeclaredOrMasked() throws {
+        func hasChanges(_ older: String, _ newer: String, contentType: String) throws -> Bool {
+            let runs = [older, newer].map { body in
+                var exchange = exchange(body: "", headers: [])
+                exchange.request?.headers = [KeyValuePair(key: "content-type", value: contentType)]
+                exchange.request?.bodyPreview = body
+                return exchange
+            }
+            return try RunComparer.compare(runs[0], runs[1]).sections[2].hasChanges
+        }
+
+        XCTAssertFalse(try hasChanges(#"{"pin":••••••}"#, #"{"pin": ••••••}"#, contentType: "text/plain"))
+        XCTAssertFalse(try hasChanges(#"{"pin":••••••42}"#, #"{"pin": ••••••42}"#, contentType: "text/plain"))
+        XCTAssertFalse(try hasChanges("[1,]", "[1, ]", contentType: "application/json"))
+        XCTAssertTrue(try hasChanges("[1,]", "[1, ]", contentType: "text/plain"))
+    }
+
+    func testACancelledComparisonThrowsEvenWithNothingToDiff() async {
+        let run = exchange(body: "same", headers: [])
+        let result = await Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try RunComparer.compare(run, run)
+        }.result
+
+        XCTAssertThrowsError(try result.get()) { XCTAssertTrue($0 is CancellationError) }
+    }
+
     /// A stream compares as its events, one heading per event with its JSON re-indented, and the notes between.
     func testEventStreamsCompareTheirEvents() throws {
         func stream(_ data: String) -> RequestExchange {
