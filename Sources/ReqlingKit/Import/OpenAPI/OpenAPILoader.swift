@@ -15,8 +15,19 @@ public struct OpenAPISource: Sendable {
     /// What couldn't be loaded, one line each, for the import sheet to show before Import.
     public var problems: [String] {
         failures.keys.sorted { $0.absoluteString < $1.absoluteString }.compactMap { url in
-            failures[url].map { "“\(ImportError.displayName(of: url))”: \($0)" }
+            failures[url].map { "“\(displayName(of: url))”: \($0)" }
         }
+    }
+
+    /// A file goes by its path, within the document's folder when it's in there, since two folders can each hold one of
+    /// the same name.
+    private func displayName(of url: URL) -> String {
+        guard url.isFileURL else {
+            return ImportError.displayName(of: url)
+        }
+        let path = url.standardizedFileURL.path
+        let folder = document.location.deletingLastPathComponent().standardizedFileURL.path + "/"
+        return document.location.isFileURL && path.hasPrefix(folder) ? String(path.dropFirst(folder.count)) : path
     }
 
     /// How many operations the document describes, for the import sheet to say before Import.
@@ -26,9 +37,9 @@ public struct OpenAPISource: Sendable {
 }
 
 /// Loads every document an OpenAPI document's `$ref`s name, breadth-first, each once whatever refers to it, so cycles
-/// between files cost nothing. A document imported from a file follows other files only, and one fetched from a URL
-/// http(s) only, so a fetched document can never read this Mac's files. A document or value that can't be loaded is
-/// kept as a failure for the plan to note where it's used.
+/// between files cost nothing. A document imported from a file follows only files in its own folder, and one fetched from
+/// a URL http(s) only, so neither reaches the rest of this Mac's files. A document or value that can't be loaded is kept
+/// as a failure for the plan to note where it's used.
 public enum OpenAPILoader {
     public static let maximumDocuments = 64
     public static let maximumTotalBytes = 64 * 1024 * 1024
@@ -68,7 +79,10 @@ public enum OpenAPILoader {
     static func refusal(of target: URL, root: URL) -> String? {
         let isWeb = ["http", "https"].contains(target.scheme?.lowercased() ?? "")
         if root.isFileURL {
-            return target.isFileURL ? nil : "It wasn't loaded: a document imported from a file follows only files beside it."
+            let folder = ProjectPathResolver.canonicalPath(of: root.deletingLastPathComponent())
+            return target.isFileURL && ProjectPathResolver.canonicalPath(of: target).hasPrefix(folder + "/")
+                ? nil
+                : "It wasn't loaded: a document imported from a file follows only files in its own folder."
         }
         return isWeb ? nil : "It wasn't loaded: a document fetched from a URL never reads files on this Mac."
     }

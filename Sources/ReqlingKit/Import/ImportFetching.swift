@@ -32,7 +32,7 @@ public struct LiveImportFetcher: ImportFetching {
             guard size <= Self.maximumBytes else {
                 throw .tooLarge(name)
             }
-            guard let data = try? Data(contentsOf: url) else {
+            guard let data = try? Data(contentsOfRegularFile: url) else {
                 throw .unreadable(name)
             }
             return (data, url)
