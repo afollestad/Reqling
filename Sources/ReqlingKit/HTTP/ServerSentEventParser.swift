@@ -85,30 +85,25 @@ public struct ServerSentEventParser: Sendable {
             dispatch(into: &fields)
             return
         }
-        let text = Self.decode(line)
-        guard !text.hasPrefix(":") else {
+        // Split as bytes: as a `Character`, a colon or space takes in a combining mark that follows it.
+        let colon = line.firstIndex(of: UInt8(ascii: ":")) ?? line.endIndex
+        guard colon > line.startIndex else {
+            // A comment.
             return
         }
-        let name: Substring
-        var value: Substring
-        if let colon = text.firstIndex(of: ":") {
-            name = text[..<colon]
-            value = text[text.index(after: colon)...]
-            if value.first == " " {
-                value = value.dropFirst()
-            }
-        } else {
-            name = text[...]
-            value = ""
+        var rest = line[colon...].dropFirst()
+        if rest.first == UInt8(ascii: " ") {
+            rest.removeFirst()
         }
-        switch name {
+        let value = Self.decode(rest)
+        switch Self.decode(line[..<colon]) {
         case "event":
-            type = String(value)
+            type = value
         case "data":
             data += (hasData ? "\n" : "") + value
             hasData = true
         case "id" where !value.contains("\u{0}"):
-            lastEventIDBuffer = String(value)
+            lastEventIDBuffer = value
         case "retry" where !value.isEmpty && value.unicodeScalars.allSatisfy({ ("0"..."9").contains($0) }):
             // Digits alone fail only by overflowing.
             fields.append(.retry(min(max(Int(value) ?? .max, Self.retryRange.lowerBound), Self.retryRange.upperBound)))
@@ -118,9 +113,9 @@ public struct ServerSentEventParser: Sendable {
     }
 
     /// The spec decodes the stream as UTF-8 with replacement: one bad byte becomes U+FFFD, rather than losing the line.
-    private static func decode(_ line: [UInt8]) -> String {
+    private static func decode(_ bytes: ArraySlice<UInt8>) -> String {
         // swiftlint:disable:next optional_data_string_conversion
-        String(decoding: line, as: UTF8.self)
+        String(decoding: bytes, as: UTF8.self)
     }
 
     /// A blank line: the last event ID takes the buffer's value whether or not an event fires, then any data fires.

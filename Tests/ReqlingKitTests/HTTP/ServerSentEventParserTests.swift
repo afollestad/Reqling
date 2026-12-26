@@ -17,6 +17,14 @@ final class ServerSentEventParserTests: XCTestCase {
         XCTAssertEqual(Self.parse("event: lone\n\ndata: next\n\n"), [.event(ServerSentEvent(data: "next"))])
     }
 
+    func testAValueMayStartWithACombiningMark() {
+        XCTAssertEqual(Self.parse("data:\u{301}a\ndata: \u{301}b\n\n"), [.event(ServerSentEvent(data: "\u{301}a\n\u{301}b"))])
+        XCTAssertEqual(Self.parse("id:\u{20DD}\nevent: \u{FE0F}\ndata: a\n\n"), [
+            .lastEventID("\u{20DD}"),
+            .event(ServerSentEvent(type: "\u{FE0F}", id: "\u{20DD}", data: "a"))
+        ])
+    }
+
     func testEveryLineEndingEndsALine() {
         XCTAssertEqual(
             Self.parse("data: a\r\n\r\ndata: b\r\rdata: c\n\n"),
