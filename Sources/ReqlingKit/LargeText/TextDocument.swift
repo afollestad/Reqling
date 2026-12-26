@@ -134,7 +134,9 @@ public struct TextDocument: Sendable, Identifiable {
     /// The text of `range`, which must start and end on character boundaries.
     public func text(in range: Range<Int>) -> String {
         let slice = bytes[(bytes.startIndex + range.lowerBound)..<(bytes.startIndex + range.upperBound)]
-        return String(bytes: slice, encoding: .utf8) ?? ""
+        // `String(bytes:encoding:)` drops a byte order mark, and the viewer finds a byte by counting the text's characters.
+        // swiftlint:disable:next optional_data_string_conversion
+        return String(decoding: slice, as: UTF8.self)
     }
 
     /// Calls `body` with the bytes, which views read from without copying.

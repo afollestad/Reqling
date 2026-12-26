@@ -89,6 +89,25 @@ final class TextDocumentTests: XCTestCase {
         XCTAssertEqual(tokens.map(\.role), [.comment])
     }
 
+    func testAByteOrderMarkShiftsNothing() throws {
+        let marked = try document("\u{FEFF}<a>é</a>", .xml)
+        let tokens = TextHighlighter(document: marked).tokens(in: marked.byteRange(ofLine: 0), line: 0)
+        let plain = try document("<a>é</a>", .xml)
+        let expected = TextHighlighter(document: plain).tokens(in: plain.byteRange(ofLine: 0), line: 0)
+        XCTAssertFalse(expected.isEmpty)
+        XCTAssertEqual(tokens.map { $0.range.lowerBound - 3 }, expected.map(\.range.lowerBound))
+        XCTAssertEqual(tokens.map(\.role), expected.map(\.role))
+        XCTAssertEqual(marked.text(in: 0..<marked.length), "\u{FEFF}<a>é</a>", "A row counts bytes by its text's characters")
+
+        // Past the limit for tokenizing the text whole, a line at a time.
+        let long = String(repeating: "\n- item", count: SyntaxTokenizer.maximumLength / 7 + 1)
+        let yaml = try document("\u{FEFF}key: 1" + long, .yaml)
+        XCTAssertEqual(
+            TextHighlighter(document: yaml).tokens(in: yaml.byteRange(ofLine: 0), line: 0).map { yaml.text(in: $0.range) },
+            ["key", "1"]
+        )
+    }
+
     func testFindsCaseInsensitivelyInBytes() throws {
         let text = try document("Hello hello\nHÉLLO héllo")
         XCTAssertEqual(try text.find("hello").matches.map { text.text(in: $0) }, ["Hello", "hello"])

@@ -4,20 +4,26 @@ import ReqlingKit
 
 /// Selecting text: points to bytes, words and lines around a byte, and copying.
 extension CodeViewerView {
+    /// Where the text starts: past any byte order mark, which is never selected, since nothing shows it and a word copied
+    /// with it doesn't match where it's pasted.
+    private var textStart: Int {
+        document?.withBytes { $0.starts(with: [0xEF, 0xBB, 0xBF]) } == true ? 3 : 0
+    }
+
     /// The character boundary nearest `point`, in the document view's coordinates.
     func byteOffset(at point: NSPoint) -> Int {
         guard let layout = wrapLayout, let document else {
             return 0
         }
         if point.y < CodeViewerMetrics.verticalInset {
-            return 0
+            return textStart
         }
         if point.y >= top(ofRow: layout.rowCount) {
             return document.length
         }
         let rendered = renderedRow(row(atY: point.y), in: layout)
         let index = CTLineGetStringIndexForPosition(rendered.line, CGPoint(x: point.x - textInset, y: 0))
-        return index == kCFNotFound ? rendered.bytes.lowerBound : rendered.map.byte(atUTF16: index)
+        return max(textStart, index == kCFNotFound ? rendered.bytes.lowerBound : rendered.map.byte(atUTF16: index))
     }
 
     /// Starts a selection at `point`: a caret, the word there on a double-click, the line on a triple-click, or an
@@ -47,8 +53,8 @@ extension CodeViewerView {
         guard let document else {
             return
         }
-        selection = 0..<document.length
-        selectionAnchor = 0
+        selection = textStart..<document.length
+        selectionAnchor = textStart
     }
 
     var hasSelection: Bool {
@@ -117,6 +123,7 @@ extension CodeViewerView {
             return offset..<offset
         }
         let line = document.byteRange(ofLine: document.line(containing: offset))
+        let first = max(line.lowerBound, textStart)
         return document.withBytes { bytes in
             func isWord(_ index: Int) -> Bool {
                 let byte = bytes[index]
@@ -135,7 +142,7 @@ extension CodeViewerView {
                 return offset..<end
             }
             var start = offset
-            while start > line.lowerBound, isWord(start - 1) {
+            while start > first, isWord(start - 1) {
                 start -= 1
             }
             var end = offset
@@ -152,7 +159,7 @@ extension CodeViewerView {
             return offset..<offset
         }
         let line = document.line(containing: offset)
-        let start = document.byteRange(ofLine: line).lowerBound
+        let start = max(textStart, document.byteRange(ofLine: line).lowerBound)
         let end = line + 1 < document.lineCount ? document.byteRange(ofLine: line + 1).lowerBound : document.length
         return start..<end
     }

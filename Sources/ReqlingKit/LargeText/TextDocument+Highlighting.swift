@@ -26,15 +26,16 @@ extension TextDocument {
             case .json:
                 return .json(checkpoints: try jsonCheckpoints(in: bytes, length: length, lineStarts: lineStarts))
             default:
-                guard utf16Count <= SyntaxTokenizer.maximumLength,
-                      let text = String(bytes: bytes[bytes.startIndex..<(bytes.startIndex + length)], encoding: .utf8) else {
+                guard utf16Count <= SyntaxTokenizer.maximumLength else {
                     return .perLine
                 }
-                let tokens = SyntaxTokenizer.tokens(in: text, language: language)
+                let tokens = bytes.withUnsafeBytes {
+                    ByteToken.tokenizing($0.bindMemory(to: UInt8.self), in: 0..<length, language: language)
+                }
                 if Task.isCancelled {
                     throw CancellationError()
                 }
-                return .tokens(bytes.withUnsafeBytes { ByteToken.converting(tokens, in: $0.bindMemory(to: UInt8.self), from: 0) })
+                return .tokens(tokens)
             }
         }
 
@@ -150,9 +151,7 @@ public final class TextHighlighter {
         var tokens: [ByteToken] = []
         // Past the regex limit a line gets no colors, as the whole text would; decoding it alone is not worth it.
         if range.count <= SyntaxTokenizer.maximumLength {
-            let text = document.text(in: range)
-            let found = SyntaxTokenizer.tokens(in: text, language: document.language)
-            tokens = document.withBytes { ByteToken.converting(found, in: $0, from: range.lowerBound) }
+            tokens = document.withBytes { ByteToken.tokenizing($0, in: range, language: document.language) }
         }
         lastLine = (line, tokens)
         return tokens
@@ -160,6 +159,14 @@ public final class TextHighlighter {
 }
 
 extension ByteToken {
+    /// The tokens of the UTF-8 text in `range`, past any byte order mark, which no rule for a line's start allows for.
+    static func tokenizing(_ bytes: UnsafeBufferPointer<UInt8>, in range: Range<Int>, language: SyntaxLanguage) -> [ByteToken] {
+        let start = range.lowerBound + (bytes[range].starts(with: [0xEF, 0xBB, 0xBF]) ? 3 : 0)
+        // swiftlint:disable:next optional_data_string_conversion
+        let text = String(decoding: UnsafeBufferPointer(rebasing: bytes[start..<range.upperBound]), as: UTF8.self)
+        return converting(SyntaxTokenizer.tokens(in: text, language: language), in: bytes, from: start)
+    }
+
     /// `tokens` (UTF-16 ranges into text whose UTF-8 starts at byte `base`) as byte ranges, in one forward walk; they
     /// must be sorted and not overlap, as `SyntaxTokenizer` returns them.
     static func converting(_ tokens: [SyntaxToken], in bytes: UnsafeBufferPointer<UInt8>, from base: Int) -> [ByteToken] {

@@ -66,6 +66,29 @@ final class CodeViewerTests: XCTestCase {
         XCTAssertEqual(NSPasteboard.general.string(forType: .string), "hello wörld\nsecond line")
     }
 
+    func testAByteOrderMarkIsNeitherSelectedNorCounted() throws {
+        try show("\u{FEFF}{}")
+        viewer.beginSelection(at: point(row: 0, columns: 0.2), clickCount: 2, extending: false)
+        XCTAssertEqual(viewer.selectedText, "{")
+
+        try show("\u{FEFF}id\tname\n日本\tx")
+        for (clicks, text) in [2: "id", 3: "id\tname\n"] {
+            viewer.beginSelection(at: point(row: 0, columns: 0.2), clickCount: clicks, extending: false)
+            XCTAssertEqual(viewer.selectedText, text)
+        }
+        viewer.selectAllText()
+        XCTAssertEqual(viewer.selectedText, "id\tname\n日本\tx")
+        viewer.beginSelection(at: point(row: 1, columns: 0), clickCount: 1, extending: true)
+        XCTAssertEqual(viewer.selectedText, "id\tname\n")
+        viewer.beginSelection(at: point(row: 1, columns: 0), clickCount: 1, extending: false)
+        viewer.extendSelection(to: viewer.byteOffset(at: .zero))
+        XCTAssertEqual(viewer.selectedText, "id\tname\n")
+
+        let layout = try XCTUnwrap(viewer.wrapLayout)
+        XCTAssertEqual(viewer.renderedRow(0, in: layout).text, "\u{FEFF}id  name")
+        XCTAssertEqual(viewer.renderedRow(1, in: layout).text, "日本    x", "A wide character takes two columns")
+    }
+
     func testWrapsLongLinesToTheWidthAndKeepsSelectingAcrossRows() throws {
         let long = String(repeating: "abcdefghij", count: 30)
         try show(long)

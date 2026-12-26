@@ -141,7 +141,7 @@ extension CodeViewerView {
             let shown = displayed(scalar, column: column)
             text.append(shown)
             utf16Length += shown.utf16.count
-            column += scalar == "\t" ? shown.count : 1
+            column += scalar == "\t" ? shown.count : TextColumns.width(of: scalar.value)
             offset += scalar.utf8.count
         }
         return (text, CodeViewerRowMap(bytes: range, utf16Starts: utf16Starts, byteStarts: byteStarts, utf16Length: utf16Length))

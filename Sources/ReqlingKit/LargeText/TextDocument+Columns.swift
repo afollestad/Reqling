@@ -106,7 +106,7 @@ extension TextDocument {
 }
 
 /// How characters measure in columns, shared by the index and everything that walks a line.
-enum TextColumns {
+public enum TextColumns {
     static let tabWidth = 4
 
     /// One character at `offset` (a byte in a line): how many bytes it takes and how many columns it adds after
@@ -163,7 +163,8 @@ enum TextColumns {
         return (offset + 1..<bytes.count).allSatisfy { bytes[$0] & 0xC0 == 0x80 }
     }
 
-    static func width(of scalar: UInt32) -> Int {
+    /// The columns any character but a tab takes.
+    public static func width(of scalar: UInt32) -> Int {
         if scalar < 0x0300 {
             return 1
         }
