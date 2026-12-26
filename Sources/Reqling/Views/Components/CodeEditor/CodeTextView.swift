@@ -317,12 +317,17 @@ final class CodeTextView: NSTextView, @preconcurrency NSTextLayoutManagerDelegat
     // MARK: - Editing
 
     override func didChangeText() {
+        reportChange()
+        offerCompletionAfterOpeningBraces()
+    }
+
+    /// `didChangeText` without offering completion, for a change that wasn't typed.
+    func reportChange() {
         super.didChangeText()
         refreshHighlighting()
         hideHover()
         updateAssistantCompletion()
         updateSignatureHelp()
-        offerCompletionAfterOpeningBraces()
     }
 
     /// Return submits a single-line field. Without a submit action it goes to the window's key equivalents, which is

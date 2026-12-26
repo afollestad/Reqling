@@ -30,6 +30,18 @@ extension CodeTextView {
         }
         owner?.dropHistory()
         Self.historyOwners.setObject(self, forKey: manager)
+        for name in [Notification.Name.NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange] {
+            NotificationCenter.default.removeObserver(self, name: name, object: nil)
+            NotificationCenter.default.addObserver(self, selector: #selector(historyDidMove), name: name, object: manager)
+        }
+    }
+
+    /// With TextKit 2, ⌘Z and ⇧⌘Z change the text without calling `didChangeText`, which would leave the binding, and so
+    /// what is sent and saved, with the text from before.
+    @objc private func historyDidMove(_ notification: Notification) {
+        if let manager = notification.object as? UndoManager, Self.historyOwners.object(forKey: manager) === self {
+            reportChange()
+        }
     }
 
     /// A removed row or a switched tab takes its editor out of the window; drop its history while `undoManager` still

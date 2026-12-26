@@ -5,8 +5,24 @@ import XCTest
 
 @testable import Reqling
 
-/// Undo never reaching another item's text.
+/// Undo reaching what the editor is bound to, and never another item's text.
 extension CodeTextViewTests {
+    func testUndoAndRedoReachTheBinding() {
+        for isSingleLine in [true, false] {
+            let host = UndoHost()
+            let textView = makeTextView(isSingleLine: isSingleLine, text: "a", delegate: host)
+            let window = focus(textView)
+            defer { window.close() }
+            type("b", into: textView, host: host)
+            XCTAssertEqual(host.reported.last, "ab")
+
+            host.manager.undo()
+            XCTAssertEqual(host.reported.last, "a")
+            host.manager.redo()
+            XCTAssertEqual(host.reported.last, "ab")
+        }
+    }
+
     /// Two folders or projects whose texts match would otherwise share an editor, and with it one's undo history.
     func testEachFolderAndProjectGetsItsOwnEditors() throws {
         let fixture = AppFixture()
