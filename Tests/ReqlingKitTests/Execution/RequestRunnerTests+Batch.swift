@@ -240,6 +240,32 @@ extension RequestRunnerTests {
         XCTAssertEqual(run.notes, [])
     }
 
+    func testARunDoesntStartOnATrustAnswerThatCameTooLate() async throws {
+        let server = try await batchServer()
+        for refusal in [BatchRunRefusal.scriptsChanged, .projectUnavailable] {
+            let project = try batchProject(base: server.baseURL, paths: ["me"], trust: .unknown)
+            try setScripts(ScriptSet(preRequest: "rq.variables.set('x', '1')"), on: project["me"], in: project)
+            let runner = makeRunner()
+            let decider = GatedTrustDecider()
+            runner.trustDecider = decider
+            let batches = BatchRunner(runner: runner)
+            let request = try plan(project)
+
+            let start = Task { try await batches.begin(request, mayPromptForTrust: true) }
+            await waitUntil("The run asks about the scripts") { decider.questions == 1 }
+            if refusal == .scriptsChanged {
+                try setScripts(ScriptSet(preRequest: "rq.variables.set('x', '2')"), on: project["me"], in: project)
+            } else {
+                fixture.library.removeProject(project.id)
+            }
+            decider.answer()
+
+            let result = await start.result
+            XCTAssertThrowsError(try result.get()) { XCTAssertEqual($0 as? BatchRunRefusal, refusal) }
+        }
+        XCTAssertTrue(server.requests.isEmpty)
+    }
+
     func testADismissedTrustQuestionStartsNothingButAnAgentsRunGoesWithoutScripts() async throws {
         let server = try await batchServer()
         let project = try batchProject(base: server.baseURL, paths: ["me"], trust: .unknown)

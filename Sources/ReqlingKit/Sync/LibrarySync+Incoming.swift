@@ -411,8 +411,8 @@ extension LibrarySync {
     /// adopted again may carry trust from before it fell off the list, which covered scripts that may since have changed.
     private func noteChanges(from previous: ProjectDocument?, to document: ProjectDocument) {
         let id = document.id
-        let scripts = scriptSignature(document)
-        let changedScripts = previous.map { scriptSignature($0) != scripts } ?? !scripts.isEmpty
+        let scripts = document.allScripts
+        let changedScripts = previous.map { $0.allScripts != scripts } ?? !scripts.isEmpty
         if changedScripts, lifecycle.workspace.projectState(id).scriptTrust == .trusted {
             lifecycle.workspace.updateProject(id) { $0.scriptTrust = .unknown }
         }
@@ -420,23 +420,6 @@ extension LibrarySync {
         let after = Set(document.allRequests.map(\.0.id))
         removedRequests[id, default: []].formUnion(before.subtracting(after))
         addedRequests[id, default: []].formUnion(after.subtracting(before))
-    }
-
-    private func scriptSignature(_ document: ProjectDocument) -> [String: ScriptSet] {
-        var scripts: [String: ScriptSet] = ["project": document.scripts]
-        func visit(_ nodes: [RequestNode]) {
-            for node in nodes {
-                switch node {
-                case .folder(let folder):
-                    scripts[folder.id.description] = folder.scripts
-                    visit(folder.children)
-                case .request(let request):
-                    scripts[request.id.description] = request.scripts
-                }
-            }
-        }
-        visit(document.items)
-        return scripts.filter { !$0.value.isEmpty }
     }
 
     /// Queues what a merge sends back. A merged edit keeps the time of the edit here it carries, so it doesn't look newer

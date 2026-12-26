@@ -357,6 +357,8 @@ public enum BatchRunRefusal: Error, Equatable, Sendable, LocalizedError {
     case nothingToRun
     /// The person dismissed the trust question, so nothing ran.
     case trustDismissed
+    /// The scripts changed while the person was asked about them, so no answer covers them.
+    case scriptsChanged
     /// The caller stopped waiting while the trust question was open.
     case cancelled
     /// The data file couldn't be read again.
@@ -369,6 +371,7 @@ public enum BatchRunRefusal: Error, Equatable, Sendable, LocalizedError {
         case .environmentUnavailable: "The environment no longer exists."
         case .nothingToRun: "There are no requests to run."
         case .trustDismissed: "The run didn't start, since the question about the project's scripts was dismissed."
+        case .scriptsChanged: "The run didn't start, since the project's scripts changed while Reqling asked about them. Run it again to decide."
         case .cancelled: "The run was cancelled before it started."
         case .data(let error): error.message
         }

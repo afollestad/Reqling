@@ -221,7 +221,10 @@ public final class BatchRunner {
                 throw .cancelled
             }
             if answer == nil, mayPromptForTrust, runner.trustDecider != nil {
-                throw .trustDismissed
+                guard let current = runner.library.document(document.id) else {
+                    throw .projectUnavailable
+                }
+                throw current.allScripts == document.allScripts ? .trustDismissed : .scriptsChanged
             }
             trust = answer == true ? .trusted : .declined
         }

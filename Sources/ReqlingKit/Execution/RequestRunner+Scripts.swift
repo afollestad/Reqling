@@ -101,10 +101,12 @@ extension RequestRunner {
     }
 
     /// Asks the person whether `project`'s scripts may run, listing `files`; `nil` when the question was dismissed, or
-    /// nobody may be asked. Every caller waiting meanwhile shares one question, and the question saves its own answer, so
-    /// a caller that stops waiting (a stopped folder or project run) leaves nothing stale and loses no answer.
+    /// nobody may be asked. A yes also counts as `nil` when another Mac or an agent changed the scripts while the question
+    /// was open: it would trust ones nobody was asked about. Every caller waiting meanwhile shares one question, and the
+    /// question saves its own answer, so a caller that stops waiting (a stopped folder or project run) leaves nothing
+    /// stale and loses no answer.
     func askTrust(project: ProjectID, files: [String], options: RunOptions) async -> Bool? {
-        guard options.mayPromptForTrust, let trustDecider, let name = library.document(project)?.name else {
+        guard options.mayPromptForTrust, let trustDecider, let document = library.document(project) else {
             return nil
         }
         let prompt: Task<Bool?, Never>
@@ -113,9 +115,12 @@ extension RequestRunner {
         } else {
             let token = UUID()
             prompt = Task {
-                let answer = await trustDecider.decideScriptTrust(projectName: name, files: files)
+                let answer = await trustDecider.decideScriptTrust(projectName: document.name, files: files)
                 if self.trustPrompts[project]?.token == token {
                     self.trustPrompts[project] = nil
+                }
+                guard let current = self.library.document(project), answer != true || current.allScripts == document.allScripts else {
+                    return nil
                 }
                 if let answer {
                     self.workspace.updateProject(project) { $0.scriptTrust = answer ? .trusted : .declined }

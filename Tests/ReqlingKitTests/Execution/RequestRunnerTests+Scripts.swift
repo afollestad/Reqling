@@ -245,6 +245,45 @@ extension RequestRunnerTests {
         XCTAssertEqual(body(again), "trusted")
     }
 
+    /// As when another Mac or an agent changes them: a yes would trust scripts nobody was asked about, and a no still
+    /// means no.
+    func testScriptsChangedWhileAskingAreNotTrusted() async throws {
+        let server = try await authServer()
+        for (answer, kept) in [(true, ScriptTrust.unknown), (false, .declined)] {
+            let project = try scriptedProject(base: server.baseURL, trust: .unknown)
+            try setScripts(project, request: project.profile.id, ScriptSet(preRequest: "rq.variables.set('x', '1')"))
+            let decider = GatedTrustDecider()
+            let runner = makeRunner()
+            runner.trustDecider = decider
+
+            let run = Task { await runner.run(project.profile.id, in: project.id, options: RunOptions(mayPromptForTrust: true)) }
+            await waitUntil("Me asks about the scripts") { decider.questions == 1 }
+            try setScripts(project, request: project.login.id, ScriptSet(preRequest: "rq.variables.set('y', '1')"))
+            decider.answer(answer)
+
+            let exchange = await run.value
+            XCTAssertEqual(exchange.scriptReport?.phase(.preRequest)?.skipReason, .untrusted)
+            XCTAssertEqual(workspace.projectState(project.id).scriptTrust, kept)
+        }
+    }
+
+    func testAnswerAboutAProjectRemovedWhileAskingIsNotKept() async throws {
+        let server = try await authServer()
+        let project = try scriptedProject(base: server.baseURL, trust: .unknown)
+        try setScripts(project, request: project.profile.id, ScriptSet(preRequest: "rq.variables.set('x', '1')"))
+        let decider = GatedTrustDecider()
+        let runner = makeRunner()
+        runner.trustDecider = decider
+
+        let run = Task { await runner.run(project.profile.id, in: project.id, options: RunOptions(mayPromptForTrust: true)) }
+        await waitUntil("Me asks about the scripts") { decider.questions == 1 }
+        fixture.library.removeProject(project.id)
+        decider.answer()
+        _ = await run.value
+
+        XCTAssertEqual(workspace.projectState(project.id).scriptTrust, .unknown)
+    }
+
     func testStoppingAStreamStillRunsPostResponseScriptsOnWhatArrived() async throws {
         let feed = StreamFeed()
         let server = try await TestHTTPServer.start { _ in .stream(headers: [("Content-Type", "text/event-stream")], feed: feed) }
@@ -388,15 +427,17 @@ final class GatedTrustDecider: ScriptTrustDeciding {
     private(set) var questions = 0
     private(set) var lastFiles: [String] = []
     @ObservationIgnored private let gate = TestGate()
+    @ObservationIgnored private var answer = true
 
     func decideScriptTrust(projectName: String, files: [String]) async -> Bool? {
         questions += 1
         lastFiles = files
         await gate.wait()
-        return true
+        return answer
     }
 
-    func answer() {
+    func answer(_ answer: Bool = true) {
+        self.answer = answer
         gate.open()
     }
 }

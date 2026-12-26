@@ -42,6 +42,24 @@ extension ProjectDocument {
         return !scripts.isEmpty || any(items)
     }
 
+    /// Every script in the project by the ID of what holds it, to tell whether any changed.
+    var allScripts: [String: ScriptSet] {
+        var all = ["project": scripts]
+        func add(_ nodes: [RequestNode]) {
+            for node in nodes {
+                switch node {
+                case .request(let request):
+                    all[request.id.description] = request.scripts
+                case .folder(let folder):
+                    all[folder.id.description] = folder.scripts
+                    add(folder.children)
+                }
+            }
+        }
+        add(items)
+        return all.filter { !$0.value.isEmpty }
+    }
+
     /// The scripts that run for `item` in `phase`, in order, ready for the runner.
     public func scriptLevels(of item: RequestItem, phase: ScriptPhase) -> [ScriptLevelSource] {
         let owners = scriptOwners(of: item)
