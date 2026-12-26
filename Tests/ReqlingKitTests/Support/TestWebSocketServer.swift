@@ -37,6 +37,8 @@ final class TestWebSocketServer: Sendable {
         var answersClose = true
         /// Closes the TCP connection after answering a close, as a server should.
         var closesAfterClose = true
+        /// `false` leaves whatever follows the handshake unread, so the client's writes stall once the buffers fill.
+        var reads = true
     }
 
     /// A frame as received, unmasked.
@@ -123,6 +125,17 @@ final class TestWebSocketServer: Sendable {
     /// Sends `frame` on the newest connection.
     func send(_ frame: WebSocketFrame) async throws {
         try await latest().writeAndFlush(frame)
+    }
+
+    /// Reads `count` bytes or a little more from the newest connection, one `Behavior.reads` left unread, then stops.
+    func read(atLeast count: Int) async throws {
+        let connection = try latest()
+        let done = connection.eventLoop.makePromise(of: Void.self)
+        try await connection.eventLoop.submit {
+            try connection.pipeline.syncOperations.addHandler(ReadLimit(count, done: done), position: .first)
+        }.get()
+        try await connection.setOption(.autoRead, value: true).get()
+        try await done.futureResult.get()
     }
 
     /// Ends the newest connection's TCP without a close frame.
@@ -242,12 +255,40 @@ private final class HandshakeHandler: ChannelInboundHandler, RemovableChannelHan
             try? pipeline.addHandler(ByteToMessageHandler(WebSocketFrameDecoder(maxFrameSize: 64 * 1024 * 1024)))
             try? pipeline.addHandler(FrameHandler(server: server, behavior: behavior))
             server.opened(context.channel)
+            if !behavior.reads {
+                context.channel.setOption(.autoRead, value: false).whenFailure { _ in }
+            }
             for frame in frames {
                 context.channel.write(frame, promise: nil)
             }
             context.channel.flush()
             pipeline.removeHandler(self, promise: nil)
         }
+    }
+}
+
+/// Turns reading off once `remaining` bytes have come.
+private final class ReadLimit: ChannelInboundHandler {
+    typealias InboundIn = ByteBuffer
+
+    private var remaining: Int
+    private let done: EventLoopPromise<Void>
+
+    init(_ remaining: Int, done: EventLoopPromise<Void>) {
+        self.remaining = remaining
+        self.done = done
+    }
+
+    func channelRead(context: ChannelHandlerContext, data: NIOAny) {
+        remaining -= unwrapInboundIn(data).readableBytes
+        if remaining <= 0 {
+            context.channel.setOption(.autoRead, value: false).cascade(to: done)
+        }
+        context.fireChannelRead(data)
+    }
+
+    func handlerRemoved(context: ChannelHandlerContext) {
+        done.fail(ChannelError.ioOnClosedChannel)
     }
 }
 

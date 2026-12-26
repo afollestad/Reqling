@@ -4,7 +4,7 @@ import NIOWebSocket
 
 /// One open connection, from the 101 until it closes: a single loop owns its state and makes every write, so a pong, a
 /// close echo, and the caller's messages never race each other onto the wire. A reader task, a forwarder of the
-/// outbox's commands, and the timers only feed it `Input`s.
+/// outbox's commands, the timers, and each write's end only feed it `Input`s.
 ///
 /// The connection is held to the protocol as a browser holds it (RFC 6455): a frame a client must never get, text that
 /// is not UTF-8, or a close code a server may not send closes it with 1002 or 1007, and the run ends in a `violation`.
@@ -17,6 +17,15 @@ struct WebSocketSession: Sendable {
         /// From the keepalive timer `generation` started, so a tick queued just before a change is ignored.
         case keepaliveTick(generation: Int)
         case closeTimeout
+        /// A frame handed to the channel went out, or no longer can.
+        case settled(Outgoing?, wasWritten: Bool)
+    }
+
+    /// What a frame was, reported once it has gone out.
+    enum Outgoing: Sendable {
+        case message(index: Int)
+        case ping(id: UInt64)
+        case close(code: UInt16?, reason: String)
     }
 
     let channel: NIOAsyncChannel<WebSocketFrame, WebSocketFrame>
@@ -34,7 +43,7 @@ struct WebSocketSession: Sendable {
     /// close handshake itself (`Input.command(.close)`) when it is cancelled.
     func run(outbox: WebSocketOutbox, inputs: AsyncStream<Input>, feed: AsyncStream<Input>.Continuation) async -> WebSocketEnd {
         do {
-            return try await channel.executeThenClose { inbound, outbound in
+            return try await channel.executeThenClose { inbound, _ in
                 await withTaskGroup(of: Void.self) { group -> WebSocketEnd in
                     group.addTask {
                         do {
@@ -51,18 +60,19 @@ struct WebSocketSession: Sendable {
                             feed.yield(.command(command))
                         }
                     }
-                    var loop = Loop(session: self, outbound: outbound, feed: feed)
+                    var loop = Loop(session: self, feed: feed)
                     loop.restartKeepalive()
                     var end: WebSocketEnd = .dropped("The connection closed without a close frame (1006).")
                     for await input in inputs {
-                        if let finished = await loop.handle(input, startCloseTimer: {
+                        await loop.handle(input, startCloseTimer: {
                             let (sleep, timeout) = (sleep, closeTimeout)
                             group.addTask {
                                 if (try? await sleep(timeout)) != nil {
                                     feed.yield(.closeTimeout)
                                 }
                             }
-                        }) {
+                        })
+                        if let finished = loop.finished {
                             end = finished
                             break
                         }
@@ -81,11 +91,19 @@ struct WebSocketSession: Sendable {
 /// The session's state, changed only by `handle`, one input at a time.
 private struct Loop {
     let session: WebSocketSession
-    let outbound: NIOAsyncChannelOutboundWriter<WebSocketFrame>
     let feed: AsyncStream<WebSocketSession.Input>.Continuation
+    /// Frames handed to the channel and not settled yet, and the bytes of every frame handed to it.
+    var unsettled = 0
+    var queuedBytes = 0
+    /// Set once the connection has closed; `finished` once every frame has settled too.
+    var end: WebSocketEnd?
     /// Counts message commands, numbering `WebSocketEvent.sent`.
     var messageIndex = 0
+    /// The messages the connection closed on before they went out, noted together, since a script can queue thousands.
+    var unsent: ClosedRange<Int>?
+    /// The close frame, once queued; `closeWentOut` once it has left.
     var sentClose: (code: UInt16?, reason: String)?
+    var closeWentOut = false
     var receivedClose: (code: UInt16?, reason: String)?
     var serverClosedFirst = false
     var violation: (code: UInt16, message: String)?
@@ -95,48 +113,91 @@ private struct Loop {
     /// The keepalive ping waiting for any sign of life, which ends the connection when the next tick finds it waiting.
     var keepalivePing: UInt64?
     var trafficSinceTick = false
+    /// `sentBytes()` at the last tick that found frames still waiting to go out.
+    var sentBytesAtTick: Int?
     var keepalive: Duration?
     /// Ticks every `keepalive`. Unstructured, unlike the session's other inputs, so a change can cancel it at once
     /// rather than leave it asleep for the rest of the old interval.
     var keepaliveTimer: Task<Void, Never>?
     var keepaliveGeneration = 0
 
-    init(session: WebSocketSession, outbound: NIOAsyncChannelOutboundWriter<WebSocketFrame>, feed: AsyncStream<WebSocketSession.Input>.Continuation) {
+    init(session: WebSocketSession, feed: AsyncStream<WebSocketSession.Input>.Continuation) {
         self.session = session
-        self.outbound = outbound
         self.feed = feed
         keepalive = session.keepalive
     }
 
-    /// The end once the connection has closed, or `nil` while it is open.
-    mutating func handle(_ input: WebSocketSession.Input, startCloseTimer: () -> Void) async -> WebSocketEnd? {
+    /// The end, once the connection has closed and what became of every frame is reported.
+    var finished: WebSocketEnd? {
+        unsettled == 0 ? end : nil
+    }
+
+    mutating func handle(_ input: WebSocketSession.Input, startCloseTimer: () -> Void) async {
         switch input {
+        case .settled(let outgoing, let wasWritten):
+            unsettled -= 1
+            if let outgoing, wasWritten {
+                report(outgoing)
+            } else if case .message(let index)? = outgoing {
+                unsent = (unsent?.lowerBound ?? index)...index
+            }
+        case _ where end != nil:
+            break
         case .command(let command):
-            await perform(command, startCloseTimer: startCloseTimer)
+            perform(command, startCloseTimer: startCloseTimer)
         case .frame(let frame):
             // A pong only answers a ping; counting it would make an idle connection's keepalive skip every other tick.
             if frame.opcode != .pong {
                 trafficSinceTick = true
             }
             keepalivePing = nil
-            await receive(frame, startCloseTimer: startCloseTimer)
+            receive(frame, startCloseTimer: startCloseTimer)
         case .keepaliveTick(let generation):
             if generation == keepaliveGeneration {
                 await tick()
             }
         case .closeTimeout:
-            let text = receivedClose == nil
-                ? "The server didn't answer the close in \(Self.describe(session.closeTimeout)), so Reqling closed the connection."
-                : "The server didn't close the connection after the close handshake, so Reqling did."
+            let timeout = Self.describe(session.closeTimeout)
+            let text = if !closeWentOut {
+                "The close was still waiting to go out after \(timeout), so Reqling closed the connection."
+            } else if receivedClose == nil {
+                "The server didn't answer the close in \(timeout), so Reqling closed the connection."
+            } else {
+                "The server didn't close the connection after the close handshake, so Reqling did."
+            }
             session.sink.control(.note(text))
             session.underlying.close(promise: nil)
         case .inboundEnded(let error):
-            return await ended(error)
+            end = ended(error)
+            // A broken frame leaves the connection open, and a server that isn't reading would keep frames waiting.
+            session.underlying.close(promise: nil)
         }
-        return nil
+        if finished != nil, let unsent {
+            let (first, last) = (unsent.lowerBound + 1, unsent.upperBound + 1)
+            let messages = first == last ? "Message \(first) wasn't" : "Messages \(first)–\(last) weren't"
+            session.sink.control(.note("\(messages) sent: the connection closed first."))
+        }
     }
 
-    private mutating func perform(_ command: WebSocketCommand, startCloseTimer: () -> Void) async {
+    private mutating func report(_ outgoing: WebSocketSession.Outgoing) {
+        switch outgoing {
+        case .message(let index):
+            trafficSinceTick = true
+            session.sink.sent(index: index)
+        case .ping(let id):
+            outstandingPings[id] = session.now()
+            // As with pongs, counting a keepalive's own ping would skip every other tick.
+            if id != keepalivePing {
+                trafficSinceTick = true
+            }
+            session.sink.control(.pingSent(id: id))
+        case .close(let code, let reason):
+            closeWentOut = true
+            session.sink.control(.closeSent(code: code, reason: reason))
+        }
+    }
+
+    private mutating func perform(_ command: WebSocketCommand, startCloseTimer: () -> Void) {
         switch command {
         case .message(let format, let bytes):
             let index = messageIndex
@@ -149,15 +210,12 @@ private struct Loop {
                 session.sink.control(.note("Message \(index + 1) is larger than \(Self.size(session.messageLimit)), so it wasn't sent."))
                 return
             }
-            if await write(Self.frame(format == .text ? .text : .binary, bytes)) {
-                trafficSinceTick = true
-                session.sink.sent(index: index)
-            }
+            write(Self.frame(format == .text ? .text : .binary, bytes), reporting: .message(index: index))
         case .ping:
             guard sentClose == nil else {
                 return
             }
-            await ping()
+            ping()
         case .keepalive(let interval):
             guard sentClose == nil, interval != keepalive else {
                 return
@@ -166,7 +224,7 @@ private struct Loop {
             restartKeepalive()
             session.sink.control(.note(interval.map { "Keepalive now pings after \(Self.describe($0)) of silence." } ?? "Keepalive turned off."))
         case .close(let code, let reason):
-            await close(code: code, reason: reason, startCloseTimer: startCloseTimer)
+            close(code: code, reason: reason, startCloseTimer: startCloseTimer)
         }
     }
 
@@ -176,6 +234,7 @@ private struct Loop {
     mutating func restartKeepalive() {
         stopKeepalive()
         trafficSinceTick = false
+        sentBytesAtTick = nil
         guard let keepalive else {
             keepalivePing = nil
             return
@@ -194,7 +253,7 @@ private struct Loop {
         keepaliveGeneration += 1
     }
 
-    private mutating func receive(_ frame: WebSocketFrame, startCloseTimer: () -> Void) async {
+    private mutating func receive(_ frame: WebSocketFrame, startCloseTimer: () -> Void) {
         guard receivedClose == nil else {
             // Nothing may follow a close frame; whatever does is ignored, as browsers do.
             return
@@ -203,43 +262,39 @@ private struct Loop {
             return
         }
         if frame.maskKey != nil {
-            return await violate(1002, "The server masked a frame, which only clients may do.", startCloseTimer: startCloseTimer)
+            return violate(1002, "The server masked a frame, which only clients may do.", startCloseTimer: startCloseTimer)
         }
         if frame.rsv1 || frame.rsv2 || frame.rsv3 {
-            return await violate(1002, "The server set a reserved bit, but no extension was agreed.", startCloseTimer: startCloseTimer)
+            return violate(1002, "The server set a reserved bit, but no extension was agreed.", startCloseTimer: startCloseTimer)
         }
         let bytes = Array(frame.data.readableBytesView)
         switch frame.opcode {
         case .text:
             session.sink.received(.text, bytes)
             if String(validating: bytes, as: UTF8.self) == nil {
-                await violate(1007, "A text message wasn't valid UTF-8.", startCloseTimer: startCloseTimer)
+                violate(1007, "A text message wasn't valid UTF-8.", startCloseTimer: startCloseTimer)
             }
         case .binary:
             session.sink.received(.binary, bytes)
         case .ping:
             session.sink.control(.serverPinged)
             if sentClose == nil {
-                _ = await write(Self.frame(.pong, bytes))
+                write(Self.frame(.pong, bytes))
             }
         case .pong:
             pong(bytes)
         case .connectionClose:
-            await serverClosed(bytes, startCloseTimer: startCloseTimer)
+            serverClosed(bytes, startCloseTimer: startCloseTimer)
         default:
             let opcode = String(UInt8(webSocketOpcode: frame.opcode), radix: 16, uppercase: true)
-            await violate(1002, "The server sent a frame with opcode 0x\(opcode), which WebSockets don't define.", startCloseTimer: startCloseTimer)
+            violate(1002, "The server sent a frame with opcode 0x\(opcode), which WebSockets don't define.", startCloseTimer: startCloseTimer)
         }
     }
 
-    private mutating func ping() async {
+    private mutating func ping() {
         let id = nextPingID
         nextPingID += 1
-        if await write(Self.frame(.ping, Self.payload(for: id))) {
-            outstandingPings[id] = session.now()
-            trafficSinceTick = true
-            session.sink.control(.pingSent(id: id))
-        }
+        write(Self.frame(.ping, Self.payload(for: id)), reporting: .ping(id: id))
     }
 
     private mutating func pong(_ bytes: [UInt8]) {
@@ -256,7 +311,7 @@ private struct Loop {
     }
 
     /// Records the server's close frame and answers it, echoing its code (none for none) unless it broke the rules.
-    private mutating func serverClosed(_ bytes: [UInt8], startCloseTimer: () -> Void) async {
+    private mutating func serverClosed(_ bytes: [UInt8], startCloseTimer: () -> Void) {
         var code: UInt16?
         var reason = ""
         var problem: (code: UInt16, message: String)?
@@ -284,19 +339,20 @@ private struct Loop {
         }
         serverClosedFirst = true
         let answer = problem?.code ?? code
-        await close(code: answer, reason: "", startCloseTimer: startCloseTimer)
+        close(code: answer, reason: "", startCloseTimer: startCloseTimer)
     }
 
     /// Closes as a browser would when the server breaks the protocol.
-    private mutating func violate(_ code: UInt16, _ message: String, startCloseTimer: () -> Void) async {
+    private mutating func violate(_ code: UInt16, _ message: String, startCloseTimer: () -> Void) {
         if violation == nil {
             violation = (code, message)
         }
-        await close(code: code, reason: "", startCloseTimer: startCloseTimer)
+        close(code: code, reason: "", startCloseTimer: startCloseTimer)
     }
 
-    /// Sends one close frame, the first only; then waits `closeTimeout` for the server to finish closing.
-    private mutating func close(code: UInt16?, reason: String, startCloseTimer: () -> Void) async {
+    /// Sends one close frame, the first only, and gives the server `closeTimeout` from now to finish closing, even if
+    /// the frame still waits behind others.
+    private mutating func close(code: UInt16?, reason: String, startCloseTimer: () -> Void) {
         guard sentClose == nil else {
             return
         }
@@ -306,35 +362,53 @@ private struct Loop {
         if let code {
             payload = [UInt8(code >> 8), UInt8(code & 0xFF)] + Array(reason.utf8)
         }
-        if await write(Self.frame(.connectionClose, payload)) {
-            session.sink.control(.closeSent(code: code, reason: reason))
-        }
+        write(Self.frame(.connectionClose, payload), reporting: .close(code: code, reason: reason))
         startCloseTimer()
     }
 
     private mutating func tick() async {
+        let (hadTraffic, sentBefore) = (trafficSinceTick, sentBytesAtTick)
+        (trafficSinceTick, sentBytesAtTick) = (false, nil)
         if let id = keepalivePing {
-            dropped = "Keepalive ping \(id) got no answer, so the connection counts as lost (1006)."
             session.sink.control(.note("Ping \(id) got no answer before the next keepalive was due."))
-            session.underlying.close(promise: nil)
+            return drop("Keepalive ping \(id) got no answer, so the connection counts as lost (1006).")
+        }
+        guard !hadTraffic, sentClose == nil, let keepalive else {
             return
         }
-        defer { trafficSinceTick = false }
-        guard !trafficSinceTick, sentClose == nil else {
+        guard unsettled > 0 else {
+            keepalivePing = nextPingID
+            return ping()
+        }
+        // A ping would wait behind the frames still going out, so a slow upload would look like a lost connection.
+        let sent = await sentBytes()
+        guard let sentBefore, sent <= sentBefore else {
+            sentBytesAtTick = sent
             return
         }
-        keepalivePing = nextPingID
-        await ping()
+        drop("Nothing could be sent for \(Self.describe(keepalive)), so the connection counts as lost (1006).")
+    }
+
+    private mutating func drop(_ message: String) {
+        dropped = message
+        stopKeepalive()
+        session.underlying.close(promise: nil)
+    }
+
+    /// How much of `queuedBytes` has gone out, less the framing of what still waits.
+    private func sentBytes() async -> Int {
+        let waiting = try? await session.underlying.getOption(.bufferedWritableBytes).get()
+        return queuedBytes - Int(waiting ?? 0)
     }
 
     /// The decoder and the aggregator report a broken frame as an error, which ends the inbound stream; the close
     /// they call for is sent here. NIO's `WebSocketProtocolErrorHandler` would send it itself, but its close can
     /// finish the stream before the error reaches it, losing why.
-    private mutating func ended(_ error: (any Error)?) async -> WebSocketEnd {
+    private mutating func ended(_ error: (any Error)?) -> WebSocketEnd {
         if let error, let broken = decodingViolation(error), violation == nil {
             violation = broken
             if sentClose == nil {
-                _ = await write(Self.frame(.connectionClose, [UInt8(broken.code >> 8), UInt8(broken.code & 0xFF)]))
+                write(Self.frame(.connectionClose, [UInt8(broken.code >> 8), UInt8(broken.code & 0xFF)]))
             }
         }
         if let violation {
@@ -374,14 +448,16 @@ private struct Loop {
         }
     }
 
-    /// `false` when the connection is already gone; its end arrives as `inboundEnded`.
-    private func write(_ frame: WebSocketFrame) async -> Bool {
-        do {
-            try await outbound.write(frame)
-            return true
-        } catch {
-            return false
+    /// Hands `frame` to the channel without waiting for it to go out, since a server that stops reading would hold up
+    /// every other input. The callback is in place before the write, or the server's answer could come before `settled`.
+    private mutating func write(_ frame: WebSocketFrame, reporting outgoing: WebSocketSession.Outgoing? = nil) {
+        unsettled += 1
+        queuedBytes += frame.data.readableBytes
+        let (feed, written) = (feed, session.underlying.eventLoop.makePromise(of: Void.self))
+        written.futureResult.whenComplete { result in
+            feed.yield(.settled(outgoing, wasWritten: (try? result.get()) != nil))
         }
+        session.underlying.writeAndFlush(frame, promise: written)
     }
 
     /// A client frame, masked with a fresh key as RFC 6455 requires of every frame a client sends.
@@ -411,25 +487,5 @@ private struct Loop {
     private static func describe(_ duration: Duration) -> String {
         let milliseconds = Int(duration / .milliseconds(1))
         return milliseconds >= 1_000 ? String(format: "%g s", Double(milliseconds) / 1_000) : "\(milliseconds) ms"
-    }
-}
-
-/// Where a connection's events go: messages bounded by `LiveEventBuffer`'s budget, everything else always kept.
-struct WebSocketEventSink: Sendable {
-    let buffer: LiveEventBuffer<WebSocketEvent>
-    let now: @Sendable () -> Date
-
-    func sent(index: Int) {
-        let date = now()
-        buffer.appendMessage(bytes: 0, isSent: true) { _ in .sent(index: index, timestamp: date) }
-    }
-
-    func received(_ format: WebSocketMessageFormat, _ bytes: [UInt8]) {
-        let date = now()
-        buffer.appendMessage(bytes: bytes.count, isSent: false) { _ in .received(format, bytes, timestamp: date) }
-    }
-
-    func control(_ event: WebSocketControlEvent) {
-        buffer.appendControl(.control(event, timestamp: now()))
     }
 }

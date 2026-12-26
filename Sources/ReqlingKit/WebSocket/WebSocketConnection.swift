@@ -103,7 +103,7 @@ enum WebSocketControlEvent: Hashable, Sendable {
     /// A pong to our ping `id` after `roundTrip` seconds, or with both `nil`, one we never asked for (a one-way
     /// heartbeat the protocol allows).
     case pong(id: UInt64?, roundTrip: TimeInterval?)
-    /// The server pinged, and we answered with a pong.
+    /// The server pinged. Our pong may still be waiting behind other frames, or never go out while closing.
     case serverPinged
     /// `code` is `nil` for a close frame that carried none (1005, No Status): ours echoing such a frame, or the server's.
     case closeSent(code: UInt16?, reason: String)
@@ -125,9 +125,11 @@ enum WebSocketOutcome: Sendable {
 /// How an open connection ended.
 enum WebSocketEnd: Hashable, Sendable {
     /// Closed with a close frame: the side that sent the first one gave `code` and `reason`. `code` is `nil` when the
-    /// server's frame carried none. Includes our close that the server never answered in time.
+    /// server's frame carried none. Includes our close that the server never answered in time, or
+    /// that never went out.
     case closed(code: UInt16?, reason: String, byServer: Bool)
-    /// Ended without a close frame (1006): the connection dropped, or a keepalive ping went unanswered.
+    /// Ended without a close frame (1006): the connection dropped, a keepalive ping went unanswered, or nothing could
+    /// be sent for a whole keepalive interval.
     case dropped(String)
     /// The server broke the protocol, and we closed with `code` as a browser would.
     case violation(code: UInt16, message: String)

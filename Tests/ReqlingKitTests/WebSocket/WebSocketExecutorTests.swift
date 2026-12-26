@@ -259,10 +259,10 @@ final class WebSocketExecutorTests: XCTestCase {
         _ = await connection.next()
 
         connection.outbox.send(.close(code: 1000, reason: ""))
+        var controls = [await connection.nextControl() ?? .note("none")]
         // The handshake's deadline may have slept first; the close's wait is the one to end.
         while await requests.next() != WebSocketExecutor.closeTimeout {}
         sleeper.wake()
-        var controls: [WebSocketControlEvent] = []
         while let event = await connection.next() {
             if case .control(let control, _) = event {
                 controls.append(control)
@@ -392,12 +392,42 @@ final class WebSocketExecutorTests: XCTestCase {
         var connection = try connect(server.url, commands: [.close(code: 1000, reason: ""), .message(.text, Array("late".utf8))])
 
         _ = await connection.next()
-        let closed = await connection.nextControl()
-        let note = await connection.nextControl()
+        let controls = [await connection.nextControl(), await connection.nextControl()]
         try await server.disconnect()
         _ = await connection.outcome
 
-        XCTAssertEqual(closed, .closeSent(code: 1000, reason: ""))
-        XCTAssertEqual(note, .note("Message 1 wasn't sent: the connection is closing."))
+        XCTAssertTrue(controls.contains(.closeSent(code: 1000, reason: "")), "\(controls)")
+        XCTAssertTrue(controls.contains(.note("Message 1 wasn't sent: the connection is closing.")), "\(controls)")
     }
+
+    func testAServerThatStopsReadingCantHoldUpClosing() async throws {
+        let sleeper = TestSleeper(returnsAtOnce: false)
+        let server = try await start(behavior: TestWebSocketServer.Behavior(reads: false))
+        var requests = sleeper.requests.makeAsyncIterator()
+        var connection = try connect(server.url, sleeper: sleeper, commands: Self.moreThanBuffersHold + [.close(code: 1000, reason: "")])
+
+        while await requests.next() != WebSocketExecutor.closeTimeout {}
+        sleeper.wake()
+        var sent: [Int] = []
+        var controls: [WebSocketControlEvent] = []
+        while let event = await connection.next() {
+            switch event {
+            case .sent(let index, _): sent.append(index)
+            case .control(let control, _): controls.append(control)
+            default: break
+            }
+        }
+
+        XCTAssertFalse(sent.contains(1), "Only what went out counts as sent")
+        XCTAssertFalse(controls.contains(.closeSent(code: 1000, reason: "")), "\(controls)")
+        XCTAssertTrue(controls.contains(.note("The close was still waiting to go out after 5 s, so Reqling closed the connection.")), "\(controls)")
+        let unsent = sent.isEmpty ? "Messages 1–2 weren't sent" : "Message 2 wasn't sent"
+        XCTAssertEqual(controls.last, .note("\(unsent): the connection closed first."), "One note for them all")
+        guard case .ended(.closed(code: 1000, reason: "", byServer: false), _) = await connection.outcome else {
+            return XCTFail("The close timeout ends it: \(await connection.outcome)")
+        }
+    }
+
+    /// More than the sockets' buffers, about 1 MB, take while the server isn't reading.
+    static let moreThanBuffersHold = Array(repeating: WebSocketCommand.message(.binary, [UInt8](repeating: 0, count: 4 * 1024 * 1024)), count: 2)
 }

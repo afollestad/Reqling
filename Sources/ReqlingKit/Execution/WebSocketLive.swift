@@ -257,7 +257,7 @@ final class WebSocketLive: LiveRun {
         case .pong(nil, _):
             append(.control(direction: .received, text: "Pong, unasked"), at: timestamp)
         case .serverPinged:
-            append(.control(direction: .received, text: "Ping from the server, answered with a pong"), at: timestamp)
+            append(.control(direction: .received, text: "Ping from the server"), at: timestamp)
         case .closeSent(let code, let reason):
             append(.control(direction: .sent, text: Self.describeClose(code, reason)), at: timestamp)
         case .closeReceived(let code, let reason):

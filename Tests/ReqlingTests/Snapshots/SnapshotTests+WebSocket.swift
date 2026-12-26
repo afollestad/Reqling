@@ -149,7 +149,7 @@ extension SnapshotTests {
                 message(0, 0.041, .sent, "{\n  \"type\": \"auth\",\n  \"token\": \"••••••\"\n}"),
                 message(1, 0.052, .received, "{\n  \"type\": \"welcome\",\n  \"user\": \"ada\"\n}"),
                 message(2, 0.053, .sent, "{\n  \"type\": \"join\",\n  \"room\": \"lobby\"\n}"),
-                WebSocketEntry(sequence: 3, offset: 1.2, kind: .control(direction: .received, text: "Ping from the server, answered with a pong")),
+                WebSocketEntry(sequence: 3, offset: 1.2, kind: .control(direction: .received, text: "Ping from the server")),
                 message(4, 2.5, .received, "{\n  \"type\": \"message\",\n  \"from\": \"grace\",\n  \"text\": \"Hello!\"\n}"),
                 WebSocketEntry(sequence: 5, offset: 3.1, kind: .control(direction: .sent, text: "Close 1000 Normal Closure")),
                 WebSocketEntry(sequence: 6, offset: 3.104, kind: .control(direction: .received, text: "Close 1000 Normal Closure"))

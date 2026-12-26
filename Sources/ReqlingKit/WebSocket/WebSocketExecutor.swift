@@ -332,6 +332,9 @@ private struct TLSSetup: Sendable {
         configuration.minimumTLSVersion = .tlsv12
         configuration.applicationProtocols = ["http/1.1"]
         configuration.certificateVerification = client.verifiesServer ? .noHostnameVerification : .none
+        // How long NIOSSL waits for the server's own goodbye once the connection is to close. One that stopped reading
+        // never sends it.
+        configuration.shutdownTimeout = .seconds(1)
         do {
             if let privateKey = client.privateKey {
                 configuration.privateKey = .privateKey(NIOSSLPrivateKey(customPrivateKey: WebSocketClientKey(key: privateKey, observer: observer)))
