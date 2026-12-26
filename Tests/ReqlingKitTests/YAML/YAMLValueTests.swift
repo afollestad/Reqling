@@ -158,6 +158,37 @@ final class YAMLValueTests: XCTestCase {
         ]))
     }
 
+    /// Counting the document's own mapping or list, 100 levels read and 101 don't, however they're reached.
+    func testNestingStopsAtTheLimit() async throws {
+        func lists(_ depth: Int, around inner: String = "") -> String {
+            String(repeating: "[", count: depth) + inner + String(repeating: "]", count: depth)
+        }
+        func chain(_ length: Int) -> String {
+            "- &l1 []\n" + (2...length).map { "- &l\($0) [*l\($0 - 1)]\n" }.joined()
+        }
+        let half = "a: &a \(lists(50))\n"
+        let nested: [(String, (Int) -> String)] = [
+            ("in the text", { "a: \(lists($0 - 1))" }),
+            ("through an alias", { "\(half)b: \(lists($0 - 51, around: "*a"))" }),
+            ("in a key", { "\(half)? \(lists($0 - 51, around: "*a"))\n: b" }),
+            ("through a chain of aliases", { chain($0 - 1) }),
+            ("beside a shallow sibling", { "a: &a [\(lists(49)), x]\nb: \(lists($0 - 51, around: "*a"))" }),
+            ("after a deeper sibling", { "a: \(lists(60))\nb: &b []\nc: \(lists($0 - 2, around: "*b"))" })
+        ]
+        for (name, text) in nested {
+            XCTAssertNoThrow(try parse(text(100)), name)
+            XCTAssertThrowsError(try parse(text(101)), name) { error in
+                XCTAssertEqual((error as? YAMLError)?.message, "It nests more than 100 levels deep.", name)
+            }
+        }
+        // About as deep as libyaml reads, on a task's small stack.
+        let deepest = String(repeating: "[a: ", count: 990) + "x" + String(repeating: "]", count: 990)
+        let result = await Task.detached { Result { try YAML.parse(deepest) } }.value
+        XCTAssertThrowsError(try result.get()) { error in
+            XCTAssertEqual((error as? YAMLError)?.message, "It nests more than 100 levels deep.")
+        }
+    }
+
     func testAnAliasThatNamesNothingSaysWhere() {
         for text in ["a: 1\nb: *c", "a: 1\nb: *.js", "a: 1\nb: *", "a: &c 1\nb: *c d", "a: &c 1\nb: !!str *c", "a: &c 1\nb: &d *c"] {
             XCTAssertThrowsError(try parse(text), text) { error in

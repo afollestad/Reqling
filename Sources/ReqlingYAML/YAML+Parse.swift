@@ -5,6 +5,10 @@ import Foundation
 /// (`YAMLScalars`) rather than Yams' YAML 1.1 defaults, which read `no`, `on`, and `012` as a boolean, a boolean, and an
 /// octal number; JSON is YAML 1.2, so JSON text reads as JSON means it.
 public enum YAML {
+    /// How many lists and mappings a value may sit within, aliases followed, so that code walking it can't exhaust the
+    /// stack: `OrderedJSONParser.maxDepth`, since a document may be read as either.
+    public static let maxDepth = 100
+
     /// One document's data; `null` for text with none. Throws when the text holds more than one document.
     ///
     /// `maximumNodes` bounds the values aliases expand to, against an alias bomb whose text is tiny; by default it's
@@ -24,8 +28,33 @@ public enum YAML {
 
     /// Every document in a stream, in order, as a response of several `---` documents holds.
     public static func parseAll(_ text: String, maximumNodes: Int? = nil) throws(YAMLError) -> [YAMLValue] {
+        let budget = maximumNodes ?? max(1_000_000, text.utf8.count * 2)
+        // Yams composes by recursing, before `maxDepth` can be checked, through about 2,000 levels at most: libyaml stops
+        // at 1,000 but doesn't count some. That overflows the stack of a dispatch queue's or a task's thread.
+        return try onDeepStack { () throws(YAMLError) in
+            try documents(in: text, budget: budget)
+        }
+    }
+
+    /// Runs `body` to its end on a thread of its own, whose stack is twice the main thread's.
+    private static func onDeepStack(_ body: @escaping @Sendable () throws(YAMLError) -> [YAMLValue]) throws(YAMLError) -> [YAMLValue] {
+        let done = DispatchSemaphore(value: 0)
+        nonisolated(unsafe) var result = Result<[YAMLValue], YAMLError>.success([])
+        let thread = Thread {
+            result = Result(catching: body)
+            done.signal()
+        }
+        thread.stackSize = 16 * 1024 * 1024
+        // The caller, which may be the main thread, waits for it.
+        thread.qualityOfService = .userInteractive
+        thread.start()
+        done.wait()
+        return try result.get()
+    }
+
+    private static func documents(in text: String, budget: Int) throws(YAMLError) -> [YAMLValue] {
         let source = try YAMLAliasText(text)
-        var converter = YAMLConverter(source: source, budget: maximumNodes ?? max(1_000_000, text.utf8.count * 2))
+        var converter = YAMLConverter(source: source, budget: budget)
         var documents: [YAMLValue] = []
         do {
             let parser = try Parser(yaml: source.text, resolver: YAMLScalars.resolver, encoding: .utf8)
@@ -63,13 +92,18 @@ public enum YAML {
 private struct YAMLConverter {
     let source: YAMLAliasText
     var budget: Int
+    /// The lists and mappings around the node being read, and the most around any read within the one being read.
+    private var depth = 0
+    private var deepest = 0
     private var anchors: [String: Anchored] = [:]
 
-    /// What an anchor names, converted once: its value, a scalar's text, and how much of the budget it took.
+    /// What an anchor names, converted once: its value, a scalar's text, how much of the budget it took, and how many
+    /// levels it nests.
     private struct Anchored {
         let value: YAMLValue
         let text: String?
         let cost: Int
+        let height: Int
     }
 
     /// One pair of a mapping, read: a member of its own, or those a merge key brings in.
@@ -87,28 +121,48 @@ private struct YAMLConverter {
         if let alias = try alias(node) {
             return alias.value
         }
-        let start = budget
+        let (start, outerDeepest) = (budget, deepest)
+        deepest = depth
         try spend(1)
-        let value: YAMLValue
+        let value = try unaliased(node)
+        if let anchor = node.anchor {
+            let text = node.scalar.map { source.restored($0.string) }
+            anchors[anchor.rawValue] = Anchored(value: value, text: text, cost: start - budget, height: deepest - depth)
+        }
+        deepest = max(deepest, outerDeepest)
+        return value
+    }
+
+    private mutating func unaliased(_ node: Node) throws(YAMLError) -> YAMLValue {
         switch node {
         case .scalar(let scalar):
-            value = YAMLScalars.value(of: source.restored(scalar.string), tag: node.tag.description)
+            return YAMLScalars.value(of: source.restored(scalar.string), tag: node.tag.description)
         case .sequence(let sequence):
+            try nest(1, at: node)
+            depth += 1
+            defer { depth -= 1 }
             var values: [YAMLValue] = []
             for element in sequence {
                 values.append(try self.value(element))
             }
-            value = .array(values)
+            return .array(values)
         case .mapping(let mapping):
-            value = .object(try members(of: mapping))
+            try nest(1, at: node)
+            depth += 1
+            defer { depth -= 1 }
+            return .object(try members(of: mapping))
         case .alias:
             throw Self.unknownAlias(node)
         }
-        if let anchor = node.anchor {
-            let text = node.scalar.map { source.restored($0.string) }
-            anchors[anchor.rawValue] = Anchored(value: value, text: text, cost: start - budget)
+    }
+
+    /// Notes that `node` puts `levels` more around what it holds.
+    private mutating func nest(_ levels: Int, at node: Node) throws(YAMLError) {
+        guard depth + levels <= YAML.maxDepth else {
+            let message = "It nests more than \(YAML.maxDepth) levels deep."
+            throw YAMLError(message: message, line: node.mark?.line, column: node.mark?.column)
         }
-        return value
+        deepest = max(deepest, depth + levels)
     }
 
     private mutating func spend(_ cost: Int) throws(YAMLError) {
@@ -128,6 +182,7 @@ private struct YAMLConverter {
             throw Self.unknownAlias(node)
         }
         try spend(anchored.cost)
+        try nest(anchored.height, at: node)
         return anchored
     }
 
