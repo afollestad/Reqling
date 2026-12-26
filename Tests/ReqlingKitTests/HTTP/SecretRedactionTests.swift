@@ -9,6 +9,15 @@ final class SecretRedactionTests: XCTestCase {
         return SecretRedaction(resolver: TemplateResolver(scope: VariableScope(entries: entries)))
     }
 
+    /// A header's value goes out without them, so a server echoes it so too.
+    func testASecretIsMaskedWithoutTheSpaceAndLineBreaksAroundIt() {
+        let redaction = SecretRedaction(secrets: [" s3cret-token\n"], coveringBase64: true)
+
+        XCTAssertEqual(redaction.apply("Bearer s3cret-token"), "Bearer \(TemplateResolver.mask)")
+        XCTAssertEqual(redaction.apply(Data("s3cret-token".utf8).base64EncodedString()), TemplateResolver.mask)
+        XCTAssertEqual(redaction.apply("[ s3cret-token\n]"), "[\(TemplateResolver.mask)]")
+    }
+
     /// A redirecting server re-encodes a value its own way; `encodeURIComponent` keeps `!` but escapes `@`.
     func testAFinalURLMasksSecretsHowEverTheServerEncodedThem() throws {
         let redaction = redaction(["key": "p@ss!word"])

@@ -105,7 +105,8 @@ extension RequestRunnerTests {
         for (const name of ["Twin", "Nobody", "Stream"]) {
           try { await rq.runRequest(name) } catch (error) { console.log(error.message) }
         }
-        for (const request of ["file://localhost/etc/hosts", { url: "http://example.test", body: "a" }]) {
+        const url = "http://example.test"
+        for (const request of ["file://localhost/etc/hosts", { url, body: "a" }, { url, headers: { "X-Pem": "a\\nb" } }]) {
           try { await rq.sendRequest(request) } catch (error) { console.log(error.message) }
         }
         """))
@@ -117,7 +118,8 @@ extension RequestRunnerTests {
             ("“Nobody”", "This project has no request named “Nobody”."),
             ("“Stream”", "“Stream” is a gRPC request; rq.runRequest sends HTTP requests."),
             ("GET file://localhost/etc/hosts", "Scripts send only http and https requests."),
-            ("GET http://example.test", "A GET request can’t send a body.")
+            ("GET http://example.test", "A GET request can’t send a body."),
+            ("GET http://example.test", "The value of the header “X-Pem” has a line break in it.")
         ]
         let console = preRequestConsole(exchange)
         XCTAssertEqual(console.map(\.text), messages.flatMap { ["→ \($0.0) failed: \($0.1)", $0.1] })

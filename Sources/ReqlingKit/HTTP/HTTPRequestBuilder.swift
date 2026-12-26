@@ -103,6 +103,10 @@ public enum HTTPBuildError: Error, Equatable, LocalizedError {
     case invalidMethod(String)
     /// Carries the masked URL, so a secret never appears in an error.
     case invalidURL(String)
+    /// Carries the masked name.
+    case invalidHeaderName(String)
+    /// The value of the header it names, masked, holds a line break, which URLSession would leave the header out for.
+    case lineBreakInHeader(String)
     case missingFile(String)
     case invalidGraphQLVariables(String)
     case templateTooLarge
@@ -115,6 +119,10 @@ public enum HTTPBuildError: Error, Equatable, LocalizedError {
             "“\(method)” is not a valid HTTP method."
         case .invalidURL(let url):
             url.isEmpty ? "Enter a URL to send the request." : "“\(url)” is not a valid URL."
+        case .invalidHeaderName(let name):
+            name.isEmpty ? "A header has no name." : "“\(name)” is not a valid header name."
+        case .lineBreakInHeader(let name):
+            "The value of the header “\(name)” has a line break in it."
         case .missingFile(let description):
             "\(description) could not be found on this Mac."
         case .invalidGraphQLVariables(let detail):
@@ -190,9 +198,29 @@ public enum HTTPRequestBuilder {
         }
     }
 
-    private struct Header {
+    /// A header as it goes out, trimmed (`HeaderText`).
+    struct Header {
         var name: Resolved
         var value: Resolved
+
+        init(name: Resolved, value: Resolved) {
+            self.name = Self.trimmed(name)
+            self.value = Self.trimmed(value)
+        }
+
+        /// Refuses one that URLSession would leave out, or send broken.
+        func check(allowsAnyName: Bool = false) throws(HTTPBuildError) {
+            guard allowsAnyName || HTTPEncoding.isToken(name.sent) else {
+                throw .invalidHeaderName(name.shown)
+            }
+            guard !value.sent.utf8.contains(where: { $0 == UInt8(ascii: "\r") || $0 == UInt8(ascii: "\n") }) else {
+                throw .lineBreakInHeader(name.shown)
+            }
+        }
+
+        private static func trimmed(_ text: Resolved) -> Resolved {
+            Resolved(sent: HeaderText.trimmed(text.sent), shown: HeaderText.trimmed(text.shown))
+        }
     }
 
     private struct Body {
@@ -232,6 +260,10 @@ public enum HTTPRequestBuilder {
         let urls = try buildURLs(spec, authQuery: auth.query, resolve: resolve)
         let body = spec.method.bodyPolicy.allowsBody ? try buildBody(spec.body, boundary: boundary, context: context, resolve: resolve) : nil
         let headers = try buildHeaders(spec, authHeaders: auth.headers, boundary: boundary, userAgent: context.userAgent, resolve: resolve)
+        for header in headers {
+            // An undefined variable in its name is reported on its own.
+            try header.check(allowsAnyName: !unresolved.isEmpty && header.name.sent.contains("{{"))
+        }
         // Masking changed it, so it carries a secret, whatever its name.
         let secretHeaders = headers.filter { $0.name.sent != $0.name.shown || $0.value.sent != $0.value.shown }
         return Built(
@@ -262,6 +294,9 @@ public enum HTTPRequestBuilder {
         case .bearer(let token):
             let token = try resolve(token)
             return ([Header(name: Resolved("Authorization"), value: Resolved(sent: "Bearer \(token.sent)", shown: "Bearer \(token.shown)"))], [])
+        case .apiKey(let name, _, .header) where HeaderText.trimmed(name).isEmpty:
+            // Not filled in yet, so left out as a header row with no name is.
+            return ([], [])
         case .apiKey(let name, let value, .header):
             return ([Header(name: try resolve(name), value: try resolve(value))], [])
         case .apiKey(let name, let value, .query):
@@ -280,7 +315,7 @@ public enum HTTPRequestBuilder {
         // `buildBody` returns a body for every mode but `none` that the method allows.
         let hasBody = spec.method.bodyPolicy.allowsBody && spec.body.mode != .none
         var headers: [Header] = []
-        for header in spec.headers where header.isEnabled && !header.key.isEmpty {
+        for header in spec.headers where header.isEnabled && !HeaderText.trimmed(header.key).isEmpty {
             headers.append(Header(name: try resolve(header.key), value: try resolve(header.value)))
         }
         let userHeaderNames = Set(headers.map { $0.name.sent.lowercased() })

@@ -1,4 +1,5 @@
 import ReqlingKit
+import ReqlingScriptProtocol
 import SwiftUI
 
 /// The headers Reqling adds to a request itself, for the HTTP and WebSocket editors' Headers tabs. A typed header with
@@ -32,7 +33,7 @@ struct AutoHeadersList: View {
     }
 
     private func typedState(_ header: AutoHeader) -> AutoHeaderRow.Typed {
-        guard typedHeaders.contains(where: { $0.isEnabled && $0.key.lowercased() == header.key }) else {
+        guard typedHeaders.contains(where: { $0.isEnabled && HeaderText.trimmed($0.key).lowercased() == header.key }) else {
             return .none
         }
         return ignoresTyped(header) ? .ignored : .replacing

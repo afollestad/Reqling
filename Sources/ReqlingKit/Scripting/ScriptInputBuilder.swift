@@ -11,7 +11,7 @@ enum ScriptInputBuilder {
                 protocolName: "http",
                 method: spec.method.rawValue,
                 url: spec.url,
-                headers: rows(spec.headers),
+                headers: headerRows(spec.headers),
                 query: rows(spec.queryParameters),
                 pathVariables: rows(spec.pathVariables),
                 body: body(spec.body)
@@ -20,7 +20,7 @@ enum ScriptInputBuilder {
             return ScriptRequestSnapshot(
                 protocolName: "grpc",
                 url: spec.target,
-                headers: rows(spec.metadata),
+                headers: headerRows(spec.metadata),
                 service: spec.service,
                 rpc: spec.method,
                 messages: spec.messages
@@ -29,7 +29,7 @@ enum ScriptInputBuilder {
             return ScriptRequestSnapshot(
                 protocolName: "websocket",
                 url: spec.url,
-                headers: rows(spec.headers),
+                headers: headerRows(spec.headers),
                 query: rows(spec.queryParameters),
                 pathVariables: rows(spec.pathVariables),
                 messages: spec.messages.map(\.text)
@@ -159,6 +159,11 @@ enum ScriptInputBuilder {
 
     private static func rows(_ pairs: [KeyValuePair]) -> [ScriptRow] {
         pairs.filter(\.isEnabled).map { ScriptRow(name: $0.key, value: $0.value) }
+    }
+
+    /// Named as they go out, so scripts find each by its name.
+    private static func headerRows(_ pairs: [KeyValuePair]) -> [ScriptRow] {
+        rows(pairs).map { ScriptRow(name: HeaderText.trimmed($0.name), value: $0.value) }
     }
 
     private static func scriptRows(_ pairs: [KeyValuePair]) -> [ScriptRow] {

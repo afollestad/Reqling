@@ -248,12 +248,12 @@
         if (typeof item === 'string') {
           return line(item);
         }
-        return item !== null && typeof item === 'object' ? [String(item.key), internals.variableText(item.value)]
+        return item !== null && typeof item === 'object' ? [String(item.key).trim(), internals.variableText(item.value)]
           : fail('pm.sendRequest\'s headers are { key, value } objects, "Name: value" text, or an object of names and values.');
       });
     }
     if (typeof header === 'object') {
-      return Object.keys(header).map((key) => [key, internals.variableText(header[key])]);
+      return Object.keys(header).map((key) => [key.trim(), internals.variableText(header[key])]);
     }
     return fail('pm.sendRequest\'s headers are { key, value } objects, "Name: value" text, or an object of names and values.');
   }

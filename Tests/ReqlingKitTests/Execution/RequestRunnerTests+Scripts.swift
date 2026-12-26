@@ -414,6 +414,43 @@ extension RequestRunnerTests {
         XCTAssertNil(runner.latest[RunKey(project.profile.id, in: project.id)], "A preview is no run")
     }
 
+    func testASecretEndingInALineBreakStaysMaskedWhereAScriptPutsIt() async throws {
+        let project = try scriptedProject(base: "http://127.0.0.1")
+        try fixture.library.mutate(project.id) {
+            $0.defaultEnvironment.variables.append(Variable(key: "token", value: "s3cret-token\n", isSecret: true))
+        }
+        try setScripts(project, request: project.profile.id, ScriptSet(preRequest: """
+        rq.request.headers.upsert(" X-Auth", "Bearer " + rq.environment.get("token"))
+        """))
+
+        let prepared = try await makeRunner().prepare(project.profile.id, in: project.id)
+
+        XCTAssertEqual(prepared.urlRequest.value(forHTTPHeaderField: "X-Auth"), "Bearer s3cret-token")
+        XCTAssertEqual(prepared.summary.headers.first { $0.key == "X-Auth" }?.value, "Bearer \(TemplateResolver.mask)")
+        XCTAssertEqual(prepared.credentialHeaderNames, ["x-auth"])
+        XCTAssertEqual(prepared.summary.scriptChangedHeaders, ["x-auth"])
+    }
+
+    func testScriptsFindATypedHeaderWhateverSpaceIsAroundItsName() async throws {
+        let project = try scriptedProject(base: "http://127.0.0.1")
+        try fixture.library.mutate(project.id) {
+            try $0.updateRequest(project.profile.id) {
+                $0.kind = .http(HTTPRequestSpec(url: "{{base}}/me", headers: [
+                    KeyValuePair(key: "Authorization ", value: "old"), KeyValuePair(key: "\tX-Old", value: "1")
+                ]))
+            }
+        }
+        try setScripts(project, request: project.profile.id, ScriptSet(preRequest: """
+        rq.request.headers.upsert("Authorization", rq.request.headers.get(" authorization") + "-new")
+        rq.request.headers.remove("X-Old ")
+        """))
+
+        let prepared = try await makeRunner().prepare(project.profile.id, in: project.id)
+
+        XCTAssertEqual(prepared.urlRequest.value(forHTTPHeaderField: "Authorization"), "old-new")
+        XCTAssertNil(prepared.urlRequest.value(forHTTPHeaderField: "X-Old"))
+    }
+
     private func runner(exchange: RequestExchange) -> RunOutcomeKind {
         RunSummary(exchange).outcomeKind
     }

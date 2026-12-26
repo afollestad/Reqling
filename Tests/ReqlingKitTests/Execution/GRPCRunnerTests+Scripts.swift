@@ -41,6 +41,31 @@ extension GRPCRunnerTests {
         XCTAssertEqual(log.received.count, 1, "A failed pre-request script stops the call before it reaches the server")
     }
 
+    func testAScriptReplacesTypedMetadataWhateverSpaceIsAroundItsName() async throws {
+        let server = try await start()
+        var spec = echoSpec("Unary", messages: ["{}"])
+        spec.auth = .apiKey(name: "X-Secret ", value: "auth", location: .header)
+        spec.metadata = [KeyValuePair(key: "Authorization ", value: "typed"), KeyValuePair(key: " X-Secret", value: "typed")]
+        let (project, request) = try makeProject(
+            spec,
+            server: server,
+            variables: [Variable(key: "token", value: "s3cr3t-token", isSecret: true)]
+        )
+        workspace.updateProject(project) { $0.scriptTrust = .trusted }
+        try setScripts(ScriptSet(preRequest: """
+        rq.request.metadata.upsert("authorization", "scripted")
+        rq.request.metadata.upsert("x-secret", "new-" + rq.environment.get("token"))
+        """), on: request, in: project)
+
+        let exchange = await makeRunner().run(request, in: project)
+
+        let call = try XCTUnwrap(exchange.grpc, "\(exchange.outcome)")
+        XCTAssertEqual(log.received.first?["authorization"], "scripted")
+        XCTAssertEqual(call.sentMetadata.map(\.key), ["authorization", "x-secret"], "The request's own auth stays out")
+        XCTAssertEqual(call.sentMetadata.map(\.value), ["scripted", "new-\(TemplateResolver.mask)"])
+        XCTAssertEqual(call.scriptChangedMetadata, ["authorization", "x-secret"])
+    }
+
     private func setScripts(_ scripts: ScriptSet, on request: RequestNodeID, in project: ProjectID) throws {
         try fixture.library.mutate(project) { try $0.updateRequest(request) { $0.scripts = scripts } }
     }

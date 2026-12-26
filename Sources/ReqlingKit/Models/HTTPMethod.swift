@@ -44,9 +44,7 @@ public struct HTTPMethod: Hashable, Sendable, Codable, RawRepresentable, Express
 
     /// Whether this is a syntactically valid method token (RFC 9110 §5.6.2).
     public var isValid: Bool {
-        !rawValue.isEmpty && rawValue.unicodeScalars.allSatisfy { scalar in
-            scalar.isASCII && (scalar.properties.isAlphabetic || ("0"..."9").contains(scalar) || Self.tokenSymbols.contains(scalar))
-        }
+        HTTPEncoding.isToken(rawValue)
     }
 
     /// The only gate on which body types a request may send; the editor, the request builder, and MCP validation all
@@ -62,8 +60,6 @@ public struct HTTPMethod: Hashable, Sendable, Codable, RawRepresentable, Express
             return .expected
         }
     }
-
-    private static let tokenSymbols: Set<Unicode.Scalar> = ["!", "#", "$", "%", "&", "'", "*", "+", "-", ".", "^", "_", "`", "|", "~"]
 }
 
 public enum HTTPBodyPolicy: Sendable {

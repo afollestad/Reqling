@@ -52,6 +52,13 @@ enum HTTPEncoding {
         return result
     }
 
+    /// Whether `text` is a token (RFC 9110 §5.6.2), as a method's and a header's names must be.
+    static func isToken(_ text: String) -> Bool {
+        !text.isEmpty && text.utf8.allSatisfy { isAlphanumeric($0) || tokenSymbols.contains($0) }
+    }
+
+    private static let tokenSymbols = Set("!#$%&'*+-.^_`|~".utf8)
+
     /// The MIME type for a file name's extension, or `application/octet-stream`.
     static func mimeType(forFileName name: String) -> String {
         let fileExtension = (name as NSString).pathExtension

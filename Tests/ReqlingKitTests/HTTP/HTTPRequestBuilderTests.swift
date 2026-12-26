@@ -137,6 +137,15 @@ final class HTTPRequestBuilderTests: XCTestCase {
         XCTAssertEqual(query.urlRequest.url?.query, "key=v")
     }
 
+    func testHeadersWithNoNameYetAreLeftOut() throws {
+        let headers = [KeyValuePair(key: " ", value: "row")]
+        let spec = HTTPRequestSpec(url: "https://x", headers: headers, auth: .apiKey(name: " ", value: "key", location: .header))
+
+        let sent = try HTTPRequestBuilder.prepare(spec, context: context()).summary.headers
+
+        XCTAssertFalse(sent.contains { ["row", "key"].contains($0.value) }, "\(sent)")
+    }
+
     func testURLEncodedForms() throws {
         let spec = HTTPRequestSpec(method: .post, url: "https://x", body: HTTPBody(mode: .urlEncoded, urlEncoded: [
             KeyValuePair(key: "a", value: "1 2"),
@@ -271,6 +280,49 @@ final class HTTPRequestBuilderTests: XCTestCase {
         XCTAssertEqual(prepared.summary.headers.first { $0.key == "X-Id" }?.value, sent)
         XCTAssertEqual(prepared.summary.bodyPreview, body(prepared))
         XCTAssertNotEqual(body(prepared), sent)
+    }
+
+    func testSpaceAndLineBreaksAroundAHeaderAreTrimmed() throws {
+        let spec = HTTPRequestSpec(
+            url: "https://x",
+            headers: [KeyValuePair(key: " Accept\n", value: "\t{{type}} \r\n")],
+            auth: .bearer(token: "{{token}}")
+        )
+
+        let prepared = try HTTPRequestBuilder.prepare(spec, context: context(variables: ["type": ("a/b\n", false), "token": ("s3cret\n", true)]))
+
+        XCTAssertEqual(header("Accept", in: prepared), "a/b", "Named, so the automatic one stays out")
+        XCTAssertEqual(header("Authorization", in: prepared), "Bearer s3cret")
+        XCTAssertEqual(prepared.summary.headers.first, KeyValuePair(id: prepared.summary.headers[0].id, key: "Accept", value: "a/b"))
+    }
+
+    func testAHeaderThatCantBeSentFailsTheRequest() throws {
+        let variables = ["lines": ("one\r\ntwo", true), "empty": ("", false), "name": ("s3cret key", true)]
+        let failures: [(KeyValuePair, HTTPBuildError)] = [
+            (KeyValuePair(key: "X-Pem", value: "{{lines}}"), .lineBreakInHeader("X-Pem")),
+            (KeyValuePair(key: "X-Pem", value: "one\ntwo"), .lineBreakInHeader("X-Pem")),
+            (KeyValuePair(key: "X-A\r\nX-B", value: "1"), .invalidHeaderName("X-A\r\nX-B")),
+            (KeyValuePair(key: "My Header", value: "1"), .invalidHeaderName("My Header")),
+            (KeyValuePair(key: "{{empty}}", value: "1"), .invalidHeaderName("")),
+            (KeyValuePair(key: "{{name}}", value: "1"), .invalidHeaderName(TemplateResolver.mask))
+        ]
+        for (header, failure) in failures {
+            let spec = HTTPRequestSpec(url: "https://x", headers: [header])
+            XCTAssertThrowsError(try HTTPRequestBuilder.prepare(spec, context: context(variables: variables)), header.key) { error in
+                XCTAssertEqual(error as? HTTPBuildError, failure)
+            }
+        }
+    }
+
+    /// Reported as an undefined variable instead, or sent as typed where the run allows it.
+    func testOnlyTheHeaderNameHoldingAnUndefinedVariableMayBeInvalid() throws {
+        var spec = HTTPRequestSpec(url: "https://x", headers: [KeyValuePair(key: "X-{{missing}}", value: "1")])
+        XCTAssertEqual(try HTTPRequestBuilder.prepare(spec, context: context()).unresolvedVariables, ["missing"])
+
+        spec.headers.append(KeyValuePair(key: "My Header", value: "1"))
+        XCTAssertThrowsError(try HTTPRequestBuilder.prepare(spec, context: context())) {
+            XCTAssertEqual($0 as? HTTPBuildError, .invalidHeaderName("My Header"))
+        }
     }
 
     func testAUserMultipartContentTypeGetsTheBoundary() throws {

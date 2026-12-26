@@ -53,7 +53,7 @@ final class WebSocketRequestSpecTests: XCTestCase {
         let handshake = spec.handshake
         spec.enabledAutoHeaders = ["origin"]
         let withOrigin = spec.handshake
-        spec.headers.append(KeyValuePair(key: "Origin", value: "https://app.example.com"))
+        spec.headers.append(KeyValuePair(key: "Origin ", value: "https://app.example.com"))
         spec.headers.append(KeyValuePair(key: "Sec-WebSocket-Protocol", value: "mine"))
         let typed = spec.handshake
 
@@ -64,7 +64,7 @@ final class WebSocketRequestSpecTests: XCTestCase {
         XCTAssertEqual(handshake.headers.map(\.key), ["X-Trace", "Sec-WebSocket-Protocol"])
         XCTAssertEqual(handshake.headers.last?.value, "chat, superchat")
         XCTAssertEqual(withOrigin.headers.last.map { "\($0.key): \($0.value)" }, "Origin: https://{{host}}:8443", "Off until turned on")
-        XCTAssertEqual(typed.headers.filter { $0.key == "Origin" }.map(\.value), ["https://app.example.com"], "A typed one replaces it")
+        XCTAssertEqual(typed.headers.filter { $0.key.hasPrefix("Origin") }.map(\.value), ["https://app.example.com"], "A typed one replaces it")
         XCTAssertEqual(typed.headers.filter { $0.key == "Sec-WebSocket-Protocol" }.map(\.value), ["mine"])
     }
 

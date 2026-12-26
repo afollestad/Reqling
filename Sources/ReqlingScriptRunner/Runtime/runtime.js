@@ -186,11 +186,11 @@
 
   // MARK: Rows
 
-  /// Headers ignore case, as HTTP does; query parameters don't.
+  /// Headers ignore case, as HTTP does, and the space around a name, which goes out trimmed; query parameters don't.
   function rowList(read, target, mutable) {
     const matches = target === 'query' || target === 'pathVariable'
       ? (name, row) => row[0] === name
-      : (name, row) => row[0].toLowerCase() === name.toLowerCase();
+      : (name, row) => row[0].toLowerCase() === name.trim().toLowerCase();
     const list = {
       get(name) {
         const row = read().find((candidate) => matches(String(name), candidate));
@@ -505,19 +505,20 @@
   const standardMethods = ['DELETE', 'GET', 'HEAD', 'OPTIONS', 'PATCH', 'POST', 'PUT'];
   const requestKeys = ['method', 'url', 'headers', 'body', 'timeout'];
 
-  /// `[name, value]` rows from an object of names and values, or from a list of `[name, value]` pairs.
+  /// `[name, value]` rows from an object of names and values, or from a list of `[name, value]` pairs. Names are trimmed
+  /// as they go out, so a `Content-Type` among them is found.
   function requestHeaders(headers, name) {
     if (headers === undefined || headers === null) {
       return [];
     }
     const refuse = () => fail(`${name}'s headers are an object of names and values, or [name, value] pairs.`);
     if (Array.isArray(headers)) {
-      return headers.map((row) => (Array.isArray(row) && row.length === 2 ? [String(row[0]), variableText(row[1])] : refuse()));
+      return headers.map((row) => (Array.isArray(row) && row.length === 2 ? [String(row[0]).trim(), variableText(row[1])] : refuse()));
     }
     if (typeof headers !== 'object') {
       refuse();
     }
-    return Object.keys(headers).map((key) => [key, variableText(headers[key])]);
+    return Object.keys(headers).map((key) => [key.trim(), variableText(headers[key])]);
   }
 
   /// The body as the natives take it: text, or bytes; any other value goes as JSON, with a JSON `Content-Type`

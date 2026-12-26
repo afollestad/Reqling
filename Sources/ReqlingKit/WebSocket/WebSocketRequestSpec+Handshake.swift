@@ -1,4 +1,5 @@
 import Foundation
+import ReqlingScriptProtocol
 
 /// A WebSocket request's handshake is an HTTP GET built by `HTTPRequestBuilder`, so its auth (inherited ones included),
 /// API keys in the query, `{{variables}}`, and masked summary are exactly an HTTP request's.
@@ -12,7 +13,7 @@ extension WebSocketRequestSpec {
     /// header names it.
     public var handshake: HTTPRequestSpec {
         var headers = headers
-        let typed = Set(headers.filter(\.isEnabled).map { $0.key.lowercased() })
+        let typed = Set(headers.filter(\.isEnabled).map { HeaderText.trimmed($0.key).lowercased() })
         if !subprotocols.isEmpty, !typed.contains("sec-websocket-protocol") {
             headers.append(KeyValuePair(key: "Sec-WebSocket-Protocol", value: subprotocols.joined(separator: ", ")))
         }

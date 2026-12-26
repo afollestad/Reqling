@@ -32,14 +32,11 @@ extension HTTPRequestBuilder {
         urlRequest.httpMethod = name
         urlRequest.timeoutInterval = request.timeoutSeconds ?? defaults.timeoutSeconds
         urlRequest.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
-        let named = Set(request.headers.map { $0.name.lowercased() })
-        var sent = request.headers
-        let automatic = [ScriptRow(name: "Accept", value: "*/*"), ScriptRow(name: "User-Agent", value: userAgent)]
-        sent += automatic.filter { !named.contains($0.name.lowercased()) }
+        let headers = try headers(request.headers, userAgent: userAgent, redaction: redaction)
         // Without this, URLSession attaches cookies from its jar on top of any the script wrote.
-        urlRequest.httpShouldHandleCookies = !named.contains("cookie")
-        for header in sent {
-            urlRequest.addValue(header.value, forHTTPHeaderField: header.name)
+        urlRequest.httpShouldHandleCookies = !headers.contains { $0.name.sent.lowercased() == "cookie" }
+        for header in headers {
+            urlRequest.addValue(header.value.sent, forHTTPHeaderField: header.name.sent)
         }
         urlRequest.httpBody = body
         return PreparedHTTPRequest(
@@ -48,15 +45,31 @@ extension HTTPRequestBuilder {
             verifyTLS: defaults.verifyTLS,
             unresolvedVariables: [],
             // Masking changed it, so it carries a secret, whatever its name.
-            credentialHeaderNames: Set(sent.filter { redaction.apply($0.value) != $0.value }.map { $0.name.lowercased() }),
+            credentialHeaderNames: Set(headers.filter { $0.value.sent != $0.value.shown }.map { $0.name.sent.lowercased() }),
             summary: ResolvedHTTPRequest(
                 method: name,
                 url: redaction.apply(url.absoluteString),
-                headers: sent.map { KeyValuePair(key: $0.name, value: redaction.apply($0.value)) },
+                headers: headers.map { KeyValuePair(key: $0.name.shown, value: $0.value.shown) },
                 bodyPreview: body.flatMap { String(data: $0.prefix(ResolvedHTTPRequest.bodyPreviewLimit), encoding: .utf8) }.map(redaction.apply),
                 bodyByteCount: body?.count ?? 0
             ),
             redaction: redaction
         )
+    }
+
+    /// The script's `rows`, then the automatic headers it doesn't name.
+    private static func headers(_ rows: [ScriptRow], userAgent: String, redaction: SecretRedaction) throws(HTTPBuildError) -> [Header] {
+        let headers = rows.map { row in
+            Header(
+                name: Resolved(sent: row.name, shown: redaction.apply(row.name)),
+                value: Resolved(sent: row.value, shown: redaction.apply(row.value))
+            )
+        }
+        for header in headers {
+            try header.check()
+        }
+        let named = Set(headers.map { $0.name.sent.lowercased() })
+        let automatic = [("Accept", "*/*"), ("User-Agent", userAgent)]
+        return headers + automatic.filter { !named.contains($0.0.lowercased()) }.map { Header(name: Resolved($0.0), value: Resolved($0.1)) }
     }
 }

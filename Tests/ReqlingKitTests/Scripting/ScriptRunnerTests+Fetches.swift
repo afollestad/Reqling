@@ -157,6 +157,22 @@ extension ScriptRunnerTests {
         XCTAssertEqual(run.fetches.last, .run(request: "request-id", variables: ["a": "1"]))
     }
 
+    func testAScriptsContentTypeKeepsTheAutomaticOneOutWhateverSpaceIsAroundItsName() async {
+        let run = await fixtures.run(ScriptFixtures.input(.preRequest, ["""
+        const url = "https://example.test", method = "POST", raw = { mode: "raw", raw: "{}", options: { raw: { language: "json" } } }
+        await rq.sendRequest({ url, method, body: {}, headers: { "Content-Type ": "a/b" } })
+        await rq.sendRequest({ url, method, body: {}, headers: [["Content-Type ", "a/b"]] })
+        await pm.sendRequest({ url, method, body: raw, header: { "Content-Type ": "a/b" } })
+        await pm.sendRequest({ url, method, body: raw, header: [{ key: "Content-Type ", value: "a/b" }] })
+        """]))
+
+        XCTAssertNil(run.failures[0])
+        XCTAssertEqual(run.fetches.count, 4)
+        for case .send(let request) in run.fetches {
+            XCTAssertEqual(request.headers, [ScriptRow(name: "Content-Type", value: "a/b")])
+        }
+    }
+
     func testAPostmanRequestReqlingCantSendThrowsRatherThanGoingOutWithoutWhatItAsked() async {
         let run = await fixtures.run(ScriptFixtures.input(.preRequest, ["""
         const bad = [{ url: "x", auth: {} }, { url: "x", body: { mode: "file" } },

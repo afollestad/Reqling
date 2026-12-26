@@ -69,14 +69,14 @@ public struct ScriptRequestChange: Hashable, Sendable, Codable {
     public init(operation: Operation, target: Target, name: String, value: String?) {
         self.operation = operation
         self.target = target
-        self.name = name
+        self.name = target == .header ? HeaderText.trimmed(name) : name
         self.value = value
     }
 
     /// Whether `candidate` names the same entry: headers ignore case, as HTTP does; query parameters and path variables
     /// don't.
     public func matches(_ candidate: String) -> Bool {
-        target == .header ? candidate.caseInsensitiveCompare(name) == .orderedSame : candidate == name
+        target == .header ? HeaderText.trimmed(candidate).caseInsensitiveCompare(name) == .orderedSame : candidate == name
     }
 }
 

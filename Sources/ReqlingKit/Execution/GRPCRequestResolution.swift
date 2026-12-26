@@ -1,4 +1,5 @@
 import Foundation
+import ReqlingScriptProtocol
 
 /// Where and how a gRPC request connects, with templates resolved: what a call and a reflection lookup both need.
 struct GRPCEndpoint {
@@ -44,7 +45,7 @@ enum GRPCRequestResolution {
         let auth = try authMetadata(HTTPRequestBuilder.effectiveAuth(spec.auth, chain: authChain), templates: &templates)
         var rows: [(key: ResolvedTemplate, value: ResolvedTemplate)] = []
         for row in spec.metadata where row.isEnabled && !row.key.trimmingCharacters(in: .whitespaces).isEmpty {
-            rows.append((try templates.resolve(row.key), try templates.resolve(row.value)))
+            rows.append((try name(row.key, templates: &templates), try templates.resolve(row.value)))
         }
         // A metadata row of the same name beats the auth's, as a header does over HTTP auth.
         let taken = Set(rows.map { $0.key.sent.lowercased() })
@@ -94,6 +95,12 @@ enum GRPCRequestResolution {
         return [spec.messages.first ?? "{}"]
     }
 
+    /// A row's name, trimmed as it's sent, so what goes by it finds the row: the auth it beats, and a script's change.
+    private static func name(_ text: String, templates: inout RunTemplates) throws(RunFailure) -> ResolvedTemplate {
+        let name = try templates.resolve(text)
+        return ResolvedTemplate(sent: HeaderText.trimmed(name.sent), shown: HeaderText.trimmed(name.shown))
+    }
+
     /// Auth as gRPC carries it: Basic and Bearer in `authorization`, a header API key under its own name. gRPC has no
     /// query string, so an API key set to go in one cannot be sent.
     private static func authMetadata(
@@ -116,7 +123,7 @@ enum GRPCRequestResolution {
             let token = try templates.resolve(token)
             return [(authorization, ResolvedTemplate(sent: "Bearer \(token.sent)", shown: "Bearer \(token.shown)"))]
         case .apiKey(let name, let value, .header):
-            return [(try templates.resolve(name), try templates.resolve(value))]
+            return [(try self.name(name, templates: &templates), try templates.resolve(value))]
         case .apiKey(_, _, .query):
             throw RunFailure(
                 kind: .invalidRequest,

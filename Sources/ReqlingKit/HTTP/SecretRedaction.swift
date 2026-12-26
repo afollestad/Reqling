@@ -37,7 +37,8 @@ struct SecretRedaction: Sendable {
     init(secrets: some Sequence<String>, coveringBase64: Bool = false) {
         var values: Set<String> = []
         var plainValues: Set<String> = []
-        for value in Set(secrets) {
+        // As a header sends it too, since a server echoes that.
+        for value in Set(secrets.flatMap { [$0, HeaderText.trimmed($0)] }) {
             plainValues.insert(value)
             values.insert(value)
             values.formUnion(RequestURLText.escapings(of: value))
