@@ -11,10 +11,10 @@ public enum YAML {
 
     /// One document's data; `null` for text with none. Throws when the text holds more than one document.
     ///
-    /// `maximumNodes` bounds the values aliases expand to, against an alias bomb whose text is tiny; by default it's
-    /// generous for any document written out in full.
-    public static func parse(_ text: String, maximumNodes: Int? = nil) throws(YAMLError) -> YAMLValue {
-        let documents = try parseAll(text, maximumNodes: maximumNodes)
+    /// `maximumSize` bounds what aliases expand to, against an alias bomb whose text is tiny: each value counts as one,
+    /// and every 16 bytes of its text as one more. By default it's generous for any document written out in full.
+    public static func parse(_ text: String, maximumSize: Int? = nil) throws(YAMLError) -> YAMLValue {
+        let documents = try parseAll(text, maximumSize: maximumSize)
         guard documents.count <= 1 else {
             throw YAMLError(message: "It holds \(documents.count) documents where one was expected.")
         }
@@ -22,13 +22,13 @@ public enum YAML {
     }
 
     /// `data` read as UTF-8, a leading byte order mark dropped.
-    public static func parse(_ data: Data, maximumNodes: Int? = nil) throws(YAMLError) -> YAMLValue {
-        try parse(try text(data), maximumNodes: maximumNodes)
+    public static func parse(_ data: Data, maximumSize: Int? = nil) throws(YAMLError) -> YAMLValue {
+        try parse(try text(data), maximumSize: maximumSize)
     }
 
     /// Every document in a stream, in order, as a response of several `---` documents holds.
-    public static func parseAll(_ text: String, maximumNodes: Int? = nil) throws(YAMLError) -> [YAMLValue] {
-        let budget = maximumNodes ?? max(1_000_000, text.utf8.count * 2)
+    public static func parseAll(_ text: String, maximumSize: Int? = nil) throws(YAMLError) -> [YAMLValue] {
+        let budget = maximumSize ?? max(1_000_000, text.utf8.count * 2)
         // Yams composes by recursing, before `maxDepth` can be checked, through about 2,000 levels at most: libyaml stops
         // at 1,000 but doesn't count some. That overflows the stack of a dispatch queue's or a task's thread.
         return try onDeepStack { () throws(YAMLError) in
@@ -71,8 +71,8 @@ public enum YAML {
         return documents
     }
 
-    public static func parseAll(_ data: Data, maximumNodes: Int? = nil) throws(YAMLError) -> [YAMLValue] {
-        try parseAll(try text(data), maximumNodes: maximumNodes)
+    public static func parseAll(_ data: Data, maximumSize: Int? = nil) throws(YAMLError) -> [YAMLValue] {
+        try parseAll(try text(data), maximumSize: maximumSize)
     }
 
     private static func text(_ data: Data) throws(YAMLError) -> String {
@@ -87,8 +87,8 @@ public enum YAML {
 }
 
 /// Yams' composed nodes to `YAMLValue`s, with the aliases `YAMLAliasText` hid from Yams resolved here. A few lines of
-/// aliases can stand for billions of values; `budget` counts the values made, an alias's as many as what it names holds,
-/// and stops there.
+/// aliases can stand for billions of values, or gigabytes of text; `budget` counts what's made (`YAML.parse`), an alias's
+/// as much as what it names holds, and stops there.
 private struct YAMLConverter {
     let source: YAMLAliasText
     var budget: Int
@@ -136,7 +136,9 @@ private struct YAMLConverter {
     private mutating func unaliased(_ node: Node) throws(YAMLError) -> YAMLValue {
         switch node {
         case .scalar(let scalar):
-            return YAMLScalars.value(of: source.restored(scalar.string), tag: node.tag.description)
+            let text = source.restored(scalar.string)
+            try spend(text.utf8.count / 16)
+            return YAMLScalars.value(of: text, tag: node.tag.description)
         case .sequence(let sequence):
             try nest(1, at: node)
             depth += 1

@@ -118,8 +118,28 @@ final class YAMLValueTests: XCTestCase {
             }
         }
         let small = "a: &a [x, x, x]\n*a : 1"
-        XCTAssertNoThrow(try YAML.parse(small, maximumNodes: 11))
-        XCTAssertThrowsError(try YAML.parse(small, maximumNodes: 10), "The key's own alias counts")
+        XCTAssertNoThrow(try YAML.parse(small, maximumSize: 11))
+        XCTAssertThrowsError(try YAML.parse(small, maximumSize: 10), "The key's own alias counts")
+    }
+
+    func testLongTextCountsEachTimeAnAliasRepeatsIt() {
+        let text = "- &a \(String(repeating: "x", count: 1_600))\n"
+
+        for alias in ["- *a\n", "- {*a : 1}\n", "- <<: {b: *a}\n"] {
+            XCTAssertNoThrow(try YAML.parse(text + String(repeating: alias, count: 8), maximumSize: 1_000), alias)
+            XCTAssertThrowsError(try YAML.parse(text + String(repeating: alias, count: 10), maximumSize: 1_000), alias) { error in
+                XCTAssertEqual(error as? YAMLError, .tooLarge, alias)
+            }
+        }
+    }
+
+    /// As an OpenAPI file written by hand shares its error responses among its operations.
+    func testBlocksSharedThroughAnchorsStayWithinTheBudget() {
+        let description = String(repeating: "Refused. ", count: 12)
+        let errors = (400..<406).map { "  '\($0)': {description: \(description), headers: {X-Request-ID: {schema: {type: string}}}}\n" }
+        let operations = (0..<2_000).map { "op\($0): {<<: *errors, '200': {description: OK}}\n" }
+
+        XCTAssertNoThrow(try parse("errors: &errors\n" + errors.joined() + operations.joined()))
     }
 
     func testAliasesStandForWhatTheirAnchorLastNamed() throws {
