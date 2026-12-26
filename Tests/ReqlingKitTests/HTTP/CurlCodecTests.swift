@@ -1,5 +1,5 @@
 import Foundation
-import ReqlingKit
+@testable import ReqlingKit
 import XCTest
 
 final class CurlCodecTests: XCTestCase {
@@ -112,6 +112,10 @@ final class CurlCodecTests: XCTestCase {
 
         XCTAssertFalse(CurlCodec.export(prepared, masked: true).contains("s3cr3t"))
         XCTAssertTrue(CurlCodec.export(prepared).contains("s3cr3t"))
+    }
+
+    func testAQuoteACombiningMarkFollowsStaysQuoted() {
+        XCTAssertEqual(Array(CurlCodec.quote("a'\u{301}; id; '").utf8), Array("'a'\\''\u{301}; id; '\\'''".utf8))
     }
 
     func testANSIQuotingDecodesTheEscapesBrowsersWrite() throws {

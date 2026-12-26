@@ -81,9 +81,9 @@ public enum CurlCodec {
         return lines.joined(separator: " \\\n  ")
     }
 
-    /// Single-quotes a word for a POSIX shell.
+    /// Single-quotes a word for a POSIX shell. Literal, since matching whole characters misses a `'` before a combining mark.
     static func quote(_ word: String) -> String {
-        "'" + word.replacingOccurrences(of: "'", with: #"'\''"#) + "'"
+        "'" + word.replacingOccurrences(of: "'", with: #"'\''"#, options: .literal) + "'"
     }
 
     /// Splits a shell command into words the way a POSIX shell would for the quoting forms cURL commands use.
