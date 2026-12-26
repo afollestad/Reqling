@@ -100,8 +100,8 @@ enum StructuredText {
         guard var text = String(data: data, encoding: .utf8) else {
             throw StructuredTextError(message: "It isn't UTF-8 text.")
         }
-        if text.hasPrefix("\u{FEFF}") {
-            text.removeFirst()
+        if text.unicodeScalars.first == "\u{FEFF}" {
+            text.unicodeScalars.removeFirst()
         }
         return text
     }

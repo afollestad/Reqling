@@ -113,7 +113,7 @@ extension YAMLValue {
     }
 
     private static func style(for text: String) -> Node.Scalar.Style {
-        if text.contains("\n") {
+        if text.utf8.contains(UInt8(ascii: "\n")) {
             return .literal
         }
         return YAMLScalars.needsQuotes(text) ? .doubleQuoted : .any

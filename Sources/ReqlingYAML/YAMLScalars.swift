@@ -10,18 +10,18 @@ enum YAMLScalars {
 
     /// `tag` is `nil` for a plain scalar without one, so typing can tell `123` from `!!str 123` and `"123"`.
     static func value(of text: String, tag: String?) -> YAMLValue {
-        switch tag {
+        switch tag.map({ ExactText($0) }) {
         case nil: core(text)
-        case Tag.Name.null.rawValue: .null
-        case Tag.Name.bool.rawValue: bool(text).map(YAMLValue.bool) ?? .string(text)
-        case Tag.Name.int.rawValue, Tag.Name.float.rawValue: number(text).map(YAMLValue.number) ?? .string(text)
+        case ExactText(Tag.Name.null.rawValue): .null
+        case ExactText(Tag.Name.bool.rawValue): bool(text).map(YAMLValue.bool) ?? .string(text)
+        case ExactText(Tag.Name.int.rawValue), ExactText(Tag.Name.float.rawValue): number(text).map(YAMLValue.number) ?? .string(text)
         // `!!str`, quoted and block scalars, the non-specific `!`, and every application tag.
         default: .string(text)
         }
     }
 
     static func core(_ text: String) -> YAMLValue {
-        if ["", "~", "null", "Null", "NULL"].contains(text) {
+        if ["", "~", "null", "Null", "NULL"].contains(ExactText(text)) {
             return .null
         }
         if let bool = bool(text) {
@@ -34,7 +34,7 @@ enum YAMLScalars {
     }
 
     static func bool(_ text: String) -> Bool? {
-        switch text {
+        switch ExactText(text) {
         case "true", "True", "TRUE": true
         case "false", "False", "FALSE": false
         default: nil
@@ -45,21 +45,21 @@ enum YAMLScalars {
     /// schema doesn't read it as one. `.inf` and `.nan` aren't, since JSON has no spelling for them, nor is a hex or
     /// octal integer too large for 64 bits.
     static func number(_ text: String) -> String? {
-        if text.hasPrefix("0x") {
-            return UInt64(text.dropFirst(2), radix: 16).map(String.init)
+        var rest = text.utf8[...]
+        if rest.starts(with: "0x".utf8) {
+            return UInt64(Substring(rest.dropFirst(2)), radix: 16).map(String.init)
         }
-        if text.hasPrefix("0o") {
-            return UInt64(text.dropFirst(2), radix: 8).map(String.init)
+        if rest.starts(with: "0o".utf8) {
+            return UInt64(Substring(rest.dropFirst(2)), radix: 8).map(String.init)
         }
-        var rest = Substring(text)
         var sign = ""
-        if let first = rest.first, first == "-" || first == "+" {
-            sign = first == "-" ? "-" : ""
+        if let first = rest.first, first == UInt8(ascii: "-") || first == UInt8(ascii: "+") {
+            sign = first == UInt8(ascii: "-") ? "-" : ""
             rest = rest.dropFirst()
         }
         let integer = digits(&rest)
         var fraction = ""
-        if rest.first == "." {
+        if rest.first == UInt8(ascii: ".") {
             rest = rest.dropFirst()
             fraction = String(digits(&rest))
         }
@@ -67,11 +67,11 @@ enum YAMLScalars {
             return nil
         }
         var exponent = ""
-        if let marker = rest.first, marker == "e" || marker == "E" {
+        if let marker = rest.first, marker == UInt8(ascii: "e") || marker == UInt8(ascii: "E") {
             rest = rest.dropFirst()
             var exponentSign = ""
-            if let first = rest.first, first == "-" || first == "+" {
-                exponentSign = first == "-" ? "-" : ""
+            if let first = rest.first, first == UInt8(ascii: "-") || first == UInt8(ascii: "+") {
+                exponentSign = first == UInt8(ascii: "-") ? "-" : ""
                 rest = rest.dropFirst()
             }
             let exponentDigits = digits(&rest)
@@ -93,9 +93,9 @@ enum YAMLScalars {
         core(text) != .string(text) || Resolver.default.resolveTag(of: Node(text)) != .str
     }
 
-    private static func digits(_ text: inout Substring) -> Substring {
-        let digits = text.prefix { $0.isASCII && $0.isNumber }
+    private static func digits(_ text: inout Substring.UTF8View) -> Substring {
+        let digits = text.prefix { (UInt8(ascii: "0")...UInt8(ascii: "9")).contains($0) }
         text = text.dropFirst(digits.count)
-        return digits
+        return Substring(digits)
     }
 }

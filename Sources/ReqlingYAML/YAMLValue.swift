@@ -18,7 +18,7 @@ public enum YAMLValue: Hashable, Sendable {
         guard case .object(let members) = self else {
             return nil
         }
-        return members.first { $0.key == key }?.value
+        return members.first { ExactText($0.key) == ExactText(key) }?.value
     }
 }
 
@@ -30,6 +30,29 @@ public struct YAMLMember: Hashable, Sendable {
     public init(key: String, value: YAMLValue) {
         self.key = key
         self.value = value
+    }
+}
+
+/// Text compared by its bytes, as YAML does. `String` normalizes both sides each time they're compared or hashed, which
+/// takes quadratic time in a long run of combining marks.
+struct ExactText: Hashable, ExpressibleByStringLiteral {
+    let text: String
+
+    init(_ text: String) {
+        self.text = text
+    }
+
+    init(stringLiteral text: String) {
+        self.text = text
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.text.utf8.elementsEqual(rhs.text.utf8)
+    }
+
+    func hash(into hasher: inout Hasher) {
+        var text = text
+        text.withUTF8 { hasher.combine(bytes: UnsafeRawBufferPointer($0)) }
     }
 }
 

@@ -286,6 +286,21 @@ final class YAMLValueTests: XCTestCase {
         }
     }
 
+    /// `é` and `à` as one character and as two, which `String` takes for the same.
+    func testTextIsComparedByItsBytes() throws {
+        let value = try parse("caf\u{E9}: 1\ncafe\u{301}: 2\n<<: {\u{E9}: 3, e\u{301}: 4, a\u{300}: 5, \u{E0}: 6}\ne\u{301}: 7")
+
+        guard case .object(let members) = value else {
+            return XCTFail("a mapping")
+        }
+        XCTAssertEqual(
+            members.map { Array($0.key.utf8) },
+            ["caf\u{E9}", "cafe\u{301}", "\u{E9}", "a\u{300}", "\u{E0}", "e\u{301}"].map { Array($0.utf8) }
+        )
+        XCTAssertEqual(members.map(\.value), ["1", "2", "3", "5", "6", "7"].map(YAMLValue.number))
+        XCTAssertEqual(value["cafe\u{301}"], .number("2"))
+    }
+
     func testErrorsSayWhere() {
         XCTAssertThrowsError(try parse("a: 1\nb: [2\nc: 3")) { error in
             let error = error as? YAMLError
@@ -306,7 +321,11 @@ final class YAMLValueTests: XCTestCase {
             XCTAssertEqual((error as? YAMLError)?.line, 2)
         }
         XCTAssertThrowsError(try parse("a: 1\n---\nb: 2"), "One document was expected")
+        XCTAssertThrowsError(try YAML.parse(Data("\u{FEFF}a: b: c".utf8)), "A byte order mark takes no column") { error in
+            XCTAssertEqual((error as? YAMLError)?.column, 5)
+        }
         XCTAssertThrowsError(try YAML.parse(Data([0xFF, 0xFE, 0x00])))
+        XCTAssertEqual(try YAML.parseAll(Data("\u{FEFF}\u{FEFF}--- 1\n--- 2".utf8)), [.number("1"), .number("2")])
     }
 
     func testJSONReadsAsJSONMeansIt() throws {

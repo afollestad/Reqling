@@ -60,8 +60,9 @@ public enum YAML {
         guard var text = String(data: data, encoding: .utf8) else {
             throw YAMLError(message: "It isn't UTF-8 text.")
         }
-        if text.hasPrefix("\u{FEFF}") {
-            text.removeFirst()
+        // A second one: Foundation drops the first, and libyaml would count one as a column.
+        if text.unicodeScalars.first == "\u{FEFF}" {
+            text.unicodeScalars.removeFirst()
         }
         return text
     }
@@ -95,14 +96,14 @@ private struct YAMLReader {
     /// What makes a key a repeat: a scalar's text and tag (`1` isn't `"1"`), an alias's name, not what it names, or the
     /// JSON a list or mapping reads as.
     private enum Spelling: Hashable {
-        case scalar(String, tag: String?)
+        case scalar(ExactText, tag: ExactText?)
         case alias(String)
-        case collection(String)
+        case collection(ExactText)
 
         /// Cut short to go in an error, since a small document can spell a key megabytes long.
         var shown: String {
             let text = switch self {
-            case .scalar(let text, _), .collection(let text): text
+            case .scalar(let text, _), .collection(let text): text.text
             case .alias(let name): "*\(name)"
             }
             let start = String(String.UnicodeScalarView(text.unicodeScalars.prefix(100)))
@@ -201,7 +202,7 @@ private struct YAMLReader {
     private mutating func members() throws(YAMLError) -> [YAMLMember] {
         // Read in document order, which decides the anchor an alias names.
         var entries: [Entry] = []
-        var ownKeys: Set<String> = []
+        var ownKeys: Set<ExactText> = []
         var spellings: Set<Spelling> = []
         while let key = try nextInCollection() {
             let text = try text(of: key)
@@ -214,23 +215,23 @@ private struct YAMLReader {
                 entries.append(.merged(try Self.merged(try value(event), at: event)))
             } else {
                 entries.append(.own(YAMLMember(key: text, value: try value(event))))
-                ownKeys.insert(text)
+                ownKeys.insert(ExactText(text))
             }
         }
         var members: [YAMLMember] = []
-        var indices: [String: Int] = [:]
+        var indices: [ExactText: Int] = [:]
         for entry in entries {
             switch entry {
             case .own(let member):
-                if let index = indices[member.key] {
+                if let index = indices[ExactText(member.key)] {
                     members[index] = member
                 } else {
-                    indices[member.key] = members.count
+                    indices[ExactText(member.key)] = members.count
                     members.append(member)
                 }
             case .merged(let sources):
-                for member in sources where !ownKeys.contains(member.key) && indices[member.key] == nil {
-                    indices[member.key] = members.count
+                for member in sources where !ownKeys.contains(ExactText(member.key)) && indices[ExactText(member.key)] == nil {
+                    indices[ExactText(member.key)] = members.count
                     members.append(member)
                 }
             }
@@ -277,9 +278,9 @@ private struct YAMLReader {
 
     private static func spelling(of key: YAMLEvent, reading text: String) -> Spelling {
         switch key.kind {
-        case .scalar: .scalar(text, tag: key.tag)
+        case .scalar: .scalar(ExactText(text), tag: key.tag.map { ExactText($0) })
         case .alias(let name): .alias(name)
-        default: .collection(text)
+        default: .collection(ExactText(text))
         }
     }
 }
