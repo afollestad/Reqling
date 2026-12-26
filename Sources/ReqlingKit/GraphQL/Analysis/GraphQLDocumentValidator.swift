@@ -6,7 +6,7 @@ import Synchronization
 public struct GraphQLDiagnostic: Hashable, Sendable {
     public enum Severity: Hashable, Sendable {
         case error
-        /// Something deprecated, an operation name the server would not find, or a document too deep to check.
+        /// Something deprecated, an operation name the server would not find, or a document too deep, or with a name too long, to check.
         case warning
     }
 
@@ -53,13 +53,13 @@ public final class GraphQLDocumentValidator: Sendable {
         guard !tokens.isEmpty else {
             return []
         }
-        if let tooDeep = GraphQLNesting.tooDeep(in: tokens) {
-            return [Self.depthDiagnostic(tooDeep)]
+        if let exceeded = Self.exceededLimit(in: tokens) {
+            return [exceeded]
         }
         let mask = GraphQLTemplateMask(query, tokens: tokens, typeSystem: typeSystem ?? .empty)
         // Again as GraphQLSwift reads it: a masked template can hold a quote, which lets out what a string held.
-        if let tooDeep = GraphQLNesting.tooDeep(in: GraphQLLexer.tokens(in: mask.text, readsTemplates: false)) {
-            return [Self.depthDiagnostic(tooDeep)]
+        if let exceeded = Self.exceededLimit(in: GraphQLLexer.tokens(in: mask.text, readsTemplates: false)) {
+            return [exceeded]
         }
         let problems = state.withLock { state in
             checker(&state).problems(in: mask.text)
@@ -106,19 +106,17 @@ public final class GraphQLDocumentValidator: Sendable {
             throw GraphQLEngineError("GraphQL doesn't allow the name “\(String(name.unicodeScalars.prefix(80)))”")
         }
         let sdl = typeSystem.sdl(.forChecking)
-        // A server can wrap a type in any number of lists.
-        guard GraphQLNesting.tooDeep(in: GraphQLLexer.tokens(in: sdl, readsTemplates: false)) == nil else {
-            throw GraphQLEngineError("it nests too deep")
+        // A server can wrap a type in any number of lists, and name it at any length.
+        if let (limit, _) = GraphQLLimit.exceeded(by: GraphQLLexer.tokens(in: sdl, readsTemplates: false)) {
+            throw GraphQLEngineError("it \(limit.problem) to check")
         }
         return try GraphQLDocumentChecker(sdl: sdl)
     }
 
-    private static func depthDiagnostic(_ token: GraphQLToken) -> GraphQLDiagnostic {
-        GraphQLDiagnostic(
-            severity: .warning,
-            message: "This document nests deeper than \(GraphQLNesting.depthLimit) levels, too deep to check.",
-            range: token.range
-        )
+    private static func exceededLimit(in tokens: [GraphQLToken]) -> GraphQLDiagnostic? {
+        GraphQLLimit.exceeded(by: tokens).map { limit, token in
+            GraphQLDiagnostic(severity: .warning, message: "This document \(limit.problem) to check.", range: token.range)
+        }
     }
 
     /// A document with several operations runs only the one its request names, so a missing or unknown name means the

@@ -312,6 +312,19 @@ final class GraphQLTypeSystemTests: XCTestCase {
         }
     }
 
+    func testASchemaFileWithANameTooLongToReadIsRefused() async throws {
+        _ = try await GraphQLTypeSystem.loading(schemaFile: Data("type Query { \(String(repeating: "n", count: 1000)): Int }".utf8))
+        for start in ["", "a(b: Float = 1e5"] {
+            let name = start + String(repeating: "e", count: 1001)
+            do {
+                _ = try await GraphQLTypeSystem.loading(schemaFile: Data("type Query { \(name): Int".utf8))
+                XCTFail("Loaded a schema with a name too long")
+            } catch {
+                XCTAssertEqual(error.message, "The schema has a name longer than 1000 letters, too long to read.")
+            }
+        }
+    }
+
     // MARK: - Printing
 
     /// Descriptions with leading indentation, surrounding blank lines, or control characters cannot be block strings

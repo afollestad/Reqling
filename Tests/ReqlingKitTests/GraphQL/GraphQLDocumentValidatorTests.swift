@@ -179,6 +179,22 @@ final class GraphQLDocumentValidatorTests: XCTestCase {
         XCTAssertEqual(validator.diagnostics(for: query).map(\.severity), [.warning])
     }
 
+    func testANameTooLongToCheckSaysSo() {
+        let message = "This document has a name longer than 1000 letters, too long to check."
+        for (name, isChecked) in [
+            (String(repeating: "n", count: 1000), true),
+            (String(repeating: "n", count: 1001), false),
+            (String(repeating: "n", count: 997) + "{{b}}", false)
+        ] {
+            let diagnostics = validator.diagnostics(for: "{ \(name) }")
+            XCTAssertEqual(diagnostics.map { $0.message == message }, [!isChecked], "\(name.count)")
+            XCTAssertEqual(diagnostics.map(\.severity), [isChecked ? .error : .warning])
+            XCTAssertEqual(diagnostics.first?.range, NSRange(location: 2, length: name.count))
+        }
+        let afterNumber = "{ books(first: -1.5e+5\(String(repeating: "e", count: 1001)): 1) { id } }"
+        XCTAssertEqual(validator.diagnostics(for: afterNumber).map(\.message), [message])
+    }
+
     func testFragmentsThatLeadTooDeepSaySo() {
         func chain(_ name: String, _ count: Int, through link: (String) -> String = { $0 }, endingIn end: String = "__typename") -> String {
             (1..<count).map { "fragment \(name)\($0) on Root { " + link("...\(name)\($0 + 1)") + " } " }.joined()
@@ -385,7 +401,21 @@ final class GraphQLDocumentValidatorTests: XCTestCase {
 
         let tooDeep = validator(nesting: 64)
         XCTAssertEqual(tooDeep.diagnostics(for: "{ nmae }"), [])
-        XCTAssertEqual(tooDeep.issue, "Only syntax is checked: the schema could not be rebuilt for validation (it nests too deep).")
+        XCTAssertEqual(
+            tooDeep.issue,
+            "Only syntax is checked: the schema could not be rebuilt for validation (it nests deeper than 64 levels, too deep to check)."
+        )
+    }
+
+    func testASchemaWithANameTooLongToCheckLeavesOnlySyntaxChecked() {
+        for (length, issues) in [(1000, 0), (1001, 1)] {
+            let field = GraphQLTypeSystem.Field(name: String(repeating: "n", count: length), type: .named("Int"))
+            let query = GraphQLTypeSystem.NamedType(name: "Query", kind: .object, fields: [field])
+            let validator = GraphQLDocumentValidator(typeSystem: GraphQLTypeSystem(rootTypes: [.query: "Query"], types: [query]))
+
+            XCTAssertEqual(validator.diagnostics(for: "{ nmae }").count, 1 - issues)
+            XCTAssertEqual(validator.issue?.contains("a name longer than 1000 letters") ?? false, issues == 1)
+        }
     }
 
     /// The conservative introspection query cannot tell whether a directive repeats; validation must not guess no.

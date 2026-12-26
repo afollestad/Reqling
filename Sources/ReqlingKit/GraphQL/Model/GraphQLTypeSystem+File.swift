@@ -19,8 +19,8 @@ extension GraphQLTypeSystem {
         guard let sdl = String(data: Data(bytes), encoding: .utf8) else {
             throw GraphQLSchemaError("The schema file is neither JSON nor UTF-8 text.")
         }
-        guard GraphQLNesting.tooDeep(in: GraphQLLexer.tokens(in: sdl, readsTemplates: false)) == nil else {
-            throw GraphQLSchemaError("The schema nests deeper than \(GraphQLNesting.depthLimit) levels, too deep to read.")
+        if let (limit, _) = GraphQLLimit.exceeded(by: GraphQLLexer.tokens(in: sdl, readsTemplates: false)) {
+            throw GraphQLSchemaError("The schema \(limit.problem) to read.")
         }
         let json: Data
         let engineIssues: [String]

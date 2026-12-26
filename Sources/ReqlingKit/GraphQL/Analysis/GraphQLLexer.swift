@@ -93,7 +93,7 @@ enum GraphQLLexer {
                 index = scan(from: index + 1, in: units, while: isNameContinue)
                 kind = .name
             } else if isDigit(unit) || unit == code("-") {
-                index = scan(from: index + 1, in: units, while: isNumberContinue)
+                index = numberEnd(after: index, in: units)
                 kind = .number
             } else if unit == quote {
                 (index, kind) = string(at: index, in: units)
@@ -142,15 +142,27 @@ enum GraphQLLexer {
         unit >= 0x30 && unit <= 0x39
     }
 
-    private static func isNumberContinue(_ unit: UInt16) -> Bool {
-        isDigit(unit) || unit == code(".") || unit == code("e") || unit == code("E")
-            || unit == code("+") || unit == code("-")
-    }
-
     private static func scan(from index: Int, in units: [UInt16], while matches: (UInt16) -> Bool) -> Int {
         var index = index
         while index < units.count, matches(units[index]) {
             index += 1
+        }
+        return index
+    }
+
+    /// Digits, a fraction, and an exponent, ending where GraphQLSwift ends one: a name can follow at once (`1e5eq`), and
+    /// read as part of the number it would get past `GraphQLLimit`.
+    private static func numberEnd(after index: Int, in units: [UInt16]) -> Int {
+        var index = scan(from: index + 1, in: units, while: isDigit)
+        if index < units.count, units[index] == code(".") {
+            index = scan(from: index + 1, in: units, while: isDigit)
+        }
+        if index < units.count, units[index] == code("e") || units[index] == code("E") {
+            index += 1
+            if index < units.count, units[index] == code("+") || units[index] == code("-") {
+                index += 1
+            }
+            index = scan(from: index, in: units, while: isDigit)
         }
         return index
     }
