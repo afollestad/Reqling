@@ -70,15 +70,21 @@ extension RequestRunner {
               case .introspection = found.spec.body.graphQL.schema else {
             return false
         }
-        let runsScripts = workspace.projectState(project).scriptTrust == .trusted
-            && !found.context.document.scriptLevels(of: found.context.item, phase: .preRequest).isEmpty
-        return runsScripts || resolvesPersonalVariables(found)
+        let spec = Self.introspectionSpec(found.spec, query: GraphQLIntrospection.probeQuery)
+        return sendsPersonalValues(found.context) { context throws(RunFailure) in
+            try preparedHTTP(spec, context: context, options: Self.probeOptions(RunOptions())).unresolvedVariables
+        }
     }
 
-    /// Whether what introspection sends for `found` resolves a value the project's files don't hold (a secret, a Global
-    /// variable, or a current value a script set), in an auth it inherits or another variable's value included.
-    private func resolvesPersonalVariables(_ found: GraphQLContext) -> Bool {
-        let entries = found.context.resolver.scope.entries
+    /// Whether a schema lookup for `context`'s request would send a value the project's files don't hold (a secret, a
+    /// Global variable, or a current value a script set), in an auth it inherits or another variable's value included,
+    /// or run trusted pre-request scripts, which can add any. `resolving` resolves what the lookup sends with a context,
+    /// and returns the names it couldn't.
+    func sendsPersonalValues(_ context: RunContext, resolving: (RunContext) throws(RunFailure) -> [String]) -> Bool {
+        if runsPreRequestScripts(context) {
+            return true
+        }
+        let entries = context.resolver.scope.entries
         let global = library.globalEnvironment.id
         let personal = entries.filter { _, entry in
             if case .environment(global, _) = entry.source {
@@ -89,21 +95,24 @@ extension RequestRunner {
         guard !personal.isEmpty else {
             return false
         }
-        var without = found.context
+        var without = context
         without.resolver = TemplateResolver(scope: VariableScope(entries: entries.filter { personal[$0.key] == nil }), dynamic: dynamic)
-        let options = Self.probeOptions(RunOptions())
-        let spec = Self.introspectionSpec(found.spec, query: GraphQLIntrospection.probeQuery)
         do {
-            return try preparedHTTP(spec, context: without, options: options).unresolvedVariables.contains { personal[$0] != nil }
+            return try resolving(without).contains { personal[$0] != nil }
         } catch {
             // Such as a URL that is one only once a Global variable gives its host.
-            return (try? preparedHTTP(spec, context: found.context, options: options)) != nil
+            return (try? resolving(context)) != nil
         }
+    }
+
+    func runsPreRequestScripts(_ context: RunContext) -> Bool {
+        workspace.projectState(context.document.id).scriptTrust == .trusted
+            && !context.document.scriptLevels(of: context.item, phase: .preRequest).isEmpty
     }
 
     /// For a lookup that only reads the cache key, so a name only the pre-request scripts define doesn't fail before
     /// they run.
-    private static func probeOptions(_ options: RunOptions) -> RunOptions {
+    static func probeOptions(_ options: RunOptions) -> RunOptions {
         var options = options
         options.allowUnresolved = true
         return options

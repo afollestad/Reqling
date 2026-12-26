@@ -93,7 +93,7 @@ final class GRPCEditorViewModel {
         history.editor = self
     }
 
-    /// Puts a past run's template back; autosave stores it, and the schema reloads if its source changed.
+    /// Puts a past run's template back; autosave stores it, and the schema reloads if what it's read with changed.
     func restore(_ spec: RequestKind, from date: Date) {
         guard !isReadOnly, let restored = spec.grpcSpec else {
             return
@@ -367,9 +367,11 @@ final class GRPCEditorViewModel {
         return merged
     }
 
-    /// What the schema lookup reads from the request: where reflection connects and how, and which source to use.
+    /// What the schema lookup reads from the request: where reflection connects and how, what it sends there, and which
+    /// source to use.
     private static func changesSchema(from old: GRPCRequestSpec, to new: GRPCRequestSpec) -> Bool {
         old.target != new.target || old.security != new.security || old.verifyTLS != new.verifyTLS || old.schema != new.schema
+            || old.metadata != new.metadata || old.auth != new.auth
     }
 
     /// Blank or `{}`: nothing the user would lose to an Example.

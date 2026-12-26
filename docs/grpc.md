@@ -23,4 +23,5 @@ Switch a request to gRPC from the protocol menu in its header.
   - Folders inside the project's own folder or repository are stored relative to it, so the project works for everyone who clones it; anything else is remembered on this Mac only.
   - Reqling compiles them with `protoc` and recompiles when they change. If `protoc` isn't installed, Reqling offers to install it, or uses one from Homebrew or your `PATH`.
 - **Descriptor sets** (`.protoset`, `.binpb`), which need no `protoc`.
-- **Server reflection**, for servers that expose it.
+- **Server reflection**, for servers that expose it. Reqling asks as soon as the request opens, with its own metadata, auth, and TLS settings.
+  - As with [GraphQL introspection](graphql.md#schema-source), a request that uses values of your own, such as secrets, waits for you to reload or send until something has been sent from the project on this Mac.

@@ -28,8 +28,8 @@ extension RequestRunner {
     /// service and method pickers and its Example message. Reflection is asked only when the request's schema source
     /// needs it, and its result is cached by `GRPCSchemaService`.
     ///
-    /// Before asking the server, the request's pre-request scripts run in preview, so metadata they compute reaches it.
-    /// A cached schema needs none, and scripts can't change what one is cached under: the target and its security.
+    /// Before asking the server, the request's pre-request scripts run in preview, so the target and metadata they compute
+    /// are used. A cached schema needs none, so it stays until it's refreshed, even once they would lead elsewhere.
     public func grpcSchema(
         for request: RequestNodeID,
         in project: ProjectID,
@@ -39,15 +39,13 @@ extension RequestRunner {
         guard let spec = context.item.kind.grpcSpec else {
             throw RunFailure(kind: .invalidRequest, message: "“\(context.item.name)” is not a gRPC request.")
         }
-        guard spec.schema == .reflection || (spec.schema == .automatic && context.document.grpc.isEmpty) else {
+        guard Self.usesReflection(spec, in: context.document) else {
             return try await schema(for: spec, context: context, endpoint: nil)
         }
-        // Only for the cache key, so a name only the scripts define doesn't fail before they run.
-        var probeOptions = options
-        probeOptions.allowUnresolved = true
-        let probe = try connection(for: spec, context: context, project: project, options: probeOptions)
-        if grpcSchemas?.hasReflection(Self.reflectionTarget(probe), in: project) != false {
-            return try await schema(for: spec, context: context, endpoint: probe)
+        let probe = try connection(for: spec, context: context, project: project, options: Self.probeOptions(options))
+        let isScripted = runsPreRequestScripts(context)
+        if grpcSchemas?.hasReflection(Self.reflectionTarget(probe), for: isScripted ? request : nil, in: project) != false {
+            return try await schema(for: spec, context: context, endpoint: probe, probe: isScripted ? probe : nil)
         }
         let session = try await previewScripts(request, in: project, options: options)
         do throws(RunFailure) {
@@ -57,10 +55,34 @@ extension RequestRunner {
                 throw RunFailure(kind: .invalidRequest, message: "“\(context.item.name)” is not a gRPC request.")
             }
             let endpoint = try connection(for: scriptedSpec, context: scripted, project: project, options: options, reusing: probe)
-            return try await schema(for: scriptedSpec, context: scripted, endpoint: endpoint)
+            return try await schema(for: scriptedSpec, context: scripted, endpoint: endpoint, probe: isScripted ? probe : nil)
         } catch {
             throw error.noting(session)
         }
+    }
+
+    /// Whether asking the server for `request`'s schema should wait, as `introspectionWaits(for:in:)` does for GraphQL.
+    public func reflectionWaits(for request: RequestNodeID, in project: ProjectID) -> Bool {
+        guard !hasSentRequests(in: project),
+              let context = try? runContext(request, in: project, options: RunOptions()),
+              let spec = context.item.kind.grpcSpec, Self.usesReflection(spec, in: context.document) else {
+            return false
+        }
+        let waits = sendsPersonalValues(context) { context throws(RunFailure) in
+            var templates = RunTemplates(resolver: context.resolver)
+            _ = try GRPCRequestResolution.endpoint(spec, templates: &templates, authChain: context.authChain, defaults: settings.settings)
+            return templates.unresolved
+        }
+        // One that can't connect asks nothing, and its lookup says why.
+        guard waits, let probe = try? connection(for: spec, context: context, project: project, options: Self.probeOptions(RunOptions())) else {
+            return false
+        }
+        let scripted = runsPreRequestScripts(context) ? request : nil
+        return grpcSchemas?.hasReflection(Self.reflectionTarget(probe), for: scripted, in: project) == false
+    }
+
+    private static func usesReflection(_ spec: GRPCRequestSpec, in document: ProjectDocument) -> Bool {
+        spec.schema == .reflection || (spec.schema == .automatic && document.grpc.isEmpty)
     }
 
     /// The whole of a gRPC run, inside the run's task so `cancel` and `forget` reach every await: its pre-request
@@ -290,7 +312,8 @@ extension RequestRunner {
     private func schema(
         for spec: GRPCRequestSpec,
         context: RunContext,
-        endpoint: Connection?
+        endpoint: Connection?,
+        probe: Connection? = nil
     ) async throws(RunFailure) -> GRPCSchema {
         guard let grpcSchemas else {
             throw RunFailure(kind: .invalidRequest, message: "gRPC schemas are not available here.")
@@ -302,7 +325,8 @@ extension RequestRunner {
                 of: context.item.id,
                 in: context.document,
                 paths: context.paths,
-                reflection: reflection
+                reflection: reflection,
+                probe: probe.map(Self.reflectionTarget)
             )
         } catch {
             throw Self.failure(for: error).redacting(context.redaction)

@@ -79,8 +79,8 @@ public struct ProjectWorkspaceState: Codable, Equatable, Sendable {
     public var keychainIdentities: [String: KeychainIdentityChoice] = [:]
     /// Whether this project's scripts may run on this Mac.
     public var scriptTrust: ScriptTrust = .unknown
-    /// Whether a request was sent from this project on this Mac; `RequestRunner.introspectionWaits(for:in:)` says what
-    /// waits for one.
+    /// Whether a request was sent from this project on this Mac; `RequestRunner.introspectionWaits(for:in:)` and
+    /// `reflectionWaits(for:in:)` say what waits for one.
     public var hasSentRequests = false
 
     public init() {}

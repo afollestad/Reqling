@@ -212,6 +212,52 @@ final class GRPCEditorViewModelTests: XCTestCase {
         }
     }
 
+    /// Nothing listens at the target, so a lookup that asks fails.
+    func testARequestThatUsesASecretWaitsForAReloadOrASendToAskForItsSchema() async throws {
+        await waitForSchema()
+        try fixture.library.mutate(project) { $0.defaultEnvironment.variables.append(Variable(key: "token", value: "s3cret", isSecret: true)) }
+        editor.spec.target = "127.0.0.1:1"
+        editor.spec.auth = .bearer(token: "{{token}}")
+        editor.setSchemaSource(.reflection)
+        await releaseAutosave()
+        await waitUntil("the schema to wait") { isWaiting }
+        XCTAssertTrue(editor.schema.services.isEmpty)
+
+        editor.refreshSchema()
+        XCTAssertEqual(editor.schema.status, .loading)
+        // As when the project's protos change before the server answers.
+        editor.schema.load(quietly: true)
+        XCTAssertEqual(editor.schema.status, .loading, "The reload still stands")
+        await waitUntilObserved("the lookup to fail") { self.hasAsked }
+        editor.schema.load()
+        XCTAssertTrue(isWaiting, "One reload asks once")
+
+        editor.spec.auth = .none
+        await releaseAutosave()
+        await waitUntilObserved("the lookup without the secret to fail") { self.hasAsked }
+        editor.spec.metadata = [KeyValuePair(key: "x-token", value: "{{token}}")]
+        await releaseAutosave()
+        await waitUntil("the schema to wait again") { isWaiting }
+
+        fixture.component.workspaceState.updateProject(project) { $0.isCollapsed.toggle() }
+        fixture.component.workspaceState.updateProject(project) { $0.hasSentRequests = true }
+        await waitUntilObserved("the first send to be seen") { self.hasAsked }
+    }
+
+    private var isWaiting: Bool {
+        guard case .idle(let reason) = editor.schema.status else {
+            return false
+        }
+        return reason.hasPrefix("Reload")
+    }
+
+    private var hasAsked: Bool {
+        if case .failed = editor.schema.status {
+            return true
+        }
+        return false
+    }
+
     // MARK: - Calls
 
     /// A bidirectional call to a server that never answers stays open, so its stream can take more messages and end.

@@ -7,23 +7,24 @@ import ReqlingKit
 ///
 /// It loads only through `RequestRunner.grpcSchema(for:in:options:)`, which reads the *saved* request, so `prepare`
 /// (the editor's flush) runs before every load. A newer load supersedes one still in flight. Reloads also follow what
-/// can change a schema while the request stays the same: the reflection cache (`GRPCSchemaService.revision`) and the
-/// project's proto workspace. Those reloads are quiet, keeping the shown status until their result lands, so a
-/// recompile or a cache fill never flashes the status row.
+/// can change a schema while the request stays the same: the reflection cache (`GRPCSchemaService.revision`), the
+/// project's proto workspace, and the project's first send, which reflection may wait for
+/// (`RequestRunner.reflectionWaits(for:in:)`). Those reloads are quiet, keeping the shown status until their result
+/// lands, so a recompile or a cache fill never flashes the status row.
 @MainActor
 @Observable
 final class GRPCSchemaLoader {
     enum Status: Equatable {
         case loading
-        /// Nothing can load yet; the text says what is missing.
+        /// Nothing can load yet; the text says what is missing, or what it waits for.
         case idle(String)
         /// `issue` says why part of the schema may be missing.
         case ready(GRPCSchema.Source, issue: String?)
         case failed(String)
     }
 
-    /// How long a target, security, or schema source edit settles before the schema reloads, so typing a target
-    /// does not ask a server for every keystroke.
+    /// How long an edit that can change the schema settles before it reloads, so typing a target does not ask a server for
+    /// every keystroke.
     static let reloadDelay: Duration = .milliseconds(500)
 
     private(set) var status: Status = .loading
@@ -41,6 +42,9 @@ final class GRPCSchemaLoader {
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var loadTask: Task<Void, Never>?
     @ObservationIgnored private var reloadTask: Task<Void, Never>?
+    /// Whether a reload the person asked for hasn't landed: a load that supersedes it asks the server too.
+    @ObservationIgnored private var isRefreshing = false
+    @ObservationIgnored private var isAwaitingFirstSend = false
 
     init(projectID: ProjectID, requestID: RequestNodeID, app: AppModel) {
         self.projectID = projectID
@@ -55,9 +59,10 @@ final class GRPCSchemaLoader {
         loadTask?.cancel()
     }
 
-    /// Loads now and starts following the reflection cache and the project's protos.
+    /// Loads now and starts following the reflection cache, the project's protos, and its first send.
     func start() {
         watch()
+        watchForFirstSend()
         load()
     }
 
@@ -83,6 +88,7 @@ final class GRPCSchemaLoader {
     /// Asks the server again on the next lookup, then reloads; project protos and descriptor sets already follow
     /// their files.
     func refresh() {
+        isRefreshing = true
         app.grpcSchemas?.refreshReflection(in: projectID)
         load()
     }
@@ -98,10 +104,14 @@ final class GRPCSchemaLoader {
             apply(.idle(reason), registry: .empty)
             return
         }
+        let runner = app.runner
+        if !isRefreshing, runner.reflectionWaits(for: requestID, in: projectID) {
+            apply(.idle(GraphQLSchemaLoader.waitingReason), registry: .empty)
+            return
+        }
         if !quietly {
             status = .loading
         }
-        let runner = app.runner
         let projectID = projectID
         let requestID = requestID
         loadTask = Task { [weak self] in
@@ -123,6 +133,7 @@ final class GRPCSchemaLoader {
     }
 
     private func apply(_ status: Status, registry: DescriptorRegistry) {
+        isRefreshing = false
         self.registry = registry
         services = registry.services
         self.status = status
@@ -154,6 +165,28 @@ final class GRPCSchemaLoader {
                 self?.watch()
                 self?.load(quietly: true)
             }
+        }
+    }
+
+    /// Apart from `watch`, since any change to this Mac's per-project state looks like the first send here.
+    private func watchForFirstSend() {
+        let hasSent = withObservationTracking {
+            app.runner.hasSentRequests(in: projectID)
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.projectStateDidChange()
+            }
+        }
+        isAwaitingFirstSend = !hasSent
+    }
+
+    private func projectStateDidChange() {
+        guard isAwaitingFirstSend else {
+            return
+        }
+        watchForFirstSend()
+        if !isAwaitingFirstSend {
+            load(quietly: true)
         }
     }
 }

@@ -16,6 +16,9 @@ public final class GRPCSchemaService {
     /// Bumped when a reflection result arrives or is dropped.
     public private(set) var revision = 0
     @ObservationIgnored private var reflected: [ReflectionKey: DescriptorRegistry] = [:]
+    /// What each request's scripts led its lookups to, by where it would connect without them. Apart from `reflected`,
+    /// since another request that does connect there must not get it.
+    @ObservationIgnored private var scripted: [ScriptedKey: DescriptorRegistry] = [:]
     /// Bumped per project by `refreshReflection`, so a lookup that started before a refresh (or a `forget`) never
     /// caches its now-stale result when it lands.
     @ObservationIgnored private var generations: [ProjectID: Int] = [:]
@@ -29,13 +32,15 @@ public final class GRPCSchemaService {
     /// The schema `spec.schema` names, for `request` in `document`, which holds the spec. `.automatic` uses the
     /// project's protos when its gRPC configuration has any, otherwise reflection. `reflection` is where reflection
     /// connects, resolved from the request; it is only read when reflection is used, and `nil` there means the request
-    /// has no usable target.
+    /// has no usable target. `probe` is where a request whose scripts run would connect without them, so a later lookup
+    /// finds what this one read without running them; a run gives none.
     public func schema(
         for spec: GRPCRequestSpec,
         of request: RequestNodeID,
         in document: ProjectDocument,
         paths: ProjectPathResolver,
-        reflection target: GRPCReflectionTarget?
+        reflection target: GRPCReflectionTarget?,
+        probe: GRPCReflectionTarget? = nil
     ) async throws(GRPCSchemaLookupError) -> GRPCSchema {
         switch spec.schema {
         case .automatic where !document.grpc.isEmpty, .projectProtos:
@@ -44,7 +49,7 @@ public final class GRPCSchemaService {
             guard let target else {
                 throw .schema(GRPCSchemaError("Enter a target to read the schema through server reflection."))
             }
-            return GRPCSchema(registry: try await reflected(target, in: document.id), source: .reflection)
+            return GRPCSchema(registry: try await reflected(target, probe: probe, for: request, in: document.id), source: .reflection)
         case .descriptorSet(let reference):
             do {
                 return GRPCSchema(registry: try descriptorSet(reference, in: .descriptorSet(request), paths: paths), source: .descriptorSet)
@@ -54,9 +59,11 @@ public final class GRPCSchemaService {
         }
     }
 
-    /// Whether a lookup through `target` would come from the cache, without asking the server.
-    func hasReflection(_ target: GRPCReflectionTarget, in project: ProjectID) -> Bool {
-        reflected[ReflectionKey(project: project, endpoint: target.cacheKey)] != nil
+    /// Whether a lookup that would connect to `probe` without scripts would come from the cache, without running any or
+    /// asking a server. `scripted` is the request, when its scripts run.
+    func hasReflection(_ probe: GRPCReflectionTarget, for scripted: RequestNodeID?, in project: ProjectID) -> Bool {
+        let key = ReflectionKey(project: project, endpoint: probe.cacheKey)
+        return scripted.flatMap { self.scripted[ScriptedKey(request: $0, probe: key)] } != nil || reflected[key] != nil
     }
 
     /// Drops the project's reflection results, so the next lookup asks the server again.
@@ -64,6 +71,7 @@ public final class GRPCSchemaService {
         generations[project, default: 0] += 1
         let before = reflected.count
         reflected = reflected.filter { $0.key.project != project }
+        scripted = scripted.filter { $0.key.probe.project != project }
         if reflected.count != before {
             revision += 1
         }
@@ -104,9 +112,18 @@ public final class GRPCSchemaService {
         return GRPCSchema(registry: workspace.registry, source: .projectProtos, issue: issue)
     }
 
-    private func reflected(_ target: GRPCReflectionTarget, in project: ProjectID) async throws(GRPCSchemaLookupError) -> DescriptorRegistry {
+    private func reflected(
+        _ target: GRPCReflectionTarget,
+        probe: GRPCReflectionTarget?,
+        for request: RequestNodeID,
+        in project: ProjectID
+    ) async throws(GRPCSchemaLookupError) -> DescriptorRegistry {
         let key = ReflectionKey(project: project, endpoint: target.cacheKey)
-        if let cached = reflected[key] {
+        let scriptedKey = probe.map { ScriptedKey(request: request, probe: ReflectionKey(project: project, endpoint: $0.cacheKey)) }
+        if let cached = scriptedKey.flatMap({ scripted[$0] }) ?? reflected[key] {
+            if let scriptedKey {
+                scripted[scriptedKey] = cached
+            }
             return cached
         }
         let generation = generations[project, default: 0]
@@ -123,6 +140,9 @@ public final class GRPCSchemaService {
         }
         if generations[project, default: 0] == generation {
             reflected[key] = registry
+            if let scriptedKey {
+                scripted[scriptedKey] = registry
+            }
             revision += 1
         }
         return registry
@@ -174,6 +194,11 @@ public final class GRPCSchemaService {
     private struct ReflectionKey: Hashable {
         let project: ProjectID
         let endpoint: GRPCReflectionTarget.CacheKey
+    }
+
+    private struct ScriptedKey: Hashable {
+        let request: RequestNodeID
+        let probe: ReflectionKey
     }
 
     private struct FileStamp: Equatable {

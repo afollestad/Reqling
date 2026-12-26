@@ -154,7 +154,7 @@ final class GraphQLSchemaLoader {
     }
 
     /// The label shows one line, the rest on hover, so what to do comes first.
-    private static let waitingReason = "Reload to read the schema. Nothing has been sent from this project on this Mac yet, and "
+    static let waitingReason = "Reload to read the schema. Nothing has been sent from this project on this Mac yet, and "
         + "this request uses secrets, Global variables, scripts, or values they set."
 
     /// Introspection with no URL has nowhere to ask; a new request starts there, so it reads as a next step instead
