@@ -6,8 +6,9 @@ import Synchronization
 ///
 /// Messages are the lossy part: bounded by count and by payload bytes, so a lagging receiver costs at most the
 /// budget however large the messages, with the oldest dropped first and counted per direction. Every other event
-/// (the stream opening, initial metadata) is always kept, so none is ever lost uncounted. Each message gets its
-/// `sequence` here, under the same lock that orders it, so sequences follow delivery order across both directions.
+/// (the stream opening, initial metadata) is always kept, or replaced by the next of its kind when only the latest
+/// counts. Each message gets its `sequence` here, under the same lock that orders it, so sequences follow delivery order
+/// across both directions.
 ///
 /// Whenever the drop totals have grown, the next event handed out is the one `omitted` makes from the new totals, and
 /// one more comes before the end if they grew since. Reports therefore never outnumber the events delivered.
@@ -29,8 +30,13 @@ final class LiveEventBuffer<Event: Sendable>: Sendable {
         state.withLock { ($0.droppedSent, $0.droppedReceived) }
     }
 
-    func appendControl(_ event: Event) {
+    /// `isReplaced` finds the queued event this one replaces, if any: a server can change a setting without end, and
+    /// nothing else bounds what's queued here.
+    func appendControl(_ event: Event, replacing isReplaced: ((Event) -> Bool)? = nil) {
         deliver { state in
+            if let isReplaced, let index = state.control[state.controlHead...].firstIndex(where: { isReplaced($0.event) }) {
+                state.control.remove(at: index)
+            }
             state.control.append((state.nextOrdinal, event))
             state.nextOrdinal += 1
         }

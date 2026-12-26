@@ -148,9 +148,9 @@ final class ExchangeDelegate: NSObject, URLSessionDataDelegate, Sendable {
                     .event(event, sequence: sequence, receivedByteCount: parsed.receivedByteCount, timestamp: timestamp)
                 }
             case .lastEventID(let id):
-                stream.buffer.appendControl(.lastEventID(id))
+                stream.buffer.appendControl(.lastEventID(id)) { if case .lastEventID = $0 { true } else { false } }
             case .retry(let milliseconds):
-                stream.buffer.appendControl(.retry(milliseconds: milliseconds))
+                stream.buffer.appendControl(.retry(milliseconds: milliseconds)) { if case .retry = $0 { true } else { false } }
             }
         }
     }

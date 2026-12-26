@@ -70,6 +70,23 @@ final class LiveEventBufferTests: XCTestCase {
         XCTAssertNotNil(queued)
     }
 
+    func testAnEventReplacesOnlyTheQueuedOneItSupersedes() async {
+        let buffer = LiveEventBuffer<String>(messageLimit: 10, byteLimit: 100) { _, _ in "omitted" }
+        buffer.appendControl("opened")
+        for number in 0..<3 {
+            buffer.appendMessage(bytes: 1, isSent: false) { "message \($0)" }
+            buffer.appendControl("id \(number)") { $0.hasPrefix("id") }
+            buffer.appendControl("retry \(number)") { $0.hasPrefix("retry") }
+        }
+        let first = await buffer.next()
+        buffer.appendControl("closed") { $0 == "opened" }
+        buffer.finish()
+
+        let rest = await Self.drain(buffer)
+
+        XCTAssertEqual([first].compactMap(\.self) + rest, ["opened", "message 0", "message 1", "message 2", "id 2", "retry 2", "closed"])
+    }
+
     func testOneMessageLargerThanTheBudgetStillComesThrough() async {
         let buffer = LiveEventBuffer<GRPCCallEvent>(messageLimit: 10, byteLimit: 100)
         buffer.appendMessage(bytes: 500, isSent: false) { .received([], sequence: $0, timestamp: .distantPast) }
@@ -111,8 +128,8 @@ final class LiveEventBufferTests: XCTestCase {
         XCTAssertEqual(events?.count, 2)
     }
 
-    private static func drain(_ buffer: LiveEventBuffer<GRPCCallEvent>) async -> [GRPCCallEvent] {
-        var events: [GRPCCallEvent] = []
+    private static func drain<Event>(_ buffer: LiveEventBuffer<Event>) async -> [Event] {
+        var events: [Event] = []
         while let event = await buffer.next() {
             events.append(event)
         }
