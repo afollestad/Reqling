@@ -52,18 +52,19 @@ public struct GraphQLDocumentChecker: Sendable {
         }
         check = { document in
             let ast: Document
+            var errors: [GraphQLError]
             switch Self.parsed(document) {
-            case .document(let parsed): ast = parsed
+            case .document(let parsed): (ast, errors) = Self.withoutTraps(parsed)
             case .problem(let problem): return [problem]
             }
             if let fragment = Self.tooDeepFragment(in: ast) {
                 let message = "This document's fragments lead too deep into one another to check."
                 return [Self.problem(GraphQLError(message: message, nodes: [fragment]), kind: .unchecked, in: document)]
             }
-            let invalid = validate(schema: schema, ast: ast, rules: Self.rules).map { Self.problem($0, kind: .invalid, in: document) }
+            errors += validate(schema: schema, ast: ast, rules: Self.rules)
             let deprecated = validate(schema: schema, ast: ast, rules: [NoDeprecatedCustomRule])
-                .map { Self.problem($0, kind: .deprecated, in: document) }
-            return invalid + deprecated
+            return errors.map { Self.problem($0, kind: .invalid, in: document) }
+                + deprecated.map { Self.problem($0, kind: .deprecated, in: document) }
         }
     }
 

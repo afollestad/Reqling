@@ -210,6 +210,17 @@ final class GraphQLDocumentValidatorTests: XCTestCase {
         }
     }
 
+    /// GraphQLSwift would take the block's lines for operations.
+    func testASchemaBlockIsNotExecutable() {
+        for block in ["schema { query: Root }", "extend schema { mutation: Root }"] {
+            let query = block + " { nmae }"
+            let errors = validator.diagnostics(for: query).filter { $0.severity == .error }
+
+            XCTAssertEqual(errors.map { marked($0, in: query) }, [block, "nmae"])
+            XCTAssertEqual(errors.first?.message, "The schema definition is not executable.", block)
+        }
+    }
+
     /// GraphQLSwift reads four digits after `\u`, whether or not the text has them.
     func testAnEscapeCutOffByTheEndIsASyntaxError() throws {
         for end in ["", "1", "123", "\"", "\")"] {
