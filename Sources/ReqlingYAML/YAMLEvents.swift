@@ -29,13 +29,14 @@ final class YAMLEvents {
     private let parser = UnsafeMutablePointer<yaml_parser_t>.allocate(capacity: 1)
     private let text: UnsafeMutableBufferPointer<UInt8>
 
-    init(_ text: String) {
+    init(_ text: String) throws(YAMLError) {
         self.text = .allocate(capacity: text.utf8.count)
         _ = self.text.initialize(from: text.utf8)
         parser.initialize(to: yaml_parser_t())
         yaml_parser_initialize(parser)
         yaml_parser_set_encoding(parser, YAML_UTF8_ENCODING)
         yaml_parser_set_input_string(parser, self.text.baseAddress, self.text.count)
+        try checkTagDirectives()
     }
 
     deinit {
@@ -89,6 +90,31 @@ final class YAMLEvents {
         }
         let start = event.start_mark
         return YAMLEvent(kind: kind, anchor: anchor.map { String(cString: $0) }, tag: tag, line: start.line + 1, column: start.column + 1)
+    }
+
+    /// Refuses more than 100 `%TAG` lines before a document, or one longer than 200 bytes. libyaml compares each with all
+    /// the others, then writes its prefix out for every node that uses it.
+    private func checkTagDirectives() throws(YAMLError) {
+        let lineBreaks = ["\n", "\r", "\u{85}", "\u{2028}", "\u{2029}"].map { Array($0.utf8) }
+        var count = 0
+        for (index, byte) in text.enumerated() where byte == UInt8(ascii: "%") || byte == UInt8(ascii: "-") {
+            guard index == 0 || lineBreaks.contains(where: { text[..<index].suffix($0.count).elementsEqual($0) }) else {
+                continue
+            }
+            let rest = text[index...]
+            if rest.starts(with: "---".utf8) {
+                count = 0
+            } else if rest.starts(with: "%TAG".utf8) {
+                count += 1
+                // At the first break of any kind: a search for each in turn reads every long line several times over.
+                let ends = rest.count <= 200 || rest.prefix(201).indices.contains { end in
+                    lineBreaks.contains { text[end...].starts(with: $0) }
+                }
+                guard count <= 100, ends else {
+                    throw YAMLError(message: "It defines too many tags, or one too long to read.", line: line(at: index))
+                }
+            }
+        }
     }
 
     private func line(at offset: Int) -> Int {

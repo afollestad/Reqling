@@ -249,6 +249,29 @@ final class YAMLValueTests: XCTestCase {
         XCTAssertThrowsError(try YAML.parse(aliased, maximumSize: 18))
     }
 
+    func testTagDirectivesAreLimitedInLengthAndNumber() throws {
+        func text(_ directives: Int, length: Int = 20) -> String {
+            let lines = (0..<directives).map { index in
+                let start = "%TAG !e\(index)! tag:"
+                return start + String(repeating: "x", count: length - start.count) + "\n"
+            }
+            return "# tags\n" + lines.joined() + "--- [!e0!a 1, !!str 2, !e0!b {c: d}]\n"
+        }
+
+        let value = YAMLValue.array([.string("1"), .string("2"), .object([YAMLMember(key: "c", value: .string("d"))])])
+        XCTAssertEqual(try YAML.parseAll(text(100) + "...\n" + text(1, length: 200)), [value, value])
+        // Only a line can start a document; the bytes that end these three also end U+0085, U+2028 and U+2029.
+        let commented = text(101).replacingOccurrences(of: "%TAG !e50!", with: "# Å---\n# è---\n# é---\n%TAG !e50!")
+        for (text, line) in [
+            (text(101), 102), (commented, 105), (text(1, length: 201), 2), (text(101).replacingOccurrences(of: "\n", with: "\u{85}"), 102),
+            (text(101).replacingOccurrences(of: "\n", with: "\u{2028}"), 102), (text(101).replacingOccurrences(of: "\n", with: "\r"), 102)
+        ] {
+            XCTAssertThrowsError(try parse(text)) { error in
+                XCTAssertEqual(error as? YAMLError, YAMLError(message: "It defines too many tags, or one too long to read.", line: line))
+            }
+        }
+    }
+
     func testErrorsSayWhere() {
         XCTAssertThrowsError(try parse("a: 1\nb: [2\nc: 3")) { error in
             let error = error as? YAMLError

@@ -31,7 +31,7 @@ public enum YAML {
         let budget = maximumSize ?? max(1_000_000, text.utf8.count * 2)
         // `maxDepth` levels of mappings take more than the stack of a dispatch queue's or a task's thread in a Debug build.
         return try onDeepStack { () throws(YAMLError) in
-            var reader = YAMLReader(text, budget: budget)
+            var reader = try YAMLReader(text, budget: budget)
             return try reader.documents()
         }
     }
@@ -110,8 +110,8 @@ private struct YAMLReader {
         }
     }
 
-    init(_ text: String, budget: Int) {
-        events = YAMLEvents(text)
+    init(_ text: String, budget: Int) throws(YAMLError) {
+        events = try YAMLEvents(text)
         self.budget = budget
     }
 
