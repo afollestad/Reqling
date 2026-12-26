@@ -9,6 +9,8 @@ public struct GraphQLEngineProblem: Hashable, Sendable {
         case invalid
         /// The document uses something deprecated (`NoDeprecatedCustomRule`).
         case deprecated
+        /// The document is fine as far as was checked, which was only its syntax.
+        case unchecked
     }
 
     public let kind: Kind
@@ -53,6 +55,10 @@ public struct GraphQLDocumentChecker: Sendable {
             switch Self.parsed(document) {
             case .document(let parsed): ast = parsed
             case .problem(let problem): return [problem]
+            }
+            if let fragment = Self.tooDeepFragment(in: ast) {
+                let message = "This document's fragments lead too deep into one another to check."
+                return [Self.problem(GraphQLError(message: message, nodes: [fragment]), kind: .unchecked, in: document)]
             }
             let invalid = validate(schema: schema, ast: ast, rules: Self.rules).map { Self.problem($0, kind: .invalid, in: document) }
             let deprecated = validate(schema: schema, ast: ast, rules: [NoDeprecatedCustomRule])

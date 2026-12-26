@@ -179,6 +179,37 @@ final class GraphQLDocumentValidatorTests: XCTestCase {
         XCTAssertEqual(validator.diagnostics(for: query).map(\.severity), [.warning])
     }
 
+    func testFragmentsThatLeadTooDeepSaySo() {
+        func chain(_ name: String, _ count: Int, through link: (String) -> String = { $0 }, endingIn end: String = "__typename") -> String {
+            (1..<count).map { "fragment \(name)\($0) on Root { " + link("...\(name)\($0 + 1)") + " } " }.joined()
+                + "fragment \(name)\(count) on Root { \(end) } "
+        }
+        let isTooDeep = { (diagnostic: GraphQLDiagnostic) in
+            diagnostic.message == "This document's fragments lead too deep into one another to check."
+        }
+
+        for link in [{ $0 }, { "me { \($0) }" }, { "... on Root { \($0) }" }] as [(String) -> String] {
+            XCTAssertFalse(validator.diagnostics(for: "{ ...F1 } " + chain("F", 100, through: link)).contains(where: isTooDeep), link("…"))
+
+            let query = "{ ...F1 } " + chain("F", 101, through: link)
+            let diagnostics = validator.diagnostics(for: query)
+            XCTAssertEqual(diagnostics.map(isTooDeep), [true], link("…"))
+            XCTAssertEqual(diagnostics.map(\.severity), [.warning])
+            XCTAssertEqual(diagnostics.map { marked($0, in: query) }, ["F1"])
+        }
+
+        // Many fragments, none of them deep.
+        let wide = "{ ...F } fragment F on Root { " + (1...101).map { "...L\($0) " }.joined() + "} "
+            + (1...101).map { "fragment L\($0) on Root { ...Missing } " }.joined()
+        XCTAssertFalse(validator.diagnostics(for: wide).contains(where: isTooDeep))
+
+        // A cycle, then a chain it leads to.
+        for (count, expected) in [(50, false), (51, true)] {
+            let query = "{ ...F1 } " + chain("F", 50, endingIn: "...F1 ...G1") + chain("G", count)
+            XCTAssertEqual(validator.diagnostics(for: query).map(isTooDeep), [expected])
+        }
+    }
+
     /// GraphQLSwift reads four digits after `\u`, whether or not the text has them.
     func testAnEscapeCutOffByTheEndIsASyntaxError() throws {
         for end in ["", "1", "123", "\"", "\")"] {

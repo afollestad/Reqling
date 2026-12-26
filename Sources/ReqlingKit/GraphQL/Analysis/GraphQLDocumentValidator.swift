@@ -72,7 +72,7 @@ public final class GraphQLDocumentValidator: Sendable {
                 return nil
             }
             let diagnostic = GraphQLDiagnostic(
-                severity: problem.kind == .deprecated ? .warning : .error,
+                severity: [.deprecated, .unchecked].contains(problem.kind) ? .warning : .error,
                 message: problem.message,
                 range: Self.clamped(range, to: length)
             )
