@@ -168,12 +168,20 @@ final class EnvironmentEditorModel {
         guard reservedNameProblem == nil, saveGlobalEnvironment(), let (mergedDefault, mergedEnvironments) = saveProjectEnvironments() else {
             return false
         }
+        let activeID = app.workspace.projectState(projectID).activeEnvironmentID
+        let isActiveDeleted = baseEnvironments.contains { $0.id == activeID }
+            && !(environments + mergedEnvironments).contains { $0.id == activeID }
+        let isSelectedNew = !baseEnvironments.contains { $0.id == selectedID } && mergedEnvironments.contains { $0.id == selectedID }
         defaultEnvironment = mergedDefault
         environments = mergedEnvironments
         baseDefaultEnvironment = mergedDefault
         baseEnvironments = mergedEnvironments
-        if mergedEnvironments.contains(where: { $0.id == selectedID }) || selectedID == mergedDefault.id {
+        // Only one added here: activating one merely viewed or edited could point the next Send at the wrong server.
+        if isSelectedNew {
             app.setActiveEnvironment(selectedID, for: projectID)
+        } else if isActiveDeleted {
+            // Its ID, left there, would make it active again if git or the Trash brought it back.
+            app.setActiveEnvironment(mergedDefault.id, for: projectID)
         }
         applyStagedCurrentValueResets()
         return true
