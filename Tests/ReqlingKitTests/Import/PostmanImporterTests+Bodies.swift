@@ -37,7 +37,7 @@ extension PostmanImporterTests {
         XCTAssertEqual(upload.formData.first?.value, "Rex")
         XCTAssertNil(upload.formData.last?.file)
         XCTAssertEqual(messages(plan, "Pets", "Upload photo"), [
-            "Choose the file for “photo”, which Postman had at “/nonexistent/rex.png”; it isn't on this Mac."
+            "Choose the file for “photo”, which Postman had at “/nonexistent/rex.png”; a collection from a URL brings no files."
         ])
         let search = try spec(plan, "Pets", "Search").body
         XCTAssertEqual(search.mode, .graphQL)
@@ -66,6 +66,35 @@ extension PostmanImporterTests {
         XCTAssertEqual(plan.files.map(\.url.lastPathComponent), ["a.png", "b.png", "a.png"])
         XCTAssertEqual(plan.files.map(\.target), [.formField(upload[0].id), .formField(upload[1].id), .binary])
         XCTAssertEqual(messages(plan, "Upload"), ["Choose the file for “none”, which Postman didn't name."])
+    }
+
+    func testOnlyFilesInTheCollectionsFolderAreTaken() throws {
+        let directory = try TemporaryDirectory()
+        defer { directory.remove() }
+        let folder = directory.file("Collection")
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("files"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: directory.file("Collection-private"), withIntermediateDirectories: true)
+        let secret = directory.file("Collection-private/id_rsa")
+        let photo = folder.appendingPathComponent("files/a.png")
+        try Data("secret".utf8).write(to: secret)
+        try Data("a".utf8).write(to: photo)
+        try FileManager.default.createSymbolicLink(at: folder.appendingPathComponent("link.png"), withDestinationURL: secret)
+        func upload(_ source: String, from folder: URL?) throws -> ProjectImport {
+            try plan(items: """
+            [{"name": "Binary", "request": {"method": "PUT", "url": "https://x", "body": {"mode": "file", "file": {"src": "\(source)"}}}}]
+            """, directory: folder)
+        }
+
+        XCTAssertEqual(try upload("files/a.png", from: folder).files.map(\.url), [photo.standardizedFileURL])
+        XCTAssertEqual(try upload(photo.path, from: folder).files.map(\.url), [photo.standardizedFileURL])
+        for source in [secret.path, "../Collection-private/id_rsa", "link.png"] {
+            let plan = try upload(source, from: folder)
+            XCTAssertEqual(plan.files.map(\.url), [], source)
+            XCTAssertEqual(messages(plan, "Binary"), [
+                "Choose its body's file, which Postman had at “\(source)”; it isn't in the collection's folder."
+            ])
+        }
+        XCTAssertEqual(try upload(photo.path, from: nil).files.map(\.url), [], "A collection from a URL has no folder")
     }
 
     func testATurnedOffBodyKeepsItsContentAndAGETBodyIsNoted() throws {

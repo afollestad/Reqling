@@ -6,7 +6,7 @@ import ReqlingScriptProtocol
 /// becomes a note for the person, never a silent loss. It only reads, so it runs off the main actor; writing is
 /// `ProjectLifecycle.importProject`'s.
 public enum PostmanImporter {
-    /// `collectionDirectory` is where the collection file is, where a body's relative `src` is looked for.
+    /// `collectionDirectory` is where the collection file is, the only folder a body's files are taken from.
     public static func plan(_ collection: PostmanCollection, files: [PostmanFile], collectionDirectory: URL?) -> ProjectImport {
         var planner = PostmanPlanner(root: collection.root, collectionDirectory: collectionDirectory)
         return planner.plan(name: collection.name, files: files)

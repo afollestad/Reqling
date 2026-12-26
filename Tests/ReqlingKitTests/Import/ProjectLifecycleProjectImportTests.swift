@@ -89,7 +89,7 @@ final class ProjectLifecycleProjectImportTests: XCTestCase {
           {"name": "Outside", "request": {"method": "PUT", "url": "https://x", "body": {"mode": "file", "file": {"src": "\(outside.path)"}}}}]}
         """
         let plan = PostmanImporter.plan(try PostmanImporterTests.collection(PostmanFile.read(Data(json.utf8), named: "files.json")),
-                                        files: [], collectionDirectory: nil)
+                                        files: [], collectionDirectory: fixture.directory.url)
 
         let id = try lifecycle.importProject(plan, named: "Files", in: repository).project
 

@@ -50,8 +50,7 @@ extension PostmanPlanner {
         spec.body = result
     }
 
-    /// Form parts: text as typed, and a file part for each file a `src` names, its file found on this Mac or left to
-    /// choose.
+    /// Form parts: text as typed, and a file part for each file a `src` names, its file attached or left to choose.
     private mutating func formFields(_ list: PostmanJSON?, request: RequestNodeID, owner: ImportNote.Owner) -> [MultipartField] {
         (list?.array ?? []).flatMap { entry -> [MultipartField] in
             let key = entry["key"]?.text ?? ""
@@ -71,8 +70,10 @@ extension PostmanPlanner {
         }
     }
 
-    /// The file a `src` names on this Mac: as written (`~` expanded), then beside the collection, then in Postman's
-    /// own files folder. `nil`, with a note asking to choose it, when it isn't found.
+    /// The file a `src` names, when the collection's own folder holds it; else `nil`, with a note asking to choose it.
+    ///
+    /// Sending the request uploads the file to a server the collection names, and whoever wrote the collection wrote
+    /// the `src`, so one that leads anywhere else (`~/.ssh/id_rsa`, `..`, a link) is never taken from it.
     private mutating func file(_ source: String?, part: String?, owner: ImportNote.Owner) -> URL? {
         let source = source?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let what = part.map { "the file for “\($0)”" } ?? "its body's file"
@@ -80,17 +81,21 @@ extension PostmanPlanner {
             note(owner, .file, "Choose \(what), which Postman didn't name.")
             return nil
         }
-        let expanded = (source as NSString).expandingTildeInPath
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        let candidates = expanded.hasPrefix("/")
-            ? [URL(fileURLWithPath: expanded)]
-            : [collectionDirectory?.appendingPathComponent(source), home.appendingPathComponent("Postman/files").appendingPathComponent(source)]
-                .compactMap(\.self)
-        if let found = candidates.first(where: Self.isFile) {
-            return found.standardizedFileURL
+        if let found = collectionFile(at: (source as NSString).expandingTildeInPath) {
+            return found
         }
-        note(owner, .file, "Choose \(what), which Postman had at “\(source)”; it isn't on this Mac.")
+        let reason = collectionDirectory == nil ? "a collection from a URL brings no files" : "it isn't in the collection's folder"
+        note(owner, .file, "Choose \(what), which Postman had at “\(source)”; \(reason).")
         return nil
+    }
+
+    private func collectionFile(at path: String) -> URL? {
+        guard let collectionDirectory else {
+            return nil
+        }
+        let folder = ProjectPathResolver.canonicalPath(of: collectionDirectory)
+        let url = (path.hasPrefix("/") ? URL(fileURLWithPath: path) : collectionDirectory.appendingPathComponent(path)).standardizedFileURL
+        return Self.isFile(url) && ProjectPathResolver.canonicalPath(of: url).hasPrefix(folder + "/") ? url : nil
     }
 
     private static func isFile(_ url: URL) -> Bool {
