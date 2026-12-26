@@ -27,4 +27,26 @@ final class SyncBaseStoreTests: XCTestCase {
         XCTAssertEqual(reopened.state.excluded, [excluded])
         XCTAssertTrue(reopened.state.bases.isEmpty)
     }
+
+    func testAFileThatCannotBeReadIsSetAsideAndTheOtherKeepsTheChoices() throws {
+        for unread in ["state", "choices"] {
+            let directory = try TemporaryDirectory()
+            defer { directory.remove() }
+            let key = SymmetricKey(size: .bits256)
+            let excluded = ProjectID()
+            let store = SyncBaseStore(directory: directory.url, account: "account", key: key)
+            store.update { $0.excluded = [excluded] }
+            store.save()
+            let file = store.directory.appendingPathComponent("\(unread).json")
+            try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: file.path)
+
+            let reopened = SyncBaseStore(directory: directory.url, account: "account", key: key)
+            reopened.save()
+
+            XCTAssertEqual(reopened.state.excluded, [excluded])
+            let names = try FileManager.default.contentsOfDirectory(atPath: store.directory.path)
+            XCTAssertEqual(names.filter { $0.hasPrefix("\(unread).corrupt-") }.count, 1)
+            XCTAssertNoThrow(try Data(contentsOf: file), "Written again, so the next launch has both")
+        }
+    }
 }

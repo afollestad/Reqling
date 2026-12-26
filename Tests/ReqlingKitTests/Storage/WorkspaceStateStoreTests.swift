@@ -4,19 +4,24 @@ import XCTest
 
 @MainActor
 final class WorkspaceStateStoreTests: XCTestCase {
-    func testAnUndecodableStateFileIsBackedUpBeforeBeingReplaced() throws {
-        let directory = try TemporaryDirectory()
-        defer { directory.remove() }
-        let file = directory.file("workspace.json")
-        try "{ broken".write(to: file, atomically: true, encoding: .utf8)
+    func testAStateFileThatCannotBeReadOrDecodedIsBackedUpBeforeBeingReplaced() throws {
+        for permissions in [0o600, 0] {
+            let directory = try TemporaryDirectory()
+            defer { directory.remove() }
+            let file = directory.file("workspace.json")
+            try "{ broken".write(to: file, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: file.path)
 
-        let store = WorkspaceStateStore(fileURL: file)
-        _ = store.addLocalPath("/Users/me/cert.p12", for: .caCertificates, in: ProjectID())
+            let store = WorkspaceStateStore(fileURL: file)
+            _ = store.addLocalPath("/Users/me/cert.p12", for: .caCertificates, in: ProjectID())
 
-        let backups = try FileManager.default.contentsOfDirectory(atPath: directory.url.path).filter { $0.hasPrefix("workspace.corrupt-") }
-        XCTAssertEqual(backups.count, 1)
-        XCTAssertEqual(try String(contentsOf: directory.file(backups[0]), encoding: .utf8), "{ broken")
-        XCTAssertEqual(WorkspaceStateStore(fileURL: file).state, store.state)
+            let backups = try FileManager.default.contentsOfDirectory(atPath: directory.url.path).filter { $0.hasPrefix("workspace.corrupt-") }
+            XCTAssertEqual(backups.count, 1)
+            let backup = directory.file(try XCTUnwrap(backups.first))
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: backup.path)
+            XCTAssertEqual(try String(contentsOf: backup, encoding: .utf8), "{ broken")
+            XCTAssertEqual(WorkspaceStateStore(fileURL: file).state, store.state)
+        }
     }
 
     func testReconcilingKeepsOnlyReferencedPathsAndClaimsUnscopedOnes() throws {

@@ -167,29 +167,19 @@ final class SyncBaseStore {
     static let versions = "\(ProjectDocument.currentFormatVersion).\(ProjectRecordCoder.schemaVersion)"
 
     /// Opens `account`'s state under `directory`: empty when there's none, and only the person's choices when it can't be
-    /// read, after setting the damaged file aside.
+    /// read, after setting the file aside.
     init(directory: URL, account: String, key: SymmetricKey) {
         self.directory = directory.appendingPathComponent(Self.folderName(for: account), isDirectory: true)
         digester = SyncDigester(key: key)
-        let url = self.directory.appendingPathComponent("state.json")
-        let choices = (try? Data(contentsOf: self.directory.appendingPathComponent("choices.json")))
-            .flatMap { try? JSONDecoder().decode(State.self, from: $0) }
-        savedChoices = choices?.choices
-        if let data = try? Data(contentsOf: url) {
-            if var decoded = try? JSONDecoder().decode(State.self, from: data) {
-                // The choices file is written first and decoded on its own, so it holds the choices last made.
-                if let choices {
-                    decoded.adopt(choices.choices)
-                }
-                state = decoded
-            } else {
-                UndecodableFileBackup.preserve(url)
-                state = choices?.choices ?? State()
-                isDirty = true
-            }
-        } else {
-            state = choices?.choices ?? State()
+        let choices = UndecodableFileBackup.decode(State.self, at: self.directory.appendingPathComponent("choices.json"))
+        let agreed = UndecodableFileBackup.decode(State.self, at: self.directory.appendingPathComponent("state.json"))
+        savedChoices = choices.value?.choices
+        state = agreed.value ?? State()
+        // The choices file is written first and decoded on its own, so it holds the choices last made.
+        if let savedChoices {
+            state.adopt(savedChoices)
         }
+        isDirty = choices.wasSetAside || agreed.wasSetAside
         // Bases made with a lost key match nothing, which would make every field look changed here and this Mac's copy
         // win them all; without bases, a merge keeps both sides' items and takes the server's values instead.
         let check = digester.digest("key-check")

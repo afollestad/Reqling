@@ -164,15 +164,7 @@ public final class WorkspaceStateStore {
 
     public init(fileURL: URL) {
         self.fileURL = fileURL
-        state = WorkspaceState()
-        if let data = try? Data(contentsOf: fileURL) {
-            if let decoded = try? ProjectJSON.decode(WorkspaceState.self, from: data) {
-                state = decoded
-            } else {
-                // The next update rewrites the file; keep the local paths and identities it held for repair.
-                UndecodableFileBackup.preserve(fileURL)
-            }
-        }
+        state = UndecodableFileBackup.decode(WorkspaceState.self, at: fileURL).value ?? WorkspaceState()
     }
 
     public func update(_ transform: (inout WorkspaceState) -> Void) {
