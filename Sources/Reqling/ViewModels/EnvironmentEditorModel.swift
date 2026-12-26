@@ -7,7 +7,7 @@ import ReqlingKit
 /// can be renamed or removed, and Global is never made active.
 ///
 /// Done merges the draft into what is stored now (see `save()`), so an agent's or a `git pull`'s change made while the
-/// sheet was open survives unless the sheet changed the same environment name or variable.
+/// sheet was open survives unless the sheet changed the same environment name, or the same field of a variable.
 @MainActor
 @Observable
 final class EnvironmentEditorModel {
@@ -265,14 +265,23 @@ final class EnvironmentEditorModel {
         return merged
     }
 
-    /// The sheet's version of a variable both sides changed, kept secret when either side has it secret unless the sheet
-    /// itself turned that off: otherwise a value typed in one place as a secret could land in a file because the
-    /// other place changed the flag meanwhile.
+    /// A variable both sides changed, with the sheet's version of only what it changed: a secret the Keychain refused when
+    /// the sheet opened is blank there. Kept secret when either side has it secret, unless the sheet turned that off for the
+    /// value it shows: otherwise a value typed in one place as a secret could land in a file because the other place changed
+    /// the flag meanwhile.
     private nonisolated static func mergeVariable(base: Variable, draft: Variable, stored: Variable) -> Variable {
-        var merged = draft
-        if draft.isSecret == base.isSecret {
-            merged.isSecret = draft.isSecret || stored.isSecret
+        var merged = stored
+        if draft.key != base.key {
+            merged.key = draft.key
         }
+        if draft.value != base.value {
+            merged.value = draft.value
+        }
+        if draft.isEnabled != base.isEnabled {
+            merged.isEnabled = draft.isEnabled
+        }
+        let isTurnedOffForItsValue = base.isSecret && !draft.isSecret && merged.value == draft.value
+        merged.isSecret = !isTurnedOffForItsValue && (draft.isSecret || stored.isSecret)
         return merged
     }
 
