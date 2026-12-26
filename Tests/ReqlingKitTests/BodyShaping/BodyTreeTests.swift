@@ -34,7 +34,24 @@ final class BodyTreeTests: XCTestCase {
         let index = try json(#"["tab\tquote\"slash\/ 😀 lone \ud800 end"]"#)
         let item = try XCTUnwrap(index.children(of: 0).first)
         XCTAssertEqual(index.string(item.valueRange), "tab\tquote\"slash/ 😀 lone \u{FFFD} end")
-        XCTAssertEqual(index.string(item.valueRange, limit: 6), "tab\t", "a cut keeps whole characters")
+        XCTAssertEqual(index.string(item.valueRange, limit: 6), "tab\t…")
+    }
+
+    func testACutNeverSplitsACharacter() throws {
+        let strings = [
+            "東京都": "東京都", "🙂🙂🙂": "🙂🙂🙂", #"\né\""#: "\né\"",
+            #"\u6771\u4eac\u90fd"#: "東京都", #"\uD83D\uDE42\uD83D\uDE42\uD83D\uDE42"#: "🙂🙂🙂"
+        ]
+        for (source, text) in strings {
+            let index = try json("[\"\(source)\"]")
+            let item = try XCTUnwrap(index.children(of: 0).first)
+            let characterSize = source.utf8.count / 3
+            for limit in 0...(source.utf8.count + 2) {
+                let kept = max(0, limit - 1) / characterSize
+                let expected = kept < 3 ? text.prefix(kept) + "…" : text[...]
+                XCTAssertEqual(index.string(item.valueRange, limit: limit), String(expected), "\(source) in \(limit) bytes")
+            }
+        }
     }
 
     func testBuildsJSONAndXMLPaths() {

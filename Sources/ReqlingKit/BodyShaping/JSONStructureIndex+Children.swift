@@ -66,11 +66,13 @@ extension JSONStructureIndex {
         }
     }
 
-    /// A string value's text, decoded, cut at `limit` bytes of source when given.
+    /// A string value's text, decoded. Past `limit` bytes of source, when given, it's cut and ends in an ellipsis.
     public func string(_ range: Range<Int>, limit: Int? = nil) -> String {
         withBytes { bytes in
-            let cut = limit.map { min(range.upperBound, range.lowerBound + $0) } ?? range.upperBound
-            return JSONStrings.decode(bytes, range: range.lowerBound..<cut)
+            guard let limit, case let cut = JSONStrings.cut(bytes, range: range, limit: limit), cut < range.upperBound - 1 else {
+                return JSONStrings.decode(bytes, range: range)
+            }
+            return JSONStrings.decode(bytes, range: range.lowerBound..<cut) + "…"
         }
     }
 
@@ -146,6 +148,30 @@ enum JSONStrings {
             index += byte == UInt8(ascii: "\\") ? 2 : 1
         }
         return bytes.count
+    }
+
+    /// Where to cut the string in `range` to keep at most `limit` bytes of it and no part of a character, escaped or not:
+    /// decoding part of one gives U+FFFD, or an escape's leftover digits.
+    static func cut(_ bytes: UnsafeBufferPointer<UInt8>, range: Range<Int>, limit: Int) -> Int {
+        var start = range.lowerBound
+        var index = start
+        while index < range.upperBound {
+            start = index
+            index += 1
+            if bytes[start] == UInt8(ascii: "\\"), index < range.upperBound {
+                index += 1
+                if bytes[index - 1] == UInt8(ascii: "u") {
+                    _ = unicodeEscape(bytes, at: &index, end: range.upperBound)
+                }
+            }
+            while index < range.upperBound, bytes[index] & 0xC0 == 0x80 {
+                index += 1
+            }
+            if index - range.lowerBound > limit {
+                return start
+            }
+        }
+        return index
     }
 
     /// The text of the string in `range`, which starts at its opening quote and may stop short of its end. A lone
