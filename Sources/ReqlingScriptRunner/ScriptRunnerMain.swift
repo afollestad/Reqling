@@ -33,6 +33,7 @@ enum ScriptRunnerMain {
         let inbox = ScriptInbox(canSend: input.stream?.canSend ?? false)
         Thread.detachNewThread {
             inbox.read(from: reader)
+            reader.exitAtEnd()
         }
         let phase = ScriptPhaseRunner(input: input, blobs: blobs, runtime: runtime, events: events, inbox: inbox)
         guard input.stream == nil ? phase.run() : phase.runStream() else {
@@ -46,11 +47,8 @@ enum ScriptRunnerMain {
         guard case .frame(let header) = reader.next(), let sources = try? JSONDecoder().decode([String].self, from: header) else {
             exit(ScriptRunnerExit.badInput)
         }
-        // Reqling closes the input only once this process is gone, so its end means that Reqling is, and nothing else would
-        // stop a parse that never ends.
         Thread.detachNewThread {
-            _ = reader.next()
-            _exit(ScriptRunnerExit.success)
+            reader.exitAtEnd()
         }
         exit(ScriptSyntaxChecker.run(sources, events: events) ? ScriptRunnerExit.success : ScriptRunnerExit.noContext)
     }

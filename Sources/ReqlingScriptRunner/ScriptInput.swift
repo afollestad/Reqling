@@ -39,6 +39,17 @@ final class ScriptInputReader: @unchecked Sendable {
         }
         return .frame(pending.removeFirst())
     }
+
+    /// Ends this process once standard input does. Reqling closes it only once this process is gone, so its end means
+    /// that Reqling is, and nothing else would stop a script, or a parse, that never ends.
+    func exitAtEnd() -> Never {
+        while true {
+            let count = read(STDIN_FILENO, &buffer, buffer.count)
+            guard count > 0 || (count < 0 && errno == EINTR) else {
+                _exit(ScriptRunnerExit.success)
+            }
+        }
+    }
 }
 
 /// What the reader thread hands the main thread, in every phase: a stream's items, in order, and whether `rq.send` can
@@ -119,7 +130,7 @@ final class ScriptInbox: @unchecked Sendable {
         return taken
     }
 
-    /// The reader thread's body: queues each message until the input ends. A frame that can't be read ends it too,
+    /// Queues each message until the input ends, on the reader thread. A frame that can't be read ends it too,
     /// since nothing after it can be trusted.
     func read(from reader: ScriptInputReader) {
         let decoder = JSONDecoder()

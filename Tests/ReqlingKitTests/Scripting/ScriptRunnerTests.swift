@@ -90,6 +90,29 @@ final class ScriptRunnerTests: XCTestCase {
         XCTAssertTrue(events.contains { if case .variable(let write) = $0 { return write.key == "before" } else { return false } })
     }
 
+    /// Reqling closes the input early only by quitting or crashing, and then its time limit is gone too.
+    func testARunawayScriptEndsWhenReqlingGoesAway() async throws {
+        let runaway = "console.log('on'); while (true) {}"
+        for (phase, script) in [(ScriptPhase.postResponse, runaway), (.stream, runaway), (.stream, "rq.onEvent(() => { \(runaway) })")] {
+            var input = ScriptFixtures.input(phase, [script])
+            input.runtimeDirectory = ScriptFixtures.runtime.path
+            let launch = try ScriptLaunch(executable: ScriptFixtures.helper)
+            launch.input.write(frame: try JSONEncoder().encode(input))
+            if phase == .stream {
+                launch.input.write(.item(ScriptFixtures.event("1", 1)))
+            }
+
+            for await event in launch.readEvents() {
+                if case .console = event {
+                    launch.input.close()
+                }
+            }
+
+            await launch.finished()
+            XCTAssertEqual(launch.process.termination, .failed("The script runner stopped early, with status 0."))
+        }
+    }
+
     /// Timers run on the helper's real clock, which a busy machine can stall for milliseconds, and an interval
     /// reschedules from when it actually fired. So nothing here races one timer against another: the timeouts are
     /// set back to back far apart, the interval resolves its own wait, and the later timeout proves it was cleared.
