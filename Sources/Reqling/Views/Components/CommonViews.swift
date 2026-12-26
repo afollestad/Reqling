@@ -3,7 +3,7 @@ import SwiftUI
 /// A sheet's bottom bar: an optional note, then Cancel and the primary action, bound to Escape and Return.
 struct SheetFooter: View {
     var note: String?
-    /// `nil` leaves only the primary action, for a sheet whose work is done and has nothing left to cancel.
+    /// `nil` leaves only the primary action, which Escape then takes too, for a sheet with nothing to cancel.
     var cancelTitle: String? = "Cancel"
     var primaryTitle = "Done"
     var isPrimaryEnabled = true
@@ -27,6 +27,14 @@ struct SheetFooter: View {
                 }
                 Button(primaryTitle, action: onPrimary)
                     .keyboardShortcut(.defaultAction)
+                    .background {
+                        if cancelTitle == nil {
+                            // A button answers to one shortcut only.
+                            Button(primaryTitle, action: onPrimary)
+                                .keyboardShortcut(.cancelAction)
+                                .hidden()
+                        }
+                    }
                     .disabled(!isPrimaryEnabled)
             }
             .padding(12)
