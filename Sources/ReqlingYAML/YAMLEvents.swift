@@ -37,6 +37,7 @@ final class YAMLEvents {
         yaml_parser_set_encoding(parser, YAML_UTF8_ENCODING)
         yaml_parser_set_input_string(parser, self.text.baseAddress, self.text.count)
         try checkTagDirectives()
+        try checkBlanks()
     }
 
     deinit {
@@ -114,6 +115,42 @@ final class YAMLEvents {
                     throw YAMLError(message: "It defines too many tags, or one too long to read.", line: line(at: index))
                 }
             }
+        }
+    }
+
+    /// Refuses text whose longest run of blanks and line breaks, times how many runs it has, passes four billion. After
+    /// each word or line of a value, libyaml clears a buffer as long as the longest run it has read there.
+    private func checkBlanks() throws(YAMLError) {
+        var (runs, longest, index) = (0, 0..<0, 0)
+        while index < text.count {
+            let start = index
+            while let length = blankLength(at: index) {
+                index += length
+            }
+            if index == start {
+                index += 1
+                continue
+            }
+            runs += 1
+            if index - start > longest.count {
+                longest = start..<index
+            }
+        }
+        guard runs * longest.count <= 4_000_000_000 else {
+            throw YAMLError(message: "It has too many blanks in a row to read.", line: line(at: longest.lowerBound))
+        }
+    }
+
+    /// The bytes of the space, tab, or line break at `index`; `nil` when it's anything else.
+    private func blankLength(at index: Int) -> Int? {
+        guard index < text.count else {
+            return nil
+        }
+        switch text[index] {
+        case 0x20, 0x09, 0x0A, 0x0D: return 1
+        case 0xC2 where text[index...].starts(with: "\u{85}".utf8): return 2
+        case 0xE2 where text[index...].starts(with: "\u{2028}".utf8) || text[index...].starts(with: "\u{2029}".utf8): return 3
+        default: return nil
         }
     }
 

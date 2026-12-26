@@ -272,6 +272,20 @@ final class YAMLValueTests: XCTestCase {
         }
     }
 
+    func testBlanksAreLimitedByTheirLongestRunTimesHowManyRunsThereAre() throws {
+        // A run in the value and one after each word: about 50,000 in all.
+        func text(_ run: String, longest: Int) -> String {
+            "# x\na: x\n\(String(repeating: run, count: longest))\(String(repeating: "x ", count: 49_999))"
+        }
+
+        XCTAssertNoThrow(try parse(text(" ", longest: 70_000)))
+        for run in [" ", "\n", "\r", "\t ", "\u{85}", "\u{2028}", "\u{2029}"] {
+            XCTAssertThrowsError(try parse(text(run, longest: 81_000 / run.utf8.count)), run.debugDescription) { error in
+                XCTAssertEqual(error as? YAMLError, YAMLError(message: "It has too many blanks in a row to read.", line: 2), run.debugDescription)
+            }
+        }
+    }
+
     func testErrorsSayWhere() {
         XCTAssertThrowsError(try parse("a: 1\nb: [2\nc: 3")) { error in
             let error = error as? YAMLError
