@@ -400,18 +400,10 @@ public final class ProjectLibrary {
     // MARK: - Loading
 
     private func loadRegistry() {
-        var entries: [RegistryEntry] = []
-        if let data = try? Data(contentsOf: configuration.registryURL) {
-            if let registry = try? ProjectJSON.decode(Registry.self, from: data) {
-                entries = registry.projects
-            } else {
-                // The next membership change rewrites the registry; keep the list it held for repair.
-                UndecodableFileBackup.preserve(configuration.registryURL)
-                registryWasSetAside = true
-            }
-        }
+        let (registry, wasSetAside) = UndecodableFileBackup.decode(Registry.self, at: configuration.registryURL)
+        registryWasSetAside = wasSetAside
         var adoptedNewIDs = false
-        for entry in entries where !projects.contains(where: { $0.id == entry.id }) {
+        for entry in registry?.projects ?? [] where !projects.contains(where: { $0.id == entry.id }) {
             let url = URL(fileURLWithPath: entry.path, isDirectory: true)
             do {
                 let result = try ProjectReader(root: url).read()

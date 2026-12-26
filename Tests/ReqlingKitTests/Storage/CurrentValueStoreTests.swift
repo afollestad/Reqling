@@ -133,14 +133,20 @@ final class CurrentValueStoreTests: XCTestCase {
         XCTAssertTrue(self.store(secretStore: refusing).values(in: .global).isEmpty, "A relaunch can't recover a value that was never stored")
     }
 
-    func testAnUndecodableFileIsSetAsideAndStartsEmpty() throws {
-        try Data("not json".utf8).write(to: url)
+    func testAFileThatCannotBeReadOrDecodedIsSetAsideAndStartsEmpty() throws {
+        XCTAssertFalse(store().wasSetAside, "There is none yet")
+        for permissions in [0o600, 0] {
+            try Data("not json".utf8).write(to: url)
+            try FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: url.path)
 
-        let store = store()
+            let store = store()
 
-        XCTAssertTrue(store.values(in: .global).isEmpty)
-        let names = try FileManager.default.contentsOfDirectory(atPath: directory.url.path)
-        XCTAssertTrue(names.contains { $0.hasPrefix("current-values.corrupt-") })
+            XCTAssertTrue(store.wasSetAside)
+            XCTAssertTrue(store.values(in: .global).isEmpty)
+            let names = try FileManager.default.contentsOfDirectory(atPath: directory.url.path)
+            let backup = try XCTUnwrap(names.first { $0.hasPrefix("current-values.corrupt-") })
+            try FileManager.default.removeItem(at: directory.file(backup))
+        }
     }
 }
 

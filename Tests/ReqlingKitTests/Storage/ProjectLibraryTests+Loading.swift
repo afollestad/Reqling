@@ -1,6 +1,6 @@
 import Foundation
 import Observation
-import ReqlingKit
+@testable import ReqlingKit
 import Synchronization
 import XCTest
 
@@ -268,6 +268,18 @@ extension ProjectLibraryTests {
         let relaunched = fixture.relaunched()
         XCTAssertEqual(relaunched.document(id)?.environment(staging.id)?.name, "Staging")
         XCTAssertEqual(relaunched.document(id)?.environment(staging.id)?.variables.first?.value, "s3cr3t")
+    }
+
+    func testAnUnreadableRegistryIsBackedUpBeforeBeingReplaced() throws {
+        try fixture.library.createProject(named: "Listed")
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: fixture.registryURL.path)
+
+        let relaunched = fixture.relaunched()
+
+        XCTAssertTrue(relaunched.registryWasSetAside)
+        let names = try FileManager.default.contentsOfDirectory(atPath: fixture.registryURL.deletingLastPathComponent().path)
+        XCTAssertTrue(names.contains { $0.hasPrefix("library.corrupt-") })
+        XCTAssertFalse(fixture.relaunched().registryWasSetAside, "A missing list is a new library's")
     }
 
     func testAnUndecodableRegistryIsBackedUpBeforeBeingReplaced() throws {

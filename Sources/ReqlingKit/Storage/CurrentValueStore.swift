@@ -74,16 +74,9 @@ public final class CurrentValueStore {
     public init(url: URL, secretStore: any SecretStore) {
         self.url = url
         self.secretStore = secretStore
-        file = CurrentValuesFile()
-        if let data = try? Data(contentsOf: url) {
-            if let decoded = try? ProjectJSON.decode(CurrentValuesFile.self, from: data) {
-                file = decoded
-            } else {
-                // The next change rewrites the file; keep what it held for repair.
-                UndecodableFileBackup.preserve(url)
-                wasSetAside = true
-            }
-        }
+        let (decoded, wasSetAside) = UndecodableFileBackup.decode(CurrentValuesFile.self, at: url)
+        file = decoded ?? CurrentValuesFile()
+        self.wasSetAside = wasSetAside
     }
 
     /// Why a secret current value couldn't be read or stored, if one couldn't.
