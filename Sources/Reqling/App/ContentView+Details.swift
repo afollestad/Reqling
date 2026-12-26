@@ -42,6 +42,8 @@ struct ProjectDetailView: View {
                 .padding(AppMetrics.screenInset)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            // Fresh editors per project, so undo never crosses from one into another.
+            .id(project.id)
         } else {
             ContentUnavailableView {
                 Label("Project Unavailable", systemImage: "exclamationmark.triangle")
@@ -169,6 +171,8 @@ struct FolderDetailView: View {
             .padding(AppMetrics.screenInset)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        // Fresh editors per folder, as in `ProjectDetailView`.
+        .id(SidebarItem.node(projectID, folder.id))
     }
 
     private var isReadOnly: Bool {
