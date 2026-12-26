@@ -114,6 +114,25 @@ final class CurlCodecTests: XCTestCase {
         XCTAssertTrue(CurlCodec.export(prepared).contains("s3cr3t"))
     }
 
+    func testAMethodAShellWouldActOnIsQuoted() throws {
+        for (method, word) in ["M-SEARCH": "M-SEARCH", "GET|id": "'GET|id'", "`id`": "'`id`'", "A'B": #"'A'\''B'"#] {
+            let spec = HTTPRequestSpec(method: HTTPMethod(rawValue: method), url: "https://x")
+            let prepared = try HTTPRequestBuilder.prepare(spec, context: HTTPBuildContext(
+                resolver: TemplateResolver(scope: VariableScope(entries: [:])),
+                authChain: [.none],
+                paths: ProjectPathResolver(projectRoot: FileManager.default.temporaryDirectory),
+                request: RequestNodeID(),
+                defaults: HTTPRequestDefaults(),
+                userAgent: "Reqling/1.0"
+            ))
+
+            for masked in [false, true] {
+                let command = CurlCodec.export(prepared, masked: masked)
+                XCTAssertTrue(command.hasPrefix("curl -X \(word) 'https://x'"), command)
+            }
+        }
+    }
+
     func testAQuoteACombiningMarkFollowsStaysQuoted() {
         XCTAssertEqual(Array(CurlCodec.quote("a'\u{301}; id; '").utf8), Array("'a'\\''\u{301}; id; '\\'''".utf8))
     }

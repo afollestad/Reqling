@@ -54,13 +54,13 @@ public enum CurlCodec {
         let headers: [KeyValuePair]
         let body: String?
         if masked {
-            lines = ["curl -X \(request.summary.method) \(quote(request.summary.url))"]
+            lines = ["curl -X \(method(request.summary.method)) \(quote(request.summary.url))"]
             headers = request.summary.headers
             let isComplete = request.summary.bodyByteCount <= ResolvedHTTPRequest.bodyPreviewLimit
             body = isComplete ? request.summary.bodyPreview : nil
         } else {
             let urlRequest = request.urlRequest
-            lines = ["curl -X \(urlRequest.httpMethod ?? "GET") \(quote(urlRequest.url?.absoluteString ?? ""))"]
+            lines = ["curl -X \(method(urlRequest.httpMethod ?? "GET")) \(quote(urlRequest.url?.absoluteString ?? ""))"]
             headers = (urlRequest.allHTTPHeaderFields ?? [:])
                 .map { KeyValuePair(key: $0.key, value: $0.value) }
                 .sorted { $0.key.localizedCaseInsensitiveCompare($1.key) == .orderedAscending }
@@ -79,6 +79,17 @@ public enum CurlCodec {
             lines.append("-k")
         }
         return lines.joined(separator: " \\\n  ")
+    }
+
+    /// Quoted unless it's plain, since a valid method may hold `|`, `&`, `$`, or a backtick, which a shell acts on.
+    private static func method(_ name: String) -> String {
+        let isPlain = !name.isEmpty && name.unicodeScalars.allSatisfy { scalar in
+            switch scalar {
+            case "A"..."Z", "a"..."z", "0"..."9", "-", ".", "_": true
+            default: false
+            }
+        }
+        return isPlain ? name : quote(name)
     }
 
     /// Single-quotes a word for a POSIX shell. Literal, since matching whole characters misses a `'` before a combining mark.
