@@ -181,6 +181,12 @@ final class TemplateResolverTests: XCTestCase {
         XCTAssertEqual(plain.value, "Bearer s3cr3t")
     }
 
+    func testFixedValuesNeverChange() {
+        for name in DynamicVariables.names {
+            XCTAssertEqual(DynamicVariables.fixed.value(for: name), DynamicVariables.fixed.value(for: name), name)
+        }
+    }
+
     func testDynamicVariables() {
         let resolver = TemplateResolver(scope: VariableScope(), dynamic: fixedDynamic)
 

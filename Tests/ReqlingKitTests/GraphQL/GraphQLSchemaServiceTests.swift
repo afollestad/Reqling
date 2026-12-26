@@ -129,6 +129,26 @@ final class GraphQLSchemaServiceTests: XCTestCase {
         XCTAssertEqual(server.requests.first?.uri, "/graphql?env=default")
     }
 
+    func testAValueGeneratedInTheURLIsStillOneSchemaButSentAfresh() async throws {
+        let server = try await start()
+        let setup = try makeProject(base: server.url.absoluteString)
+        try fixture.library.mutate(setup.project) { document in
+            document.defaultEnvironment.variables = document.defaultEnvironment.variables.map { variable in
+                variable.key == "env" ? Variable(id: variable.id, key: "env", value: "{{$uuid}}") : variable
+            }
+        }
+        let runner = makeRunner()
+
+        for _ in 0..<2 {
+            _ = try await runner.graphQLSchema(for: setup.request, in: setup.project)
+        }
+
+        XCTAssertEqual(server.requests.count, 2)
+        XCTAssertFalse(server.requests.contains { $0.uri.contains("00000000-0000") })
+        let cached = await runner.cachedGraphQLSchema(for: setup.request, in: setup.project)
+        XCTAssertNotNil(cached)
+    }
+
     func testRefreshAsksAgainAndKeepsTheOldSchemaWhenThatFails() async throws {
         let failing = FailureSwitch()
         let server = try await start(.init(override: { _ in failing.isOn ? .text("down", status: 503) : nil }))

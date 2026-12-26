@@ -46,6 +46,15 @@ public struct DynamicVariables: Sendable {
         randomInt: { Int.random(in: 0...1000) }
     )
 
+    /// The same values each time, for text that only identifies what it was made from.
+    public static let fixed = DynamicVariables(
+        now: { Date(timeIntervalSince1970: 0) },
+        uuid: { UUID(uuid: UUID_NULL) },
+        randomInt: { 0 },
+        random: { $0.lowerBound },
+        timeZone: .gmt
+    )
+
     public func value(for name: String) -> String? {
         Self.generatorsByName[Self.aliases[name] ?? name]?(self)
     }

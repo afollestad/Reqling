@@ -192,8 +192,13 @@ extension RequestRunner {
         let prepared = try tls(for: probe, project: project, context: context, reusing: earlier)
         let tls = prepared.context
         let isHTTPS = probe.urlRequest.url?.scheme?.lowercased() == "https"
-        // The masked URL, so rotating a secret token does not refetch, and the certificates only where they apply.
-        let probeKey = [probe.summary.url, probe.verifyTLS ? "verified" : "unverified", isHTTPS ? tls.fingerprint.base64EncodedString() : ""]
+        // The masked URL, so rotating a secret token does not refetch, with fixed built-in values, so `{{$uuid}}` in it
+        // doesn't make every lookup a new endpoint's, and the certificates only where they apply.
+        var fixed = context
+        fixed.resolver = TemplateResolver(scope: context.resolver.scope, dynamic: .fixed)
+        let keySpec = Self.introspectionSpec(spec, query: GraphQLIntrospection.probeQuery)
+        let keyURL = try preparedHTTP(keySpec, context: fixed, options: options).summary.url
+        let probeKey = [keyURL, probe.verifyTLS ? "verified" : "unverified", isHTTPS ? tls.fingerprint.base64EncodedString() : ""]
             .joined(separator: "\n")
         let executor = executor(for: project)
         let fetcher = found.service.fetcher
