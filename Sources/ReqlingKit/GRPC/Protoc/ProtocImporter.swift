@@ -84,6 +84,8 @@ public struct ProtocImporter: Sendable {
             ProtocArguments.problem(withDirectory: directory).map { ProtocArguments.diagnostic(for: directory.path, $0) }
         }
         let sources = ProtoSourceSet.gather(roots: input.roots)
+        // Never skipped: protoc would still read one that another file imports.
+        rejected += sources.irregular.map { ProtocArguments.diagnostic(for: $0, "it isn't a regular file") }
         let selection = Self.entries(for: input, in: sources)
         rejected += selection.rejected
         guard rejected.isEmpty else {

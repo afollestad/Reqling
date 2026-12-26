@@ -14,6 +14,9 @@ struct ProtoSourceSet {
     let roots: [URL]
     /// Sorted by root, then path, so the cache key and the argument list never depend on enumeration order.
     let files: [File]
+    /// The paths in `files` that reach a pipe, a socket, or a device, links followed, whose read could block forever or
+    /// never end.
+    let irregular: [String]
 
     /// Walks each root, skipping hidden files and packages.
     ///
@@ -27,6 +30,7 @@ struct ProtoSourceSet {
         let resolved = standardized.map { $0.resolvingSymlinksInPath() }
         let rootPaths = Set(resolved.map(\.path))
         var files: [File] = []
+        var irregular: [String] = []
         for (index, root) in standardized.enumerated() {
             let walkRoot = resolved[index]
             guard let enumerator = FileManager.default.enumerator(
@@ -49,11 +53,15 @@ struct ProtoSourceSet {
                 guard url.pathExtension == "proto", let relative = relativePath(of: url, in: walkRoot) else {
                     continue
                 }
+                let type = try? url.resolvingSymlinksInPath().resourceValues(forKeys: [.fileResourceTypeKey]).fileResourceType
+                if let type, [.namedPipe, .socket, .characterSpecial, .blockSpecial].contains(type) {
+                    irregular.append(relative)
+                }
                 rootFiles.append(File(root: index, relativePath: relative, url: root.appendingPathComponent(relative).standardizedFileURL))
             }
             files += rootFiles.sorted { $0.relativePath < $1.relativePath }
         }
-        return ProtoSourceSet(roots: standardized, files: files)
+        return ProtoSourceSet(roots: standardized, files: files, irregular: irregular)
     }
 
     /// Each relative path once, from the first root that has it, matching which copy protoc loads.
@@ -80,7 +88,7 @@ struct ProtoSourceSet {
 
     /// Lowercase hex SHA-256 of the file's content, read through any symlink; `nil` when it cannot be read.
     static func sha256(of url: URL) -> String? {
-        guard let data = try? Data(contentsOf: url) else {
+        guard let data = try? Data(contentsOfRegularFile: url) else {
             return nil
         }
         return hex(SHA256.hash(data: data))

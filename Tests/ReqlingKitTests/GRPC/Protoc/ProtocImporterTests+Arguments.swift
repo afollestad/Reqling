@@ -49,6 +49,36 @@ extension ProtocImporterTests {
         runner.assertOnlyImporterOptions()
     }
 
+    func testAPipeOrADeviceIsRejectedBeforeItIsRead() async throws {
+        let protoc = try await ProtocFixtures.requireProtoc()
+        let roots = try ProtocFixtures.copyRoots(["api", "common"], into: directory.file("protos"))
+        XCTAssertEqual(mkfifo(roots[0].appendingPathComponent("pipe.proto").path, 0o600), 0)
+        try FileManager.default.createSymbolicLink(atPath: roots[1].appendingPathComponent("device.proto").path, withDestinationPath: "/dev/zero")
+        let runner = StubCommandRunner.recordingProcesses()
+
+        for files in [[], ["acme/api/v1/greeter.proto"], ["pipe.proto"]] {
+            do {
+                _ = try await makeImporter(runner: runner).compile(ProtocCompileInput(roots: roots, files: files), with: protoc)
+                XCTFail("Expected both files to be rejected")
+            } catch let failure as ProtocImportFailure {
+                XCTAssertEqual(failure.diagnostics.map(\.message), [
+                    "Skipped \"pipe.proto\": it isn't a regular file.",
+                    "Skipped \"device.proto\": it isn't a regular file."
+                ])
+            }
+        }
+        XCTAssertTrue(runner.invocations.isEmpty)
+    }
+
+    /// As in a clone whose links point into a submodule that isn't checked out.
+    func testABrokenLinkLeavesTheNamedFilesCompiling() async throws {
+        let protoc = try await ProtocFixtures.requireProtoc()
+        let roots = try ProtocFixtures.copyRoots(["api", "common"], into: directory.file("protos"))
+        try FileManager.default.createSymbolicLink(atPath: roots[1].appendingPathComponent("broken.proto").path, withDestinationPath: "missing.proto")
+
+        _ = try await makeImporter().compile(ProtocCompileInput(roots: roots, files: ["acme/api/v1/greeter.proto"]), with: protoc)
+    }
+
     func testNamesWithFormatCharactersAreOrdinaryNames() async throws {
         let protoc = try await ProtocFixtures.requireProtoc()
         let root = directory.file("protos/names")
