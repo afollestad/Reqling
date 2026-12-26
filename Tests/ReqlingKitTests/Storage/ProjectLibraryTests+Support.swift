@@ -48,6 +48,13 @@ struct LibraryFixture {
         FileManager.default.fileExists(atPath: projectURL(project).appendingPathComponent(relativePath).path)
     }
 
+    /// Every file under `requests`, by its path there.
+    func requestFiles(in project: ProjectID) throws -> [String] {
+        try FileManager.default.subpathsOfDirectory(atPath: projectURL(project).appendingPathComponent("requests").path)
+            .filter { $0.hasSuffix(".json") }
+            .sorted()
+    }
+
     func contents(_ relativePath: String, in project: ProjectID) throws -> String {
         try String(contentsOf: projectURL(project).appendingPathComponent(relativePath), encoding: .utf8)
     }

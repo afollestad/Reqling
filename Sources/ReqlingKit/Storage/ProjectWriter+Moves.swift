@@ -6,6 +6,8 @@ import ReqlingScriptProtocol
 extension ProjectWriter {
     /// An item parked in scratch, with what it takes to put it back if the save fails.
     struct LiftedItem {
+        /// `nil` for an environment.
+        let nodeID: RequestNodeID?
         /// The folder the item came out of, followed to wherever that folder is when restoring; `nil` when the item
         /// came straight out of `directory` (the top level, or the environments folder).
         let parentID: RequestNodeID?
@@ -14,57 +16,69 @@ extension ProjectWriter {
         let scratchPath: String
     }
 
-    /// The items whose own name or parent changed, at their current paths. Descendants of a renamed folder are not
-    /// listed: they travel with it.
-    func liftedItems(document: ProjectDocument, layout: ProjectSaveLayout, live: LivePaths) -> LivePaths {
-        let idsByPath = Dictionary(live.nodes.map { ($0.value, $0.key) }, uniquingKeysWith: { first, _ in first })
-        let nodes = live.nodes.filter { id, path in
+    /// The items whose own name or parent changes in a save, at their paths before it. Descendants of a renamed folder
+    /// are not listed: they travel with it.
+    struct ChangedItems {
+        let nodes: [RequestNodeID: String]
+        let environments: [EnvironmentID: String]
+    }
+
+    func changedItems(layout: ProjectSaveLayout, previous: ProjectDiskIndex) -> ChangedItems {
+        let idsByPath = Dictionary(previous.nodePaths.map { ($0.value, $0.key) }, uniquingKeysWith: { first, _ in first })
+        let nodes = previous.nodePaths.filter { id, path in
             guard let desired = layout.nodePaths[id] else {
                 return false
             }
-            return Self.name(of: path) != Self.name(of: desired) || idsByPath[Self.parent(of: path)] != document.parentID(of: id)
+            return Self.name(of: path) != Self.name(of: desired) || idsByPath[Self.parent(of: path)] != layout.parentIDs[id]
         }
-        let environments = live.environments.filter { id, path in layout.environmentPaths[id].map { $0 != path } ?? false }
-        return LivePaths(nodes: nodes, environments: environments)
+        let environments = previous.environmentPaths.filter { id, path in layout.environmentPaths[id].map { $0 != path } ?? false }
+        return ChangedItems(nodes: nodes, environments: environments)
     }
 
-    /// Lifts every item `liftedItems` lists into scratch.
-    func liftChangedItems(document: ProjectDocument, layout: ProjectSaveLayout, live: inout LivePaths, lifted: inout [LiftedItem]) throws {
-        let idsByPath = Dictionary(live.nodes.map { ($0.value, $0.key) }, uniquingKeysWith: { first, _ in first })
-        let changed = liftedItems(document: document, layout: layout, live: live)
-        let moved = changed.nodes
-        let movedEnvironments = changed.environments
-        if !moved.isEmpty {
+    /// Lifts every changed item into scratch.
+    func liftItems(_ changed: ChangedItems, live: inout LivePaths, lifted: inout [LiftedItem]) throws {
+        if !changed.nodes.isEmpty {
             try createDirectory(ProjectLayout.scratchRequestsDirectory)
         }
         // Deepest first, so a child is lifted out before its moving parent re-homes it.
-        for (id, original) in moved.sorted(by: { Self.depth(of: $0.value) > Self.depth(of: $1.value) }) {
-            let path = live.nodes[id] ?? original
+        for (id, path) in changed.nodes.sorted(by: { Self.depth(of: $0.value) > Self.depth(of: $1.value) }) {
             // Requests keep their extension in scratch, so the reader can tell them from folders after a crash.
             let scratchName = isDirectory(path) ? UUID().uuidString : "\(UUID().uuidString).\(ProjectLayout.jsonExtension)"
             let scratchPath = ProjectLayout.join(ProjectLayout.scratchRequestsDirectory, scratchName)
-            try move(path, to: scratchPath, live: &live)
-            let directory = Self.parent(of: path)
-            lifted.append(LiftedItem(parentID: idsByPath[directory], directory: directory, name: Self.name(of: path), scratchPath: scratchPath))
+            let folderID = live.folderID(of: id)
+            try move(id, from: path, to: scratchPath, in: nil, live: &live)
+            lifted.append(LiftedItem(
+                nodeID: id,
+                parentID: folderID,
+                directory: Self.parent(of: path),
+                name: Self.name(of: path),
+                scratchPath: scratchPath
+            ))
         }
-        if !movedEnvironments.isEmpty {
+        if !changed.environments.isEmpty {
             try createDirectory(ProjectLayout.scratchEnvironmentsDirectory)
         }
-        for (id, path) in movedEnvironments {
+        for (id, path) in changed.environments {
             let scratchPath = ProjectLayout.join(ProjectLayout.scratchEnvironmentsDirectory, "\(UUID().uuidString).\(ProjectLayout.jsonExtension)")
             try moveEnvironment(id, from: path, to: scratchPath, live: &live)
-            lifted.append(LiftedItem(parentID: nil, directory: Self.parent(of: path), name: Self.name(of: path), scratchPath: scratchPath))
+            lifted.append(LiftedItem(
+                nodeID: nil,
+                parentID: nil,
+                directory: Self.parent(of: path),
+                name: Self.name(of: path),
+                scratchPath: scratchPath
+            ))
         }
     }
 
-    func trashRemovedItems(document: ProjectDocument, live: inout LivePaths) throws {
+    func trashRemovedItems(layout: ProjectSaveLayout, previous: ProjectDiskIndex, live: inout LivePaths) throws {
         // Outermost first: trashing a folder takes its removed descendants with it.
-        let removed = live.nodes
-            .filter { document.node($0.key) == nil }
+        let removed = previous.nodePaths
+            .filter { layout.nodePaths[$0.key] == nil }
             .sorted { Self.depth(of: $0.value) < Self.depth(of: $1.value) }
         for (id, _) in removed {
             // A removed item may sit inside a folder that was lifted into scratch, so use its live path.
-            guard let path = live.nodes[id] else {
+            guard let path = live.path(of: id) else {
                 continue
             }
             if exists(path) {
@@ -74,11 +88,9 @@ extension ProjectWriter {
                 try trasher.trash(url(script))
             }
             live.scripts[id] = nil
-            let prefix = path + "/"
-            live.nodes = live.nodes.filter { $0.value != path && !$0.value.hasPrefix(prefix) }
+            live.remove(id)
         }
-        let validEnvironments = Set(document.allEnvironments.map(\.id))
-        for (id, path) in live.environments where !validEnvironments.contains(id) {
+        for (id, path) in live.environments where layout.environmentPaths[id] == nil {
             if exists(path) {
                 try trasher.trash(url(path))
             }
@@ -92,13 +104,14 @@ extension ProjectWriter {
             guard let desired = layout.nodePaths[node.id] else {
                 continue
             }
-            if let livePath = live.nodes[node.id] {
+            let folderID = layout.parentIDs[node.id]
+            if let livePath = live.path(of: node.id) {
                 if livePath != desired {
-                    try move(livePath, to: desired, live: &live)
+                    try move(node.id, from: livePath, to: desired, in: folderID, live: &live)
                 }
             } else if node.isFolder {
                 try createDirectory(desired)
-                live.nodes[node.id] = desired
+                live.place(node.id, at: desired, in: folderID)
             }
             if case .folder(let folder) = node {
                 try placeNodes(folder.children, layout: layout, live: &live)
@@ -122,11 +135,16 @@ extension ProjectWriter {
     /// recovers it; a name taken in the meantime gets a numbered variant rather than being overwritten.
     func restoreFromScratch(_ lifted: [LiftedItem], live: inout LivePaths) {
         for item in lifted.reversed() where exists(item.scratchPath) {
-            let directory: String? = if let parentID = item.parentID { live.nodes[parentID] } else { item.directory }
+            let directory: String? = if let parentID = item.parentID { live.path(of: parentID) } else { item.directory }
             guard let directory, isDirectory(directory) else {
                 continue
             }
-            try? move(item.scratchPath, to: ProjectLayout.join(directory, availableName(item.name, in: directory)), live: &live)
+            let path = ProjectLayout.join(directory, availableName(item.name, in: directory))
+            if let nodeID = item.nodeID {
+                try? move(nodeID, from: item.scratchPath, to: path, in: item.parentID, live: &live)
+            } else {
+                try? fileManager.moveItem(at: url(item.scratchPath), to: url(path))
+            }
         }
     }
 
@@ -142,27 +160,23 @@ extension ProjectWriter {
         }
     }
 
-    /// Moves a file or folder, a request's scripts with it, and re-points every live node path beneath it.
-    private func move(_ source: String, to destination: String, live: inout LivePaths) throws {
+    /// Moves a node's file or folder, a request's scripts with it, into the folder `folderID` if that's one of the
+    /// project's.
+    private func move(
+        _ id: RequestNodeID,
+        from source: String,
+        to destination: String,
+        in folderID: RequestNodeID?,
+        live: inout LivePaths
+    ) throws {
         try fileManager.moveItem(at: url(source), to: url(destination))
-        if let id = live.nodes.first(where: { $0.value == source })?.key {
-            for phase in live.scripts[id] ?? [] {
-                let script = ProjectLayout.scriptPath(forRequestAt: source, phase)
-                if exists(script) {
-                    try fileManager.moveItem(at: url(script), to: url(ProjectLayout.scriptPath(forRequestAt: destination, phase)))
-                }
+        for phase in live.scripts[id] ?? [] {
+            let script = ProjectLayout.scriptPath(forRequestAt: source, phase)
+            if exists(script) {
+                try fileManager.moveItem(at: url(script), to: url(ProjectLayout.scriptPath(forRequestAt: destination, phase)))
             }
         }
-        let prefix = source + "/"
-        live.nodes = live.nodes.mapValues { path in
-            if path == source {
-                return destination
-            }
-            if path.hasPrefix(prefix) {
-                return destination + "/" + path.dropFirst(prefix.count)
-            }
-            return path
-        }
+        live.place(id, at: destination, in: folderID)
     }
 
     private func moveEnvironment(_ id: EnvironmentID, from source: String, to destination: String, live: inout LivePaths) throws {
@@ -191,7 +205,7 @@ extension ProjectWriter {
         return candidate
     }
 
-    private static func name(of path: String) -> String {
+    static func name(of path: String) -> String {
         (path as NSString).lastPathComponent
     }
 

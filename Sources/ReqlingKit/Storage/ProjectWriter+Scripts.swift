@@ -91,13 +91,13 @@ extension ProjectWriter {
             case .project:
                 path = ProjectLayout.projectScriptPath(removal.phase)
             case .request(let id):
-                guard let requestPath = live.nodes[id] else {
+                guard let requestPath = live.path(of: id) else {
                     continue
                 }
                 path = ProjectLayout.scriptPath(forRequestAt: requestPath, removal.phase)
                 live.scripts[id]?.remove(removal.phase)
             case .folder(let id):
-                guard let folderPath = live.nodes[id] else {
+                guard let folderPath = live.path(of: id) else {
                     continue
                 }
                 path = ProjectLayout.scriptPath(forFolderAt: folderPath, removal.phase)

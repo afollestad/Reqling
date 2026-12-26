@@ -10,17 +10,33 @@ import Foundation
 struct ProjectSaveLayout {
     let previous: ProjectDiskIndex
     private(set) var nodePaths: [RequestNodeID: String] = [:]
+    /// The folder each node is in; none for a top-level one.
+    private(set) var parentIDs: [RequestNodeID: RequestNodeID] = [:]
     private(set) var environmentPaths: [EnvironmentID: String] = [:]
     private(set) var childOrder: [RequestNodeID: [String]] = [:]
+    /// The names of `previous`'s nodes and unreadable entries, by the directory that holds them.
+    private let trackedNames: [String: [String]]
+    private let untrackedNames: [String: [String]]
 
     init(previous: ProjectDiskIndex) {
         self.previous = previous
+        trackedNames = Self.namesByDirectory(previous.nodePaths.values)
+        untrackedNames = Self.namesByDirectory(previous.untrackedPaths)
+    }
+
+    private static func namesByDirectory(_ paths: some Sequence<String>) -> [String: [String]] {
+        Dictionary(grouping: paths) { ($0 as NSString).deletingLastPathComponent }.mapValues { $0.map { ($0 as NSString).lastPathComponent } }
     }
 
     /// Lays out `nodes` under `parentPath` and returns their slugs in order. `previousPath` is where the parent's
     /// directory is before this save (`nil` for a new folder): its unreadable entries are there, and move with it.
-    mutating func assignChildren(_ nodes: [RequestNode], parentPath: String, previousPath: String?) -> [String] {
-        var used = previousPath.map(untrackedNames(in:)) ?? []
+    mutating func assignChildren(
+        _ nodes: [RequestNode],
+        of parentID: RequestNodeID? = nil,
+        parentPath: String,
+        previousPath: String?
+    ) -> [String] {
+        var used = TakenNames(previousPath.map(reservedNames(in:)) ?? [])
         var slugs: [RequestNodeID: String] = [:]
         for node in nodes {
             guard let path = previous.nodePaths[node.id],
@@ -35,19 +51,25 @@ struct ProjectSaveLayout {
                 continue
             }
             slugs[node.id] = existing
-            used.insert(existing.lowercased())
+            used.take(existing)
         }
         var order: [String] = []
         for node in nodes {
-            let slug = slugs[node.id] ?? Self.claim(Self.baseSlug(for: node), in: &used)
+            let slug = slugs[node.id] ?? used.claim(Self.baseSlug(for: node))
             order.append(slug)
+            parentIDs[node.id] = parentID
             switch node {
             case .request:
                 nodePaths[node.id] = ProjectLayout.join(parentPath, "\(slug).\(ProjectLayout.jsonExtension)")
             case .folder(let folder):
                 let path = ProjectLayout.join(parentPath, slug)
                 nodePaths[node.id] = path
-                childOrder[folder.id] = assignChildren(folder.children, parentPath: path, previousPath: previous.nodePaths[folder.id])
+                childOrder[folder.id] = assignChildren(
+                    folder.children,
+                    of: folder.id,
+                    parentPath: path,
+                    previousPath: previous.nodePaths[folder.id]
+                )
             }
         }
         return keepingUnreadable(in: order, previousPath: previousPath)
@@ -60,25 +82,28 @@ struct ProjectSaveLayout {
         guard let previousPath, let stored = previous.orders[previousPath] else {
             return order
         }
-        let unreadable = Set(previous.untrackedPaths
-            .filter { ($0 as NSString).deletingLastPathComponent == previousPath }
-            .map(Self.slug(ofPath:)))
-            .subtracting(previous.nodePaths.values
-                .filter { ($0 as NSString).deletingLastPathComponent == previousPath }
-                .map(Self.slug(ofPath:)))
-        var result = order
-        for (position, slug) in stored.enumerated() where unreadable.contains(slug) && !result.contains(slug) {
-            let anchor = stored[..<position].last { result.contains($0) }
-            result.insert(slug, at: anchor.flatMap { result.firstIndex(of: $0).map { $0 + 1 } } ?? 0)
+        let unreadable = Set((untrackedNames[previousPath] ?? []).map(Self.slug(ofPath:)))
+            .subtracting((trackedNames[previousPath] ?? []).map(Self.slug(ofPath:)))
+        let listed = Set(order)
+        // By the listed slug they come after; `nil` for those before the first.
+        var following: [String?: [String]] = [:]
+        var kept: Set<String> = []
+        var anchor: String?
+        for slug in stored {
+            if listed.contains(slug) {
+                anchor = slug
+            } else if unreadable.contains(slug), kept.insert(slug).inserted {
+                following[anchor, default: []].append(slug)
+            }
         }
-        return result
+        return (following[nil] ?? []) + order.flatMap { [$0] + (following[$0] ?? []) }
     }
 
     mutating func assignEnvironments(_ environments: [RequestEnvironment], defaultID: EnvironmentID) {
         let directory = ProjectLayout.environmentsDirectory
         environmentPaths[defaultID] = ProjectLayout.join(directory, "\(ProjectLayout.defaultEnvironmentSlug).\(ProjectLayout.jsonExtension)")
-        var used = untrackedNames(in: directory)
-        used.insert(ProjectLayout.defaultEnvironmentSlug)
+        var used = TakenNames(reservedNames(in: directory))
+        used.take(ProjectLayout.defaultEnvironmentSlug)
         var slugs: [EnvironmentID: String] = [:]
         for environment in environments {
             guard let path = previous.environmentPaths[environment.id],
@@ -92,10 +117,10 @@ struct ProjectSaveLayout {
                 continue
             }
             slugs[environment.id] = existing
-            used.insert(existing.lowercased())
+            used.take(existing)
         }
         for environment in environments {
-            let slug = slugs[environment.id] ?? Self.claim(Slug.make(environment.name, fallback: "environment"), in: &used)
+            let slug = slugs[environment.id] ?? used.claim(Slug.make(environment.name, fallback: "environment"))
             environmentPaths[environment.id] = ProjectLayout.join(directory, "\(slug).\(ProjectLayout.jsonExtension)")
         }
     }
@@ -128,9 +153,9 @@ struct ProjectSaveLayout {
     /// counts only while the item's name is unchanged. Otherwise renaming "Staging 2" to "Staging" would stay on
     /// `staging-2.json`, and a copy at `staging.json` would take its ID and secrets on the next launch
     /// (`ProjectReader.slugRank`). A twin whose exact name frees up later stays put, so it keeps that exposure.
-    private func keptSlug(at path: String, file: String, base: String, name: String, used: Set<String>) -> String? {
+    private func keptSlug(at path: String, file: String, base: String, name: String, used: TakenNames) -> String? {
         let existing = Self.slug(ofPath: path)
-        guard Slug.isVariant(existing, of: base), !used.contains(existing.lowercased()) else {
+        guard Slug.isVariant(existing, of: base), !used.contains(existing) else {
             return nil
         }
         guard existing == base || previousName(in: file).map({ $0 == name }) ?? true else {
@@ -149,13 +174,6 @@ struct ProjectSaveLayout {
         Slug.make(node.name, fallback: node.isFolder ? "folder" : "request")
     }
 
-    /// `base` or its first free numbered variant, reserved in `used` (which holds lower-cased names).
-    private static func claim(_ base: String, in used: inout Set<String>) -> String {
-        let slug = Slug.unique(base.lowercased(), avoiding: used)
-        used.insert(slug)
-        return slug
-    }
-
     private static func slug(ofPath path: String) -> String {
         let name = (path as NSString).lastPathComponent
         let jsonSuffix = ".\(ProjectLayout.jsonExtension)"
@@ -166,20 +184,51 @@ struct ProjectSaveLayout {
     /// extension, so neither a request (`<slug>.json`) nor a folder (`<slug>`) can take a name that resolves to one.
     /// A script file left untracked reserves the slug it would belong to, so no new request adopts it, unless the
     /// request with that slug is tracked: that one keeps its name.
-    private func untrackedNames(in directory: String) -> Set<String> {
+    private func reservedNames(in directory: String) -> Set<String> {
+        guard let entries = untrackedNames[directory] else {
+            return []
+        }
         let jsonSuffix = ".\(ProjectLayout.jsonExtension)"
-        let requestSlugs = Set(previous.nodePaths.values
-            .filter { ($0 as NSString).deletingLastPathComponent == directory && $0.hasSuffix(jsonSuffix) }
-            .map { Self.slug(ofPath: $0).lowercased() })
-        return Set(previous.untrackedPaths
-            .filter { ($0 as NSString).deletingLastPathComponent == directory }
-            .compactMap { path in
-                let name = (path as NSString).lastPathComponent.lowercased()
-                if let owner = ProjectLayout.scriptOwner(ofFileNamed: name) {
-                    return requestSlugs.contains(owner.slug) ? nil : owner.slug
-                }
-                return name.hasSuffix(jsonSuffix) ? String(name.dropLast(jsonSuffix.count)) : name
-            })
+        let requestSlugs = Set((trackedNames[directory] ?? []).filter { $0.hasSuffix(jsonSuffix) }.map { Self.slug(ofPath: $0).lowercased() })
+        return Set(entries.compactMap { entry in
+            let name = entry.lowercased()
+            if let owner = ProjectLayout.scriptOwner(ofFileNamed: name) {
+                return requestSlugs.contains(owner.slug) ? nil : owner.slug
+            }
+            return name.hasSuffix(jsonSuffix) ? String(name.dropLast(jsonSuffix.count)) : name
+        })
+    }
+}
+
+/// The names taken in one directory, lower-cased, as every slug is.
+private struct TakenNames {
+    private var names: Set<String>
+    /// The first number each base may have free: names are only ever added, so any before it stays taken.
+    private var nextSuffixes: [String: Int] = [:]
+
+    init(_ names: Set<String>) {
+        self.names = names
+    }
+
+    func contains(_ name: String) -> Bool {
+        names.contains(name)
+    }
+
+    mutating func take(_ name: String) {
+        names.insert(name)
+    }
+
+    /// Takes `base`, or its first free `base-<n>` (n ≥ 2).
+    mutating func claim(_ base: String) -> String {
+        var name = base
+        var suffix = nextSuffixes[base] ?? 2
+        while names.contains(name) {
+            name = "\(base)-\(suffix)"
+            suffix += 1
+        }
+        nextSuffixes[base] = suffix
+        names.insert(name)
+        return name
     }
 }
 

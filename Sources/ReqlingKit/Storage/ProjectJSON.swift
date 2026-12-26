@@ -49,18 +49,6 @@ enum Slug {
         }
         return rest.first == "-" && rest.count > 1 && rest.dropFirst().allSatisfy(\.isNumber)
     }
-
-    /// `base`, or the first `base-<n>` (n ≥ 2) not in `used`.
-    static func unique(_ base: String, avoiding used: Set<String>) -> String {
-        if !used.contains(base) {
-            return base
-        }
-        var suffix = 2
-        while used.contains("\(base)-\(suffix)") {
-            suffix += 1
-        }
-        return "\(base)-\(suffix)"
-    }
 }
 
 /// Moves deleted project files to the Trash, so every deletion Reqling makes can be undone in Finder.

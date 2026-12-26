@@ -38,10 +38,12 @@ extension ProjectLibraryTests {
         let folder = RequestFolder(name: "Accounts")
         let child = RequestItem.http("List")
         let doomed = RequestItem.http("Doomed")
+        let staging = RequestEnvironment(name: "Staging")
         try fixture.library.mutate(id) { document in
             try document.insert(.folder(folder), into: nil)
             try document.insert(.request(child), into: folder.id)
             try document.insert(.request(doomed), into: nil)
+            document.environments = [staging]
         }
         fixture.trash.isFailing = true
 
@@ -49,12 +51,95 @@ extension ProjectLibraryTests {
             try document.updateFolder(folder.id) { $0.name = "Billing" }
             try document.updateRequest(child.id) { $0.name = "Listing" }
             try document.removeNode(doomed.id)
+            document.environments[0].name = "Live"
         })
 
         XCTAssertTrue(fixture.exists("requests/accounts/list.json", in: id))
         XCTAssertTrue(fixture.exists("requests/doomed.json", in: id))
+        XCTAssertTrue(fixture.exists("environments/staging.json", in: id))
         XCTAssertFalse(fixture.exists(".reqling-sync", in: id))
         XCTAssertEqual(fixture.library.document(id)?.folder(folder.id)?.children.map(\.name), ["List"])
+    }
+
+    func testOneSaveMovesRenamesAndRemovesNestedItemsAsTheDocumentSays() throws {
+        let id = try fixture.library.createProject(named: "Reshaped")
+        let (outer, inner, doomed) = (RequestFolder(name: "Outer"), RequestFolder(name: "Inner"), RequestFolder(name: "Doomed"))
+        let (deep, saved, old) = (RequestItem.http("Deep"), RequestItem.http("Saved"), RequestItem.http("Old"))
+        // Named for the directory they're all in, so a path that lost its folder would name that.
+        let within = RequestFolder(name: "Requests")
+        try fixture.library.mutate(id) { document in
+            try document.insert(.folder(outer), into: nil)
+            try document.insert(.folder(inner), into: outer.id)
+            try document.insert(.request(deep), into: inner.id)
+            try document.insert(.request(.http("Stays")), into: inner.id)
+            try document.insert(.request(old), into: inner.id)
+            try document.insert(.folder(doomed), into: nil)
+            try document.insert(.folder(within), into: doomed.id)
+            try document.insert(.request(saved), into: doomed.id)
+        }
+
+        try fixture.library.mutate(id) { document in
+            try document.updateFolder(outer.id) { $0.name = "Renamed" }
+            try document.moveNode(inner.id, to: nil)
+            try document.moveNode(deep.id, to: outer.id)
+            try document.moveNode(saved.id, to: inner.id)
+            try document.removeNode(old.id)
+            try document.removeNode(doomed.id)
+        }
+
+        XCTAssertEqual(try fixture.requestFiles(in: id), [
+            "inner/_folder.json", "inner/saved.json", "inner/stays.json", "renamed/_folder.json", "renamed/deep.json"
+        ])
+        XCTAssertEqual(fixture.trashedNames(), ["doomed", "old.json"])
+        XCTAssertEqual(fixture.relaunched().document(id), fixture.library.document(id))
+    }
+
+    func testARepeatedNameTakesTheFirstFreeNumber() throws {
+        let id = try fixture.library.createProject(named: "Numbers")
+        let pings = (0..<4).map { _ in RequestItem.http("Ping") }
+        try fixture.library.mutate(id) { document in
+            try pings.forEach { try document.insert(.request($0), into: nil) }
+        }
+
+        try fixture.library.mutate(id) { document in
+            try document.removeNode(pings[1].id)
+            for name in ["Ping", "Ping", "Ping-6", "Ping"] {
+                try document.insert(.request(.http(name)), into: nil)
+            }
+        }
+
+        XCTAssertEqual(try fixture.requestFiles(in: id), [
+            "ping-2.json", "ping-3.json", "ping-4.json", "ping-5.json", "ping-6.json", "ping-7.json", "ping.json"
+        ])
+    }
+
+    func testWhatASaveTakesAwayLeavesRoomForItsReplacement() throws {
+        let id = try fixture.library.createProject(named: "Replaced")
+        let group = RequestFolder(name: "Group")
+        var health = RequestItem.http("Health")
+        health.scripts.preRequest = "// first"
+        try fixture.library.mutate(id) { document in
+            try document.insert(.folder(group), into: nil)
+            try document.insert(.request(health), into: nil)
+            document.environments = [RequestEnvironment(name: "Staging")]
+        }
+        // Another tool's file, which the change monitor hasn't reported yet, goes with its folder.
+        try fixture.write("{}", to: "requests/group/new.json", in: id)
+        let newGroup = RequestFolder(name: "Group")
+        var newHealth = RequestItem.http("Health")
+        newHealth.scripts.preRequest = "// second"
+
+        try fixture.library.mutate(id) { document in
+            try document.removeNode(group.id)
+            try document.removeNode(health.id)
+            try document.insert(.folder(newGroup), into: nil)
+            try document.insert(.request(.http("New")), into: newGroup.id)
+            try document.insert(.request(newHealth), into: nil)
+            document.environments = [RequestEnvironment(name: "Staging")]
+        }
+
+        XCTAssertEqual(fixture.trashedNames(), ["group", "health.json", "health.pre.js", "staging.json"])
+        XCTAssertEqual(fixture.relaunched().document(id), fixture.library.document(id))
     }
 
     func testUnreadableEntriesMoveWithTheirFolderAndKeepTheirNames() throws {
@@ -127,6 +212,77 @@ extension ProjectLibraryTests {
             try document.insert(.request(.http("Health")), into: nil)
         }
         XCTAssertTrue(fixture.exists("requests/health.json", in: id))
+    }
+
+    func testANameFreedByARenameCanBeTakenInTheSameSave() throws {
+        let id = try fixture.library.createProject(named: "Freed")
+        let health = RequestItem.http("Health")
+        try fixture.library.mutate(id) { document in
+            try document.insert(.request(health), into: nil)
+            document.environments = [RequestEnvironment(name: "Staging")]
+        }
+
+        try fixture.library.mutate(id) { document in
+            try document.updateRequest(health.id) { $0.name = "Status" }
+            try document.insert(.request(.http("Health")), into: nil)
+            document.environments[0].name = "Live"
+            document.environments.append(RequestEnvironment(name: "Staging"))
+        }
+
+        let loaded = try XCTUnwrap(fixture.relaunched().document(id))
+        XCTAssertEqual(loaded.items.map(\.name), ["Status", "Health"])
+        XCTAssertEqual(loaded.items.first?.id, health.id)
+        XCTAssertEqual(loaded.environments.map(\.name), ["Live", "Staging"])
+    }
+
+    func testAScriptEmptiedAsItsRequestMovesIntoANewFolderIsTrashed() throws {
+        let id = try fixture.library.createProject(named: "Emptied")
+        var ping = RequestItem.http("Ping")
+        ping.scripts.preRequest = "a"
+        try fixture.library.mutate(id) { try $0.insert(.request(ping), into: nil) }
+        let folder = RequestFolder(name: "New")
+
+        try fixture.library.mutate(id) { document in
+            try document.insert(.folder(folder), into: nil)
+            try document.moveNode(ping.id, to: folder.id)
+            try document.updateRequest(ping.id) { $0.scripts.preRequest = "" }
+        }
+
+        XCTAssertEqual(fixture.trashedNames(), ["ping.pre.js"])
+        XCTAssertEqual(fixture.relaunched().document(id)?.request(ping.id)?.scripts.preRequest, "")
+    }
+
+    func testASaveMovesNothingThatStaysWhereItIs() throws {
+        let id = try fixture.library.createProject(named: "Still")
+        let folder = RequestFolder(name: "Folder", children: [.request(.http("Ping"))])
+        try fixture.library.mutate(id) { try $0.insert(.folder(folder), into: nil) }
+        let directory = try XCTUnwrap(fixture.library.project(id)).url.appendingPathComponent("requests/folder")
+        let earlier = Date(timeIntervalSince1970: 1_000_000_000)
+        try FileManager.default.setAttributes([.modificationDate: earlier], ofItemAtPath: directory.path)
+
+        try fixture.library.mutate(id) { $0.name = "Renamed" }
+
+        XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: directory.path)[.modificationDate] as? Date, earlier)
+    }
+
+    /// In the order the stored file had them, each after what it followed.
+    func testUnreadableFilesKeepTheirPlacesAmongThoseThatMoved() throws {
+        let id = try fixture.library.createProject(named: "Places")
+        let requests = ["A", "B", "C", "D", "E", "F"].map { RequestItem.http($0) }
+        try fixture.library.mutate(id) { document in
+            for request in requests {
+                try document.insert(.request(request), into: nil)
+            }
+        }
+        for name in ["a", "c", "d", "f"] {
+            try fixture.write("{ broken", to: "requests/\(name).json", in: id)
+        }
+        fixture.library.reload(id)
+
+        try fixture.library.mutate(id) { try $0.moveNode(requests[4].id, to: nil, at: 0) }
+
+        let file = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(fixture.contents("project.json", in: id).utf8)) as? [String: Any])
+        XCTAssertEqual(file["rootOrder"] as? [String], ["a", "e", "f", "b", "c", "d"])
     }
 
     func testUnreadableFilesReserveTheirNamesCaseInsensitively() throws {

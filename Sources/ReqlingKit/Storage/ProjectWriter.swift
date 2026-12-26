@@ -32,7 +32,9 @@ struct ProjectWriter {
         try checkFolders(of: files, previous: previous)
         try checkUnchangedOnDisk(files, previous: previous)
         try checkUnchangedOnDisk(scripts.removals, previous: previous)
-        let vacated = vacatedPaths(document: document, layout: layout, previous: previous) + scripts.removals.map { $0.source.lowercased() }
+        let changed = changedItems(layout: layout, previous: previous)
+        let vacated = vacatedPaths(changed: changed, layout: layout, previous: previous)
+            .union(scripts.removals.map { $0.source.lowercased() })
         try checkNewFilesHaveRoom(files, vacating: vacated, previous: previous)
 
         var live = LivePaths(nodes: previous.nodePaths, environments: previous.environmentPaths, scripts: Self.trackedScripts(in: previous))
@@ -41,8 +43,8 @@ struct ProjectWriter {
             removeEmptyScratch()
         }
         do {
-            try liftChangedItems(document: document, layout: layout, live: &live, lifted: &lifted)
-            try trashRemovedItems(document: document, live: &live)
+            try liftItems(changed, live: &live, lifted: &lifted)
+            try trashRemovedItems(layout: layout, previous: previous, live: &live)
             try createDirectory(ProjectLayout.requestsDirectory)
             try createDirectory(ProjectLayout.environmentsDirectory)
             try placeNodes(document.items, layout: layout, live: &live)
@@ -130,11 +132,13 @@ struct ProjectWriter {
     /// Refuses to write over, or into, an entry the reader could not load. Compared case-insensitively, as the default
     /// APFS volume resolves names, against where those entries will be after this save's folder moves.
     private func checkTargets(_ files: [PlannedFile], layout: ProjectSaveLayout, untracked: Set<String>) throws {
-        let folded = untracked.map { (path: $0, folded: $0.lowercased()) }
+        let entries = Dictionary(untracked.map { ($0.lowercased(), $0) }, uniquingKeysWith: { first, _ in first })
+        guard !entries.isEmpty else {
+            return
+        }
         for target in files.map(\.path) + layout.nodePaths.values {
-            let foldedTarget = target.lowercased()
-            if let blocking = folded.first(where: { foldedTarget == $0.folded || foldedTarget.hasPrefix($0.folded + "/") }) {
-                throw ProjectStorageError.unreadableFileInTheWay(blocking.path)
+            if let blocking = Self.nearest(to: target.lowercased(), in: { entries[$0] }) {
+                throw ProjectStorageError.unreadableFileInTheWay(blocking)
             }
         }
     }
@@ -168,13 +172,12 @@ struct ProjectWriter {
 
     /// Refuses a new file whose path is already taken, unless what is there is tracked and this save moves it away or
     /// trashes it: anything else arrived after the last read, and an atomic write would replace it.
-    private func checkNewFilesHaveRoom(_ files: [PlannedFile], vacating vacated: [String], previous: ProjectDiskIndex) throws {
+    private func checkNewFilesHaveRoom(_ files: [PlannedFile], vacating vacated: Set<String>, previous: ProjectDiskIndex) throws {
         for file in files where !file.isUnchanged(in: previous) && file.source.flatMap({ previous.diskContents[$0] }) == nil {
             guard exists(file.path) else {
                 continue
             }
-            let folded = file.path.lowercased()
-            guard vacated.contains(where: { folded == $0 || folded.hasPrefix($0 + "/") }) else {
+            guard Self.nearest(to: file.path.lowercased(), in: { vacated.contains($0) ? $0 : nil }) != nil else {
                 throw ProjectStorageError.changedOnDisk(file.path)
             }
         }
@@ -182,16 +185,13 @@ struct ProjectWriter {
 
     /// The current, lower-cased paths of every tracked item this save lifts out or trashes; their contents, and a
     /// request's scripts, go with them.
-    private func vacatedPaths(document: ProjectDocument, layout: ProjectSaveLayout, previous: ProjectDiskIndex) -> [String] {
-        let live = LivePaths(nodes: previous.nodePaths, environments: previous.environmentPaths)
-        let lifted = liftedItems(document: document, layout: layout, live: live)
-        let removedNodes = previous.nodePaths.filter { document.node($0.key) == nil }
-        let validEnvironments = Set(document.allEnvironments.map(\.id))
-        let removedEnvironments = previous.environmentPaths.filter { !validEnvironments.contains($0.key) }.values
+    private func vacatedPaths(changed: ChangedItems, layout: ProjectSaveLayout, previous: ProjectDiskIndex) -> Set<String> {
+        let removedNodes = previous.nodePaths.filter { layout.nodePaths[$0.key] == nil }
+        let removedEnvironments = previous.environmentPaths.filter { layout.environmentPaths[$0.key] == nil }.values
         let tracked = Self.trackedScripts(in: previous)
-        let scripts = (Array(lifted.nodes) + Array(removedNodes)).flatMap { id, path in Self.scriptPaths(ofRequestAt: path, phases: tracked[id]) }
-        let items = Array(lifted.nodes.values) + Array(lifted.environments.values) + Array(removedNodes.values) + removedEnvironments
-        return (items + scripts).map { $0.lowercased() }
+        let scripts = (Array(changed.nodes) + Array(removedNodes)).flatMap { id, path in Self.scriptPaths(ofRequestAt: path, phases: tracked[id]) }
+        let items = Array(changed.nodes.values) + Array(changed.environments.values) + Array(removedNodes.values) + removedEnvironments
+        return Set((items + scripts).map { $0.lowercased() })
     }
 
     // MARK: - Writing
@@ -222,6 +222,18 @@ struct ProjectWriter {
 
     // MARK: - Paths
 
+    /// What `entry` holds for `path` or the nearest folder around it that it holds one for.
+    private static func nearest(to path: String, in entry: (String) -> String?) -> String? {
+        var path = path
+        while !path.isEmpty {
+            if let found = entry(path) {
+                return found
+            }
+            path = parent(of: path)
+        }
+        return nil
+    }
+
     func createDirectory(_ relativePath: String) throws {
         try fileManager.createDirectory(at: url(relativePath), withIntermediateDirectories: true)
     }
@@ -251,10 +263,56 @@ struct PlannedFile {
     }
 }
 
-/// Where each tracked item is on disk at this point of a save, updated as items move.
+/// Where each tracked item is on disk at this point of a save, updated as items move. Each node is kept by its name in
+/// the folder that holds it, so what's in a folder that moves, or goes to the Trash, needs no update of its own.
 struct LivePaths {
-    var nodes: [RequestNodeID: String]
+    private struct Place {
+        /// `nil` in a directory that isn't a folder of the project's, such as `requests` or scratch, which `name` then
+        /// starts with.
+        let folderID: RequestNodeID?
+        let name: String
+    }
+
+    private var places: [RequestNodeID: Place] = [:]
     var environments: [EnvironmentID: String]
     /// The phases whose script file sits beside each request's JSON, which move and go to the Trash with it.
-    var scripts: [RequestNodeID: Set<ScriptPhase>] = [:]
+    var scripts: [RequestNodeID: Set<ScriptPhase>]
+
+    init(nodes: [RequestNodeID: String], environments: [EnvironmentID: String], scripts: [RequestNodeID: Set<ScriptPhase>]) {
+        self.environments = environments
+        self.scripts = scripts
+        let idsByPath = Dictionary(nodes.map { ($0.value, $0.key) }, uniquingKeysWith: { first, _ in first })
+        for (id, path) in nodes {
+            place(id, at: path, in: idsByPath[ProjectWriter.parent(of: path)])
+        }
+    }
+
+    /// `nil` once the node, or a folder it's in, is gone.
+    func path(of id: RequestNodeID) -> String? {
+        guard var place = places[id] else {
+            return nil
+        }
+        var path = place.name
+        while let folderID = place.folderID {
+            guard let folder = places[folderID] else {
+                return nil
+            }
+            path = ProjectLayout.join(folder.name, path)
+            place = folder
+        }
+        return path
+    }
+
+    func folderID(of id: RequestNodeID) -> RequestNodeID? {
+        places[id]?.folderID
+    }
+
+    /// Notes that a node is at `path` now, in the folder `folderID` if that's one of the project's.
+    mutating func place(_ id: RequestNodeID, at path: String, in folderID: RequestNodeID?) {
+        places[id] = Place(folderID: folderID, name: folderID == nil ? path : ProjectWriter.name(of: path))
+    }
+
+    mutating func remove(_ id: RequestNodeID) {
+        places[id] = nil
+    }
 }
