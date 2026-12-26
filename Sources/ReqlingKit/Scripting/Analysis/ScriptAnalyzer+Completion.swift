@@ -198,8 +198,7 @@ extension ScriptAnalyzer {
             if isPlainName(step) {
                 text += text.isEmpty ? step : ".\(step)"
             } else {
-                let escaped = step.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
-                text += "[\"\(escaped)\"]"
+                text += "[\"\(BodyTreePathComponent.escaped(step))\"]"
             }
         }
         return text

@@ -117,12 +117,13 @@ public struct XMLStructureIndex: Sendable {
         return output
     }
 
+    /// Literally, as a delimiter with a combining mark after it is still one.
     private static func escape(_ text: String, quotes: Bool) -> String {
-        var escaped = text.replacingOccurrences(of: "&", with: "&amp;")
-            .replacingOccurrences(of: "<", with: "&lt;")
-            .replacingOccurrences(of: ">", with: "&gt;")
+        var escaped = text.replacingOccurrences(of: "&", with: "&amp;", options: .literal)
+            .replacingOccurrences(of: "<", with: "&lt;", options: .literal)
+            .replacingOccurrences(of: ">", with: "&gt;", options: .literal)
         if quotes {
-            escaped = escaped.replacingOccurrences(of: "\"", with: "&quot;")
+            escaped = escaped.replacingOccurrences(of: "\"", with: "&quot;", options: .literal)
         }
         return escaped
     }

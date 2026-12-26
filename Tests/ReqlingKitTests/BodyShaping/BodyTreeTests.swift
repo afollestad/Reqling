@@ -65,6 +65,13 @@ final class BodyTreeTests: XCTestCase {
         XCTAssertEqual(BodyTreePathComponent.xmlPath(xml), "/stations/station[3]/@id")
     }
 
+    func testCopiedTextEscapesADelimiterBeforeACombiningMark() throws {
+        XCTAssertTrue(BodyTreePathComponent.jsonPath([.key("a\"\u{301}b")]).unicodeScalars.elementsEqual("$[\"a\\\"\u{301}b\"]".unicodeScalars))
+        let source = "<a b=\"&quot;\u{301}\">&lt;\u{301}</a>"
+        let xml = try XMLStructureIndex.build(Data(source.utf8))
+        XCTAssertTrue(xml.xmlText(of: xml.roots[0]).unicodeScalars.elementsEqual(source.unicodeScalars), xml.xmlText(of: xml.roots[0]))
+    }
+
     func testFindsKeysAndValuesWithTheirPaths() throws {
         let index = try json(#"{"name": "Ada", "tags": ["x", "NAMED"], "nested": {"label": "café name"}}"#)
         let result = try BodyStructure.json(index).find("name")

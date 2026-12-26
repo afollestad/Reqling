@@ -68,8 +68,7 @@ public enum BodyTreePathComponent: Hashable, Sendable {
             case .key(let key) where isIdentifier(key):
                 path += ".\(key)"
             case .key(let key):
-                let escaped = key.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
-                path += "[\"\(escaped)\"]"
+                path += "[\"\(escaped(key))\"]"
             case .index(let index):
                 path += "[\(index)]"
             case .xml(let name, _, _):
@@ -89,6 +88,11 @@ public enum BodyTreePathComponent: Hashable, Sendable {
                 path += "[\(index + 1)]"
             }
         }
+    }
+
+    /// `key` for between double quotes. Literally, as a quote with a combining mark after it still ends the string.
+    static func escaped(_ key: String) -> String {
+        key.replacingOccurrences(of: "\\", with: "\\\\", options: .literal).replacingOccurrences(of: "\"", with: "\\\"", options: .literal)
     }
 
     private static func isIdentifier(_ key: String) -> Bool {
