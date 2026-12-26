@@ -37,6 +37,14 @@ final class BodyTreeTests: XCTestCase {
         XCTAssertEqual(index.string(item.valueRange, limit: 6), "tab\t…")
     }
 
+    func testStringsKeepAByteOrderMark() throws {
+        for source in ["\u{FEFF}a", "\\n\u{FEFF}a"] {
+            let index = try json("[\"\(source)\"]")
+            let item = try XCTUnwrap(index.children(of: 0).first)
+            XCTAssertEqual(index.string(item.valueRange).unicodeScalars.suffix(2).map(\.value), [0xFEFF, 0x61], source)
+        }
+    }
+
     func testACutNeverSplitsACharacter() throws {
         let strings = [
             "東京都": "東京都", "🙂🙂🙂": "🙂🙂🙂", #"\né\""#: "\né\"",

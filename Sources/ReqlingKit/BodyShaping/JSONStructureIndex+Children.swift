@@ -186,14 +186,14 @@ enum JSONStrings {
             end -= 1
         }
         guard (start..<end).contains(where: { bytes[$0] == UInt8(ascii: "\\") }) else {
-            return String(bytes: UnsafeBufferPointer(rebasing: bytes[start..<end]), encoding: .utf8) ?? "\u{FFFD}"
+            return text(bytes[start..<end])
         }
         var scalars = String.UnicodeScalarView()
         var utf8: [UInt8] = []
         var index = start
         func flush() {
             if !utf8.isEmpty {
-                scalars.append(contentsOf: (String(bytes: utf8, encoding: .utf8) ?? "\u{FFFD}").unicodeScalars)
+                scalars.append(contentsOf: text(utf8).unicodeScalars)
                 utf8.removeAll(keepingCapacity: true)
             }
         }
@@ -221,6 +221,12 @@ enum JSONStrings {
         }
         flush()
         return String(scalars)
+    }
+
+    private static func text(_ bytes: some Collection<UInt8>) -> String {
+        // `String(bytes:encoding:)` drops a byte order mark, which inside a string is a character like any other.
+        // swiftlint:disable:next optional_data_string_conversion
+        String(decoding: bytes, as: UTF8.self)
     }
 
     /// The scalar a `\uXXXX` escape whose digits start at `index` names, joining a surrogate pair; moves `index` past
