@@ -130,6 +130,29 @@ struct OpenAPIResolver {
     /// The node a reference leads to, through any chain of references; the node itself when it isn't one. Fails with
     /// why: a document that didn't load, a pointer to nothing, an anchor, or a cycle.
     func resolve(_ node: OpenAPINode) -> Result<OpenAPINode, OpenAPIReferenceFailure> {
+        resolve(node) { _ in }
+    }
+
+    /// The schema `node` leads to, then, where `siblingsCombine`, the keywords beside each reference on the way, the
+    /// nearest to that schema first.
+    func resolveSchema(_ node: OpenAPINode, siblingsCombine: Bool) -> Result<[OpenAPINode], OpenAPIReferenceFailure> {
+        var siblings: [OpenAPINode] = []
+        return resolve(node) { reference in
+            if siblingsCombine, let own = self.siblings(of: reference) {
+                siblings.insert(own, at: 0)
+            }
+        }
+        .map { [$0] + siblings }
+    }
+
+    /// The keywords beside a schema's reference, but for those that only describe it; `nil` when there are none.
+    func siblings(of reference: OpenAPINode) -> OpenAPINode? {
+        let members = reference.value.members?.filter { !["$ref", "description", "summary"].contains($0.key) } ?? []
+        return members.isEmpty ? nil : OpenAPINode(value: .object(members), document: reference.document)
+    }
+
+    /// `resolve(_:)`, telling `passing` each reference it follows.
+    private func resolve(_ node: OpenAPINode, passing: (OpenAPINode) -> Void) -> Result<OpenAPINode, OpenAPIReferenceFailure> {
         var current = node
         var seen: Set<String> = []
         for _ in 0..<Self.maximumHops {
@@ -141,6 +164,7 @@ struct OpenAPIResolver {
             }
             switch target(of: reference, from: current.document) {
             case .success(let target):
+                passing(current)
                 current = target
             case .failure(let failure):
                 return .failure(failure)

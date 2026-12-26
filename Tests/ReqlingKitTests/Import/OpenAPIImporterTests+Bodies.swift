@@ -76,6 +76,64 @@ extension OpenAPIImporterTests {
         XCTAssertEqual(fields, ["kind text true", "photo file false", "size text false", "name text true"], "The first part's photo counts")
     }
 
+    private func formFields(_ document: String) async throws -> [String] {
+        try spec(try await plan(document), "Body").body.formData.map { "\($0.key) \($0.kind) \($0.isEnabled)" }
+    }
+
+    /// Directly, and beside a reference on the way.
+    func testAFormReadsWhatIsBesideItsReferenceWhereThatCombines() async throws {
+        let document = Self.body("multipart/form-data", schema: """
+        $ref: '#/components/schemas/Named'
+        required: [photo]
+        properties: {photo: {type: string, format: binary}}
+        """, schemas: """
+        Named:
+          $ref: '#/components/schemas/Base'
+          required: [name]
+          properties: {name: {type: string}}
+        Base: {type: object, properties: {size: {type: integer}}}
+        """)
+        let combined = try await formFields(document)
+        XCTAssertEqual(combined, ["size text false", "name text true", "photo file true"])
+        let older = try await formFields(document.replacingOccurrences(of: "openapi: 3.1.0", with: "openapi: 3.0.3"))
+        XCTAssertEqual(older, ["size text true"], "3.0 ignores what's beside a reference")
+    }
+
+    func testWhatIsBesideAReferenceInAnotherFileIsReadThere() async throws {
+        let directory = try TemporaryDirectory()
+        defer { directory.remove() }
+        let root = directory.file("openapi.yaml")
+        try Data(Self.body("multipart/form-data", schema: "$ref: 'pets.yaml#/Named'").utf8).write(to: root)
+        try Data("""
+        Named: {$ref: '#/Base', allOf: [{$ref: '#/Photo'}]}
+        Base: {type: object, properties: {name: {type: string}}}
+        Photo: {type: object, properties: {photo: {type: string, format: binary}}}
+        """.utf8).write(to: directory.file("pets.yaml"))
+
+        let plan = OpenAPIImporter.plan(try await OpenAPILoaderTests.load(root))
+
+        XCTAssertEqual(try spec(plan, "Body").body.formData.map { "\($0.key) \($0.kind)" }, ["name text", "photo file"])
+    }
+
+    /// `Pet` is already part of `Dog`.
+    func testAFormReadsWhatIsBesideASecondReferenceToASchema() async throws {
+        let document = Self.body("multipart/form-data", schema: """
+        allOf:
+          - $ref: '#/components/schemas/Dog'
+          - $ref: '#/components/schemas/Pet'
+            required: [bark, photo]
+            allOf: [{properties: {photo: {type: string, format: binary}}}]
+        """, schemas: """
+        Pet: {type: object, required: [name], properties: {name: {type: string}}}
+        Dog: {allOf: [{$ref: '#/components/schemas/Pet'}], properties: {bark: {type: string}}}
+        """)
+
+        let combined = try await formFields(document)
+        XCTAssertEqual(combined, ["name text true", "bark text true", "photo file true"])
+        let older = try await formFields(document.replacingOccurrences(of: "openapi: 3.1.0", with: "openapi: 3.0.3"))
+        XCTAssertEqual(older, ["name text true", "bark text false"])
+    }
+
     func testAnIntegersExampleIsOnePastItsExclusiveMinimum() async throws {
         let plan = try await plan(Self.body(schema: """
         type: object
