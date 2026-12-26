@@ -321,34 +321,32 @@ private struct Scanner {
         if bytes[index] == UInt8(ascii: "-") {
             index += 1
         }
-        guard index < bytes.count else {
-            throw .endOfInput(syntax("Expected a digit."))
-        }
-        guard Self.isDigit(bytes[index]) else {
-            throw failure("Expected a digit.")
-        }
-        if bytes[index] == UInt8(ascii: "0") {
+        if index < bytes.count, bytes[index] == UInt8(ascii: "0") {
             index += 1
         } else {
-            skipDigits()
+            try digits(orFail: "Expected a digit.")
         }
         if index < bytes.count, bytes[index] == UInt8(ascii: ".") {
             index += 1
-            guard index < bytes.count, Self.isDigit(bytes[index]) else {
-                throw failure("Expected a digit after the decimal point.")
-            }
-            skipDigits()
+            try digits(orFail: "Expected a digit after the decimal point.")
         }
         if index < bytes.count, bytes[index] == UInt8(ascii: "e") || bytes[index] == UInt8(ascii: "E") {
             index += 1
             if index < bytes.count, bytes[index] == UInt8(ascii: "+") || bytes[index] == UInt8(ascii: "-") {
                 index += 1
             }
-            guard index < bytes.count, Self.isDigit(bytes[index]) else {
-                throw failure("Expected a digit in the exponent.")
-            }
-            skipDigits()
+            try digits(orFail: "Expected a digit in the exponent.")
         }
+    }
+
+    private mutating func digits(orFail message: String) throws(ScanFailure) {
+        guard index < bytes.count else {
+            throw .endOfInput(syntax(message))
+        }
+        guard Self.isDigit(bytes[index]) else {
+            throw failure(message)
+        }
+        skipDigits()
     }
 
     private mutating func skipDigits() {

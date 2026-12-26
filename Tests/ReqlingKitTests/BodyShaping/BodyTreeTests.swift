@@ -185,6 +185,11 @@ final class BodyTreeTests: XCTestCase {
         XCTAssertEqual(betweenValues.children(of: 0).map(\.childCount), [1, 1, 0])
         let numberAtCut = try JSONStructureIndex.build(Data("[1, 2, 12".utf8), allowsTruncation: true)
         XCTAssertEqual(numberAtCut.children(of: 0).map { numberAtCut.text($0.valueRange) }, ["1", "2"], "12 may be 1234 cut short")
+        for number in ["-", "1.", "1e", "1E+"] {
+            let cutInside = try JSONStructureIndex.build(Data("[1, \(number)".utf8), allowsTruncation: true)
+            XCTAssertEqual(cutInside.children(of: 0).count, 1, number)
+            XCTAssertThrowsError(try JSONStructureIndex.build(Data("[1, \(number)]".utf8), allowsTruncation: true), "\(number) isn't a number")
+        }
         XCTAssertThrowsError(try JSONStructureIndex.build(Data("tru".utf8), allowsTruncation: true), "nothing complete to keep")
         XCTAssertThrowsError(try JSONStructureIndex.build(Data("[1, }".utf8), allowsTruncation: true), "a real syntax error still fails")
     }
