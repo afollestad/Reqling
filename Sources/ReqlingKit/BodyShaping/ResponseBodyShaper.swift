@@ -195,7 +195,7 @@ public enum ResponseBodyShaper {
         }
     }
 
-    private static func startsLikeJSON(_ body: Data) -> Bool {
+    static func startsLikeJSON(_ body: Data) -> Bool {
         var bytes = body.prefix(4096).makeIterator()
         var first = bytes.next()
         if first == 0xEF {

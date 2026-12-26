@@ -57,6 +57,36 @@ final class RunComparisonTests: XCTestCase {
         XCTAssertThrowsError(try result.get()) { XCTAssertTrue($0 is CancellationError) }
     }
 
+    /// An agent can send a body with a variable left unresolved.
+    func testASentBodyKeepsItsTemplatesWhole() throws {
+        func sending(_ body: String) -> RequestExchange {
+            var exchange = exchange(body: "", headers: [("Content-Type", "text/plain")])
+            exchange.request?.bodyPreview = body
+            return exchange
+        }
+
+        let comparison = try RunComparer.compare(sending(#"{"id":{{userId}}}"#), sending(#"{"id": 7}"#))
+
+        guard case .diff(let request) = comparison.sections[2].content else {
+            return XCTFail("A request diffs as text")
+        }
+        let lines = String(bytes: request.text.bytes, encoding: .utf8)?.components(separatedBy: "\n")
+        XCTAssertEqual(lines?.suffix(4), ["{", "  \"id\": {{userId}}", "  \"id\": 7", "}"])
+        let plain = try RunComparer.compare(sending("{{greeting}} {{name}}"), sending("{{greeting}}  {{name}}"))
+        XCTAssertTrue(plain.sections[2].hasChanges, "A template's brace isn't JSON's")
+
+        func connection(sending text: String) -> RequestExchange {
+            var exchange = exchange(body: "", headers: [])
+            let message = WebSocketMessageRecord(direction: .sent, format: .text, text: text)
+            exchange.outcome = .webSocket(WebSocketRecord(url: "wss://x", entries: [
+                WebSocketEntry(sequence: 0, offset: 0, kind: .message(message))
+            ]))
+            return exchange
+        }
+        let messages = try RunComparer.compare(connection(sending: #"{"id":{{userId}}7}"#), connection(sending: #"{"id": {{userId}}7}"#))
+        XCTAssertFalse(messages.sections[0].hasChanges)
+    }
+
     /// A stream compares as its events, one heading per event with its JSON re-indented, and the notes between.
     func testEventStreamsCompareTheirEvents() throws {
         func stream(_ data: String) -> RequestExchange {

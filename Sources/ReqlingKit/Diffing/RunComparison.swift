@@ -1,4 +1,5 @@
 import Foundation
+import ReqlingTemplating
 
 /// How two runs of one request differ, section by section: for HTTP, the response body (an event stream's events),
 /// the response headers, and the request sent; for gRPC, the messages, the metadata and status, and the call sent.
@@ -150,17 +151,32 @@ private struct Facets {
     }
 
     /// `text` re-indented when it's JSON, and not just text that starts like it, whose spacing is a difference to show.
-    /// A masked secret may stand for any value, or the start of a number, which can't be a 0.
-    private static func pretty(_ text: String, isDeclaredJSON: Bool = false) -> String {
-        guard isDeclaredJSON || isJSON(Data(text.replacingOccurrences(of: TemplateResolver.mask, with: "1", options: .literal).utf8)) else {
+    /// A masked secret may stand for any value, or the start of a number, which can't be a 0. So may an unresolved
+    /// `{{name}}` in what a request sent, for which `keepingTemplates` is.
+    private static func pretty(_ text: String, isDeclaredJSON: Bool = false, keepingTemplates: Bool = false) -> String {
+        let json = (keepingTemplates ? withoutTemplates(text) : text)
+            .replacingOccurrences(of: TemplateResolver.mask, with: "1", options: .literal)
+        guard isDeclaredJSON || isJSON(Data(json.utf8)) else {
             return text
         }
-        return JSONFormatter.pretty(text) ?? text
+        return JSONFormatter.pretty(text, keepingTemplates: keepingTemplates) ?? text
     }
 
-    /// Cut short included, as the run history leaves a long one.
+    private static func withoutTemplates(_ text: String) -> String {
+        var json = ""
+        var reached = text.startIndex
+        for token in TemplateParser.tokens(in: text) {
+            json += text[reached..<token.range.lowerBound] + "1"
+            reached = token.range.upperBound
+        }
+        return json + text[reached...]
+    }
+
+    /// Cut short included, as the run history leaves a long one. An object or array, since `JSONFormatter` would take a
+    /// template's own brace for one.
     private static func isJSON(_ text: Data) -> Bool {
-        (try? JSONStructureIndex.build(text, allowsSequence: true, allowsTruncation: true)) != nil
+        ResponseBodyShaper.startsLikeJSON(text)
+            && (try? JSONStructureIndex.build(text, allowsSequence: true, allowsTruncation: true)) != nil
     }
 
     /// Sorted by name, so two servers' orderings don't read as changes.
@@ -178,7 +194,8 @@ private struct Facets {
         }
         if let body = request.bodyPreview, !body.isEmpty {
             let contentType = request.headers.first { $0.key.caseInsensitiveCompare("Content-Type") == .orderedSame }?.value
-            lines += ["", pretty(body, isDeclaredJSON: ContentTypeLanguage.language(forContentType: contentType) == .json)]
+            let isJSON = ContentTypeLanguage.language(forContentType: contentType) == .json
+            lines += ["", pretty(body, isDeclaredJSON: isJSON, keepingTemplates: true)]
         }
         return lines.joined(separator: "\n")
     }
@@ -214,7 +231,7 @@ private struct Facets {
             case .message(let message):
                 let direction = message.direction == .sent ? "→ Sent" : "← Received"
                 let format = message.isBase64 ? " (base64)" : ""
-                let text = message.isBase64 ? message.text : pretty(message.text)
+                let text = message.isBase64 ? message.text : pretty(message.text, keepingTemplates: message.direction == .sent)
                 return "\(direction) #\(entry.sequence + 1)\(format)\n\(text)"
             case .control(let direction, let text):
                 return "\(direction == .sent ? "→" : "←") \(text)"
