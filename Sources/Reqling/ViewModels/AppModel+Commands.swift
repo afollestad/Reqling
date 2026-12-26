@@ -3,6 +3,13 @@ import ReqlingKit
 
 /// Project and item commands. Every edit goes through `ProjectLibrary.mutate`, so it is saved before it is shown.
 extension AppModel {
+    /// Opens `sheet`, unless one is up: the menu bar stays live under a sheet, and replacing one drops what it holds.
+    func present(_ sheet: AppSheet) {
+        if self.sheet == nil {
+            self.sheet = sheet
+        }
+    }
+
     // MARK: - Projects
 
     func createProject(named name: String, in directory: URL? = nil) {
@@ -70,7 +77,7 @@ extension AppModel {
     /// Starts renamed in the sidebar, as a new folder does, so naming it is the next thing typed.
     func newRequest(in project: ProjectID? = nil) {
         guard let project = project ?? activeProjectID else {
-            sheet = .newProject
+            present(.newProject)
             return
         }
         let request = RequestItem(name: "New Request", kind: .http(HTTPRequestSpec()))
@@ -118,7 +125,7 @@ extension AppModel {
     /// Starts renamed in the sidebar, as Finder's New Folder does.
     func newFolder(in project: ProjectID? = nil) {
         guard let project = project ?? activeProjectID else {
-            sheet = .newProject
+            present(.newProject)
             return
         }
         let folder = RequestFolder(name: "New Folder")

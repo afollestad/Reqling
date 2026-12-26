@@ -22,12 +22,14 @@ struct ReqlingCommands: Commands {
                 .keyboardShortcut("n", modifiers: .command)
             Button("New Folder") { model.newFolder() }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
-            Button("New Project…") { model.sheet = .newProject }
+            Button("New Project…") { model.present(.newProject) }
                 .keyboardShortcut("n", modifiers: [.command, .option])
+                .disabled(model.sheet != nil)
             Button("Add Project Folder…") { model.openProjectFolder() }
                 .keyboardShortcut("o", modifiers: .command)
-            Button("Import…") { model.sheet = .importProject }
+            Button("Import…") { model.present(.importProject) }
                 .keyboardShortcut("i", modifiers: [.command, .shift])
+                .disabled(model.sheet != nil)
         }
         CommandGroup(after: .pasteboard) {
             Divider()
@@ -65,7 +67,7 @@ struct ReqlingCommands: Commands {
             let batchTarget = model.batchTarget(for: model.selection)
             Button(model.batchRunTitle(for: batchTarget)) { model.openBatchRun(batchTarget) }
                 .keyboardShortcut(.return, modifiers: [.command, .shift])
-                .disabled(!model.canRunBatch(batchTarget))
+                .disabled(!model.canRunBatch(batchTarget) || model.sheet != nil)
             Button("Stop Run") { model.stopBatchRun() }
                 .keyboardShortcut(".", modifiers: [.command, .shift])
                 .disabled(!model.batches.isRunning)
@@ -84,11 +86,11 @@ struct ReqlingCommands: Commands {
             Divider()
             Button("Environments…") {
                 if let project = model.activeProjectID {
-                    model.sheet = .environments(project)
+                    model.present(.environments(project))
                 }
             }
             .keyboardShortcut("e", modifiers: .command)
-            .disabled(model.activeProjectID == nil)
+            .disabled(model.activeProjectID == nil || model.sheet != nil)
         }
     }
 

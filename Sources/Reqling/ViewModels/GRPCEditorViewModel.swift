@@ -258,7 +258,7 @@ final class GRPCEditorViewModel {
     /// Opens the project's settings, where its proto roots, files, and descriptor sets are configured.
     func configureProtos() {
         app.flushPendingEdits()
-        app.sheet = .projectSettings(projectID)
+        app.present(.projectSettings(projectID))
     }
 
     private func example(for method: GRPCMethodDescriptor) -> String {

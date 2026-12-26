@@ -153,7 +153,7 @@ final class SheetModelTests: XCTestCase {
         defer { relaunched.tearDown() }
         keychain.isLocked = false
 
-        relaunched.model.sheet = .environments(project)
+        relaunched.model.present(.environments(project))
         let editor = EnvironmentEditorModel(projectID: project, app: relaunched.model)
 
         XCTAssertEqual(editor.globalEnvironment.variables.map(\.value), ["global"])

@@ -60,7 +60,7 @@ extension AppModel {
         guard let scope, canRunBatch(scope) else {
             return
         }
-        sheet = .batchRun(scope)
+        present(.batchRun(scope))
     }
 
     /// The sheet's settings for `scope`: the last ones it ran with, its environment dropped once that's gone.

@@ -24,8 +24,8 @@ struct ProjectDetailView: View {
                     HStack {
                         Button("New Request") { model.newRequest(in: project.id) }
                             .buttonStyle(.borderedProminent)
-                        Button("Environments…") { model.sheet = .environments(project.id) }
-                        Button("Project Settings…") { model.sheet = .projectSettings(project.id) }
+                        Button("Environments…") { model.present(.environments(project.id)) }
+                        Button("Project Settings…") { model.present(.projectSettings(project.id)) }
                         ProjectShareButton(projectID: project.id, origin: .details(project.id), model: model)
                             .background(ShareAnchor(origin: .details(project.id), anchors: model.shareAnchors))
                         Button("Run Project…") { model.openBatchRun(BatchRunScope(projectID: project.id, folderID: nil)) }

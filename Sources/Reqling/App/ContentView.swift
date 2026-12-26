@@ -179,7 +179,7 @@ private struct DetailView: View {
                 Text("Choose a request in the sidebar, or create one.")
             } actions: {
                 if model.library.projects.isEmpty {
-                    Button("New Project…") { model.sheet = .newProject }
+                    Button("New Project…") { model.present(.newProject) }
                         .buttonStyle(.borderedProminent)
                 } else {
                     Button("New Request") { model.newRequest() }
@@ -277,7 +277,7 @@ private struct EnvironmentPicker: View {
             }
             .pickerStyle(.inline)
             Divider()
-            Button("Edit Environments…") { model.sheet = .environments(document.id) }
+            Button("Edit Environments…") { model.present(.environments(document.id)) }
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: "square.stack.3d.up")

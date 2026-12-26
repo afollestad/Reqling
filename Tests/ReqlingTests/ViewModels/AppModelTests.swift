@@ -309,6 +309,19 @@ final class AppModelTests: XCTestCase {
         XCTAssertNil(model.alert, "cancelling the quit keeps the draft rather than discarding it")
     }
 
+    func testACommandNeverReplacesAnOpenSheet() throws {
+        model.newRequest()
+        XCTAssertEqual(model.sheet, .newProject, "With no project, a request starts with one")
+        model.sheet = nil
+        let project = try batchFixture().project
+        model.present(.environments(project))
+
+        model.present(.importProject)
+        model.openBatchRun(BatchRunScope(projectID: project, folderID: nil))
+
+        XCTAssertEqual(model.sheet, .environments(project))
+    }
+
     func testAnExternalDeleteMovesTheSelectionToTheProject() throws {
         let project = try makeProject()
         model.newRequest()

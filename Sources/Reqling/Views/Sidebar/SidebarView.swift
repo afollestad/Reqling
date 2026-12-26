@@ -160,9 +160,9 @@ private struct SidebarAddProjectMenu: View {
 
     var body: some View {
         Menu {
-            Button("New Project…") { model.sheet = .newProject }
+            Button("New Project…") { model.present(.newProject) }
             Button("Add Project Folder…") { model.openProjectFolder() }
-            Button("Import…") { model.sheet = .importProject }
+            Button("Import…") { model.present(.importProject) }
         } label: {
             Label("Add a Project", systemImage: "plus")
         }
@@ -181,10 +181,10 @@ private struct SidebarEmptyState: View {
             title: "No Projects",
             message: "A project holds your requests and their environments."
         ) {
-            Button("New Project…") { model.sheet = .newProject }
+            Button("New Project…") { model.present(.newProject) }
                 .buttonStyle(.borderedProminent)
             Button("Add Project Folder…") { model.openProjectFolder() }
-            Button("Import…") { model.sheet = .importProject }
+            Button("Import…") { model.present(.importProject) }
         }
     }
 }

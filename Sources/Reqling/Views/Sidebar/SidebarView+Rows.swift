@@ -111,8 +111,8 @@ private struct SidebarProjectMenu: View {
             Button("Run Project…") { model.openBatchRun(BatchRunScope(projectID: project.id, folderID: nil)) }
                 .disabled(!model.canRunBatch(BatchRunScope(projectID: project.id, folderID: nil)))
             Divider()
-            Button("Environments…") { model.sheet = .environments(project.id) }
-            Button("Project Settings…") { model.sheet = .projectSettings(project.id) }
+            Button("Environments…") { model.present(.environments(project.id)) }
+            Button("Project Settings…") { model.present(.projectSettings(project.id)) }
             ProjectShareButton(projectID: project.id, origin: .sidebar(project.id), model: model)
             Button("Rename") { model.beginRename(.project(project.id)) }
                 .disabled(!model.canRename(.project(project.id)))

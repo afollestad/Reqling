@@ -66,6 +66,7 @@ final class AppModel {
     /// The selection opening Settings cleared, so closing Settings returns to it. Choosing an item while Settings is up
     /// replaces it. Observed, since `activeProjectID` falls back to it.
     private(set) var selectionBeforeSettings: SidebarItem?
+    /// Opened through `present(_:)`.
     var sheet: AppSheet? {
         didSet {
             // Here rather than in the sheet's editor, which its view rebuilds on every library change, so the Keychain is

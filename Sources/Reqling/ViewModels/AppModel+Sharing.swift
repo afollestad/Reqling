@@ -17,7 +17,7 @@ extension AppModel {
             if library.globalVariablesOffer(for: id).isEmpty {
                 presentShareSheet(for: id, from: origin)
             } else {
-                sheet = .shareProject(id, from: origin)
+                present(.shareProject(id, from: origin))
             }
         case .manage?:
             presentShareSheet(for: id, from: origin)
