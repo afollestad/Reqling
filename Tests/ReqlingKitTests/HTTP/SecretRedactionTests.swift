@@ -30,9 +30,10 @@ final class SecretRedactionTests: XCTestCase {
             "g": "xyz", "h": "•••mask"
         ]
         let redaction = redaction(secrets)
+        let coveringBase64 = SecretRedaction(secrets: Array(secrets.values), coveringBase64: true)
         let texts = [
             "Bearer TOK3N-VALUE and tok3n-value", "a short tok3n", "p%40ss%20word and p@ss+word", "ÜNÏCODE-KEY sent",
-            "\u{212A}elvin-key folds to kelvin-key", "dial API.INTERNAL:8443 then", "xy", "XYZ xyz Xy", "•••MASK", "nothing here",
+            "\u{212A}elvin-key folds with no k typed", "dial API.INTERNAL:8443 then", "xy", "XYZ xyz Xy", "•••MASK", "nothing here",
             "tok3n-Value tok3n-valuE", ""
         ]
 
@@ -41,8 +42,63 @@ final class SecretRedactionTests: XCTestCase {
                 $0.replacingOccurrences(of: $1, with: TemplateResolver.mask, options: .caseInsensitive)
             }
             XCTAssertEqual(redaction.apply(text), searched, text)
+            XCTAssertEqual(coveringBase64.apply(text), searched, text)
         }
         XCTAssertEqual(redaction.apply("Bearer TOK3N-VALUE"), "Bearer \(TemplateResolver.mask)")
+    }
+
+    /// Whatever it's joined with, and with no character left that holds a bit of it.
+    func testASecretInsideBase64TextIsMasked() throws {
+        let forms = [
+            ["+", "/", "="], ["+", "\\/", "="], ["-", "_", "="], ["%2B", "%2F", "%3D"], ["%2b", "%2f", "%3d"],
+            ["%2B", "/", "%3D"], ["%2b", "/", "%3d"], ["%2B", "\\/", "%3D"], ["%2b", "\\/", "%3d"], ["+", "%2F", "="], ["+", "%2f", "%3d"]
+        ]
+        for secret in ["key", "?secret", "s3cret?>~??", "pässword", "ünïcode", "élan"] {
+            let redaction = SecretRedaction(secrets: [secret], coveringBase64: true)
+            for encoding in [String.Encoding.utf8, .isoLatin1] {
+                let secretCount = try XCTUnwrap(secret.data(using: encoding)).count
+                for before in ["", "w", "uo", "user:"] {
+                    for after in ["", "1", "12", "123"] {
+                        let encoded = try XCTUnwrap((before + secret + after).data(using: encoding)).base64EncodedString()
+                        let kept = after.isEmpty ? 0 : encoded.count - ((before.count + secretCount) * 8 + 5) / 6
+                        for form in forms {
+                            let text = Self.replacing(["+", "/", "="], with: form, in: encoded)
+                            let parts = redaction.apply("\u{2026}Basic \(text)\"").components(separatedBy: TemplateResolver.mask)
+                            guard parts.count == 2 else {
+                                XCTFail(text)
+                                continue
+                            }
+                            let start = Self.replacing(form, with: ["+", "/", "="], in: parts[0]).dropFirst(7)
+                            let rest = Self.replacing(form, with: ["+", "/", "="], in: parts[1]).dropLast()
+                            XCTAssertTrue(encoded.hasPrefix(start) && start.count <= before.count * 8 / 6, "\(text): \(start)")
+                            XCTAssertTrue(encoded.hasSuffix(rest) && rest.count <= kept, "\(text): \(rest)")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private static func replacing(_ old: [String], with new: [String], in text: String) -> String {
+        zip(old, new).reduce(text) { $0.replacingOccurrences(of: $1.0, with: $1.1) }
+    }
+
+    func testSecretsJoinedInBase64AreEachMasked() {
+        let secrets = ["key", "s3cretpw!", "AKIA12345678", "wJalrXUtnFEMI", "abc123"]
+        let redaction = SecretRedaction(secrets: secrets, coveringBase64: true)
+        for first in secrets {
+            for second in secrets {
+                let text = Data((first + second).utf8).base64EncodedString()
+
+                XCTAssertEqual(redaction.apply(text).replacingOccurrences(of: TemplateResolver.mask, with: ""), "", first + second)
+            }
+        }
+    }
+
+    func testASecretInsideALongerOneLeavesNoneOfItInBase64() {
+        let redaction = SecretRedaction(secrets: ["key", "long-key-1"], coveringBase64: true)
+
+        XCTAssertEqual(redaction.apply(Data("long-key-1".utf8).base64EncodedString()), TemplateResolver.mask)
     }
 
     func testOnlyHostLikeSecretsMaskTheirHost() {

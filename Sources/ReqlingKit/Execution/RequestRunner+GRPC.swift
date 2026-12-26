@@ -423,9 +423,9 @@ extension RequestRunner {
     }
 
     /// Masks every secret value the project can resolve, in any environment and from Global, wherever it appears in
-    /// `text`, such as a response that echoes a token back. Every environment, not just the run's: a last response may
-    /// have come from any of them. Take it before a run starts, so a request deleted meanwhile cannot leave the output
-    /// unmasked.
+    /// `text`, such as a response that echoes a token back, in base64 or not. Every environment, not just the run's: a
+    /// last response may have come from any of them. Take it before a run starts, so a request deleted meanwhile cannot
+    /// leave the output unmasked.
     func maskingSecrets(in project: ProjectID, variableOverrides: [String: String] = [:]) -> @Sendable (String) -> String {
         // Before the values are read, so a secret the run is about to read again is masked as well.
         library.reloadSecretsIfUnread(for: project)
@@ -441,7 +441,7 @@ extension RequestRunner {
                 currentValues: currentValues,
                 overrides: variableOverrides
             )
-            return SecretRedaction(resolver: TemplateResolver(scope: scope, dynamic: dynamic))
+            return SecretRedaction(resolver: TemplateResolver(scope: scope, dynamic: dynamic), coveringBase64: true)
         }
         return { text in redactions.reduce(text) { $1.apply($0) } }
     }

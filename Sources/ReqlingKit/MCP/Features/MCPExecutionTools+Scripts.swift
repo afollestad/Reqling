@@ -186,7 +186,7 @@ extension MCPExecutionTools {
     @MainActor
     static func describeRecorded(_ exchange: RequestExchange, mask: @escaping (String) -> String, runner: RequestRunner) -> [String: Value] {
         if let secrets = runner.scriptSecrets.secrets(of: exchange.id) {
-            let redaction = SecretRedaction(secrets: secrets)
+            let redaction = SecretRedaction(secrets: secrets, coveringBase64: true)
             return describe(exchange, mask: { mask(redaction.apply($0)) })
         }
         var description = describe(exchange, mask: mask)

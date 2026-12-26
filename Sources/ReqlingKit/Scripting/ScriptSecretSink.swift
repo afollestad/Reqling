@@ -12,7 +12,7 @@ final class ScriptSecretSink {
     /// `mask` with the collected secrets masked first, since they are usually the longer values: a stored secret inside
     /// one, masked first, would leave the rest of it showing.
     func masking(_ mask: @escaping (String) -> String) -> (String) -> String {
-        let redaction = SecretRedaction(secrets: values)
+        let redaction = SecretRedaction(secrets: values, coveringBase64: true)
         return { mask(redaction.apply($0)) }
     }
 }

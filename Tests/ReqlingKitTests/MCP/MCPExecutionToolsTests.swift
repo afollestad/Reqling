@@ -64,6 +64,23 @@ final class MCPExecutionToolsTests: XCTestCase {
         XCTAssertEqual(result["response"]?["body"]?.stringValue?.contains("auth=Bearer ••••"), true, text)
     }
 
+    func testBasicCredentialsAreMaskedWhereTheServerEchoesThem() async throws {
+        let auth: Value = ["type": "basic", "username": "ann", "password": "{{token}}"]
+        let sent = try await execute(["overrides": ["auth": auth]])
+        let last = try await fixture.success("get_last_response", ["project": .string(project.description), "request": .string(request)])
+        let unsaved = try await fixture.success("execute_ad_hoc_request", [
+            "project": .string(project.description),
+            "http": ["url": "{{baseUrl}}/adhoc", "auth": auth]
+        ])
+
+        XCTAssertEqual(server.requests.last?.header("Authorization"), "Basic " + Data("ann:t0ken-secret".utf8).base64EncodedString())
+        for result in [sent, last, unsaved] {
+            let body = try XCTUnwrap(result["response"]?["body"]?.stringValue)
+            XCTAssertTrue(body.hasSuffix("auth=Basic YW5uO" + TemplateResolver.mask), body)
+            XCTAssertFalse(MCPJSON.text(.object(result)).contains("nQwa2VuLXNlY3Jld"), "The echoed header")
+        }
+    }
+
     /// The last response may come from any environment's run, so its echo is masked with every environment's secrets.
     func testALastResponseMasksAnotherEnvironmentsSecret() async throws {
         _ = try await fixture.success("create_variables", ["project": .string(project.description), "environment": "Staging", "variables": [

@@ -13,23 +13,28 @@ struct SecretRedaction: Sendable {
     let values: [String]
     /// The secrets as stored and as resolved, unencoded, for matching decoded URL components.
     let plainValues: [String]
+    /// Indexed after `values`; empty unless asked for.
+    private let base64Cores: [Base64Core]
     /// Where each ASCII value in `values` may start, by its first three characters lower-cased (`startKey`): `apply`
     /// scans a text once for them rather than searching it once per value, which thousands of values (a stream script
     /// that makes a new one secret on every event) would make slow.
     private let asciiStarts: [UInt64: [Int]]
+    /// The same for `base64Cores`, whose case counts.
+    private let coreStarts: [UInt64: [Int]]
     /// The values that aren't ASCII, which case folding can match in ways no ASCII scan sees: searched for in every text.
     private let otherValues: [Int]
 
-    init(resolver: TemplateResolver) {
+    init(resolver: TemplateResolver, coveringBase64: Bool = false) {
         let secrets = resolver.scope.entries.values.filter(\.isSecret).flatMap { entry in
             [entry.value, resolver.resolve(entry.value).value]
         }
-        self.init(secrets: secrets)
+        self.init(secrets: secrets, coveringBase64: coveringBase64)
     }
 
     /// Masks `secrets` as stored, with their encodings and hosts, as `init(resolver:)` masks a scope's: for values a
-    /// script made secret, which no scope entry may carry any more.
-    init(secrets: some Sequence<String>) {
+    /// script made secret, which no scope entry may carry any more. `coveringBase64` masks them inside base64 text too,
+    /// as a server echoes a Basic `Authorization` header, whatever they were joined with.
+    init(secrets: some Sequence<String>, coveringBase64: Bool = false) {
         var values: Set<String> = []
         var plainValues: Set<String> = []
         for value in Set(secrets) {
@@ -50,6 +55,11 @@ struct SecretRedaction: Sendable {
         self.plainValues = plainValues.filter { $0.count >= VariableLayers.minimumSecretLength }.sorted { $0.count > $1.count }
         var asciiStarts: [UInt64: [Int]] = [:]
         var otherValues: [Int] = []
+        base64Cores = coveringBase64 ? self.plainValues.flatMap(Base64Core.all(of:)) : []
+        coreStarts = Dictionary(grouping: base64Cores.indices) { [base64Cores] index in
+            let units = Array(base64Cores[index].text.utf16.prefix(3))
+            return Self.key(units[0], units[1], units[2])
+        }
         for (index, value) in sorted.enumerated() {
             let units = Array(value.utf16)
             if units.count >= 3, units.allSatisfy({ $0 < 0x80 }) {
@@ -114,31 +124,45 @@ struct SecretRedaction: Sendable {
         guard !values.isEmpty else {
             return text
         }
-        let indices = candidates(in: text) ?? Array(values.indices)
-        return indices.reduce(text) { text, index in
-            text.replacingOccurrences(of: values[index], with: TemplateResolver.mask, options: .caseInsensitive)
+        return candidates(in: text).reduce(text) { text, index in
+            guard index >= values.count else {
+                return text.replacingOccurrences(of: values[index], with: TemplateResolver.mask, options: .caseInsensitive)
+            }
+            return base64Cores[index - values.count].mask(in: text)
         }
     }
 
-    /// The indices into `values` of those that may occur in `text`, in `values`' order: every value that isn't ASCII,
-    /// and the ASCII ones starting somewhere in it. `nil` for text that isn't ASCII, where case folding can match an
-    /// ASCII value too (the Kelvin sign is a `k`), so only searching for each value settles it. Masking inserts no
-    /// ASCII, so it never makes an ASCII value appear that `text` lacked.
-    private func candidates(in text: String) -> [Int]? {
+    /// The indices into `values`, then `base64Cores`, of those that may occur in `text`, in order: every value that isn't
+    /// ASCII, the ASCII ones starting somewhere in it, and the cores that are in it. In text that isn't ASCII, case
+    /// folding can match an ASCII value too (the Kelvin sign is a `k`), so only searching for each settles it. Masking
+    /// inserts no ASCII, so it never makes an ASCII value appear that `text` lacked.
+    private func candidates(in text: String) -> [Int] {
         var found = Set(otherValues)
+        var isASCII = true
         // The two units before this one, so a body is read once and never copied.
         var first: UInt16 = 0
         var second: UInt16 = 0
         var read = 0
         for unit in text.utf16 {
-            guard unit < 0x80 else {
-                return nil
+            if unit >= 0x80 {
+                guard !base64Cores.isEmpty else {
+                    return Array(values.indices)
+                }
+                isASCII = false
             }
             if read >= 2, let indices = asciiStarts[Self.startKey(first, second, unit)] {
                 found.formUnion(indices)
             }
+            if read >= 2, let indices = coreStarts[Self.key(first, second, unit)] {
+                // Base64 text holds the start of nearly every core, so only whole ones count.
+                let rest = text.utf16.dropFirst(read - 2)
+                found.formUnion(indices.filter { rest.starts(with: base64Cores[$0].text.utf16) }.map { values.count + $0 })
+            }
             (first, second) = (second, unit)
             read += 1
+        }
+        if !isASCII {
+            found.formUnion(values.indices)
         }
         return found.sorted()
     }
@@ -149,6 +173,10 @@ struct SecretRedaction: Sendable {
             UInt64((65...90).contains(unit) ? unit + 32 : unit)
         }
         return lowered(first) << 32 | lowered(second) << 16 | lowered(third)
+    }
+
+    private static func key(_ first: UInt16, _ second: UInt16, _ third: UInt16) -> UInt64 {
+        UInt64(first) << 32 | UInt64(second) << 16 | UInt64(third)
     }
 
     /// The host of a URL (`https://api.internal/x`) or of a bare hostname (`api.internal:8443/v1`, `localhost`), and
@@ -166,5 +194,57 @@ struct SecretRedaction: Sendable {
             return nil
         }
         return host
+    }
+}
+
+/// The characters that base64 text holding a secret always has, when the secret starts at one of the three bytes that
+/// four characters stand for.
+private struct Base64Core: Sendable {
+    let text: String
+    /// Whether the character before, or after, also holds bits of the secret, beside bits of what it was joined with.
+    let sharesStart: Bool
+    let sharesEnd: Bool
+
+    /// What a text can hold for `+` and `/`: as JSON may escape them, plain, percent-encoded, and URL-safe. A query may
+    /// escape only the `+`, and a path only the `/`. The ones with a backslash come before those with a plain `/`, which
+    /// would match from a leading one and leave its backslash.
+    private static let alphabets = [
+        ("+", "\\/"), ("%2B", "\\/"), ("%2b", "\\/"), ("+", "/"), ("%2B", "/"), ("%2b", "/"),
+        ("+", "%2F"), ("+", "%2f"), ("%2B", "%2F"), ("%2b", "%2f"), ("-", "_")
+    ]
+
+    /// One for each byte `secret` can start at, in each alphabet. In Latin-1 as well as UTF-8, since `btoa` and some
+    /// servers' Basic credentials use it.
+    static func all(of secret: String) -> [Base64Core] {
+        let utf8 = Data(secret.utf8)
+        let latin1 = secret.data(using: .isoLatin1).flatMap { $0 == utf8 ? nil : $0 }
+        return ([utf8] + [latin1].compactMap(\.self)).flatMap { bytes in
+            (0..<3).flatMap { offset in
+                let encoded = (Data(count: offset) + bytes).base64EncodedString()
+                let end = offset + bytes.count
+                let core = String(encoded.prefix(end * 8 / 6).dropFirst((offset * 8 + 5) / 6))
+                return forms(of: core).map { Base64Core(text: $0, sharesStart: offset > 0, sharesEnd: end % 3 > 0) }
+            }
+        }
+    }
+
+    private static func forms(of core: String) -> [String] {
+        guard core.contains(where: { $0 == "+" || $0 == "/" }) else {
+            return [core]
+        }
+        return alphabets.reduce(into: []) { forms, alphabet in
+            let form = core.replacingOccurrences(of: "+", with: alphabet.0).replacingOccurrences(of: "/", with: alphabet.1)
+            if !forms.contains(form) {
+                forms.append(form)
+            }
+        }
+    }
+
+    func mask(in text: String) -> String {
+        let shared = #"(?:[A-Za-z0-9+_-]|\\?/|%2[BbFf])?"#
+        // The padding goes too, since it tells the secret's length.
+        let end = sharesEnd ? shared + "(?:=|%3[Dd]){0,2}" : ""
+        let pattern = (sharesStart ? shared : "") + NSRegularExpression.escapedPattern(for: self.text) + end
+        return text.replacingOccurrences(of: pattern, with: TemplateResolver.mask, options: .regularExpression)
     }
 }

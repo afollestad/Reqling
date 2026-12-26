@@ -44,6 +44,20 @@ extension MCPExecutionToolsTests {
         XCTAssertEqual(runs["runs"]?.arrayValue?.first?["outcome"], "failed", "A failed test fails the run")
     }
 
+    func testWhatAScriptMadeSecretIsMaskedInBase64() async throws {
+        try await setScripts(preRequest: """
+        rq.variables.set("sig", "s1gn-4ture", { secret: true })
+        rq.request.headers.upsert("Authorization", "Basic " + btoa("user:" + rq.variables.get("sig")))
+        """)
+
+        let result = try await execute()
+        let last = try await fixture.success("get_last_response", ["project": .string(project.description), "request": .string(request)])
+
+        for body in [result, last].map({ $0["response"]?["body"]?.stringValue ?? "" }) {
+            XCTAssertTrue(body.hasSuffix("auth=Basic dXNlcj" + TemplateResolver.mask), body)
+        }
+    }
+
     func testARunListsTheRequestsItsScriptsSentInItsConsoleMasked() async throws {
         try await setScripts(preRequest: """
         const res = await rq.sendRequest(rq.variables.replaceIn("{{baseUrl}}/side?key={{token}}"))
