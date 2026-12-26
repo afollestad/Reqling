@@ -35,6 +35,16 @@ extension SyntaxTokenizerTests {
         }
     }
 
+    func testReadsOnlySoFarPastTheRangeForAKeysEnd() {
+        func role(keyLength: Int) -> SyntaxRole? {
+            let json = Array(#"{"\#(String(repeating: "a", count: keyLength))": 1}"#.utf8)
+            return json.withUnsafeBufferPointer { JSONLexer.tokens(in: $0, range: 1..<10, from: .start) }.first?.role
+        }
+
+        XCTAssertEqual(role(keyLength: 60_000), .property)
+        XCTAssertEqual(role(keyLength: JSONLexer.lookahead + 10), .string)
+    }
+
     /// The regex rules JSON had: its keys and strings first, then the rest around them.
     private func regexTokens(_ json: String) throws -> [SyntaxToken] {
         func rules(_ patterns: [(String, SyntaxRole)]) throws -> [(regex: NSRegularExpression, role: SyntaxRole)] {

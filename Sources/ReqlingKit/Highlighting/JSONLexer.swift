@@ -27,8 +27,12 @@ public struct JSONLexState: Hashable, Sendable {
 /// Unlike the other languages' rules it has no size limit, and it can start anywhere given the state there, which is how
 /// the response viewer colors only the rows on screen, including chunks deep inside one enormous minified line.
 enum JSONLexer {
+    /// How far past its range lexing reads, so coloring one slice of an enormous string never costs the whole string. A
+    /// key that runs on further than this reads as a string.
+    static let lookahead = 64 * 1024
+
     /// The tokens in `range`, clipped to it, lexing from `state` at its start. Deciding whether a string is a key looks
-    /// past the range to the string's end and the `:` after it.
+    /// past the range to the string's end and the `:` after it, within `lookahead`.
     static func tokens(in bytes: UnsafeBufferPointer<UInt8>, range: Range<Int>, from state: JSONLexState) -> [ByteToken] {
         lex(bytes, range: range, from: state).tokens
     }
@@ -85,6 +89,7 @@ enum JSONLexer {
     ) -> JSONLexState {
         var index = range.lowerBound
         let end = range.upperBound
+        let bytes = UnsafeBufferPointer(rebasing: bytes.prefix(end + lookahead))
         if state.inString {
             let string = stringEnd(in: bytes, from: index, escaped: isEscaped(bytes, at: index))
             emit?(ByteToken(range: index..<min(string.end, end), role: state.isProperty ? .property : .string))
