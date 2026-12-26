@@ -61,10 +61,11 @@ enum GraphQLLexer {
         UInt16(scalar.value)
     }
 
-    static func tokens(in text: String) -> [GraphQLToken] {
+    /// Without `readsTemplates`, `{{` is two braces, as GraphQL has it.
+    static func tokens(in text: String, readsTemplates: Bool = true) -> [GraphQLToken] {
         let units = Array(text.utf16)
         var templates: [Int: Int] = [:]
-        for token in TemplateParser.tokens(in: text) {
+        for token in readsTemplates ? TemplateParser.tokens(in: text) : [] {
             templates[token.utf16Range.location] = token.utf16Range.length
         }
         var tokens: [GraphQLToken] = []

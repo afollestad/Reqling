@@ -123,6 +123,62 @@ final class GraphQLDocumentValidatorTests: XCTestCase {
         XCTAssertTrue(diagnostics.first?.message.contains("too deep") == true)
     }
 
+    /// GraphQLSwift's own errors would quote it, which takes longer the deeper it nests, up to forever.
+    func testALongValueOfTheWrongKindIsNamedNotQuoted() {
+        let nested = String(repeating: "[", count: 60) + String(repeating: "]", count: 60)
+        for (query, expected) in [
+            ("{ node(id: \(nested)) { id } }", "\"ID\", found a list."),
+            ("{ books(first: \(nested)) { id } }", "\"Int\", found a list."),
+            ("{ books(first: {a: \(nested)}) { id } }", "\"Int\", found an object."),
+            ("{ books(filter: \(nested)) { id } }", "\"BookFilter\", found a list."),
+            ("{ books(filter: {and: \(nested)}) { id } }", "\"BookFilter\", found a list."),
+            ("{ books(filter: {genre: \(nested)}) { id } }", "\"Genre\", found a list."),
+            ("{ books(filter: {genre: \"\"\"\(nested)\(nested)\"\"\"}) { id } }", "\"Genre\", found a string."),
+            ("{ books(filter: {genre: 1\(String(repeating: "0", count: 200))}) { id } }", "\"Genre\", found a number."),
+            ("query($first: Int = \(nested)) { books(first: $first) { id } }", "\"Int\", found a list.")
+        ] {
+            XCTAssertEqual(validator.diagnostics(for: query).map(\.message), ["Expected value of type \(expected)"], query)
+        }
+    }
+
+    func testAValueIsQuotedUpToFiveLevelsAnd200Bytes() {
+        func messages(genre: String) -> [String] {
+            validator.diagnostics(for: "{ books(filter: {genre: \(genre)}) { id } }").map(\.message)
+        }
+
+        let text = { (length: Int) in "\"" + String(repeating: "a", count: length - 2) + "\"" }
+        for (short, long) in [("[[[[[]]]]]", "[[[[[[]]]]]]"), (text(200), text(201))] {
+            XCTAssertEqual(messages(genre: short).map { $0.contains(short) }, [true])
+            XCTAssertEqual(messages(genre: long).map { $0.contains("found a ") }, [true])
+        }
+    }
+
+    func testALongValueOfTheRightKindIsCheckedLikeAnyOther() {
+        let filter = "{authorIDs: [\(String(repeating: "1 ", count: 200))], and: [{and: [{and: [{and: [{genre: FANTASY, titleContains: 1}]}]}]}]}"
+        let query = "{ books(filter: \(filter)) { id } }"
+
+        XCTAssertEqual(validator.diagnostics(for: query).map { marked($0, in: query) }, ["FANTASY", "1"])
+    }
+
+    func testALongValueItsPlaceTakesIsAllowed() async throws {
+        let sdl = "scalar JSON type Query { a(json: JSON, ids: [ID!]!, id: ID, text: String): Int }"
+        let custom = GraphQLDocumentValidator(typeSystem: try await GraphQLTypeSystem.loading(schemaFile: Data(sdl.utf8)).typeSystem)
+        let ids = "[" + String(repeating: "1 ", count: 200) + "]"
+        let text = "\"\(String(repeating: "x", count: 201))\""
+
+        for json in ["{k: \(text)}", "[[[[[[1]]]]]]", ids] {
+            XCTAssertEqual(custom.diagnostics(for: "{ a(json: \(json), ids: \(ids), id: \(text), text: \(text)) }"), [], json)
+        }
+        XCTAssertNil(custom.issue)
+    }
+
+    /// The template's quote closes the string before it is masked, not after.
+    func testATemplateCantHideNesting() {
+        let query = #"{ node(id: "{{a"b}}" "# + String(repeating: "[", count: 65) + #"") }"#
+
+        XCTAssertEqual(validator.diagnostics(for: query).map(\.severity), [.warning])
+    }
+
     func testDefaultsThatAreNotLiteralsStillLeaveTheRestChecked() {
         let query = GraphQLTypeSystem.NamedType(name: "Query", kind: .object, fields: [
             GraphQLTypeSystem.Field(

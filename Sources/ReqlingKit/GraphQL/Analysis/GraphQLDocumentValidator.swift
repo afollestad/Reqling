@@ -6,7 +6,7 @@ import Synchronization
 public struct GraphQLDiagnostic: Hashable, Sendable {
     public enum Severity: Hashable, Sendable {
         case error
-        /// Still runs: something deprecated, or an operation name the server would not find.
+        /// Something deprecated, an operation name the server would not find, or a document too deep to check.
         case warning
     }
 
@@ -28,9 +28,6 @@ public struct GraphQLDiagnostic: Hashable, Sendable {
 public final class GraphQLDocumentValidator: Sendable {
     /// Syntax checks for a request with no schema.
     public static let syntaxOnly = GraphQLDocumentValidator(typeSystem: nil)
-
-    /// GraphQLSwift's parser recurses; deeper nesting is refused rather than risking the stack.
-    static let depthLimit = 64
 
     private let typeSystem: GraphQLTypeSystem?
     private let state = Mutex<State>(State())
@@ -56,10 +53,14 @@ public final class GraphQLDocumentValidator: Sendable {
         guard !tokens.isEmpty else {
             return []
         }
-        if let tooDeep = depthDiagnostic(tokens) {
-            return [tooDeep]
+        if let tooDeep = GraphQLNesting.tooDeep(in: tokens) {
+            return [Self.depthDiagnostic(tooDeep)]
         }
         let mask = GraphQLTemplateMask(query, tokens: tokens, typeSystem: typeSystem ?? .empty)
+        // Again as GraphQLSwift reads it: a masked template can hold a quote, which lets out what a string held.
+        if let tooDeep = GraphQLNesting.tooDeep(in: GraphQLLexer.tokens(in: mask.text, readsTemplates: false)) {
+            return [Self.depthDiagnostic(tooDeep)]
+        }
         let problems = state.withLock { state in
             checker(&state).problems(in: mask.text)
         }
@@ -105,26 +106,12 @@ public final class GraphQLDocumentValidator: Sendable {
         return checker
     }
 
-    private func depthDiagnostic(_ tokens: [GraphQLToken]) -> GraphQLDiagnostic? {
-        var depth = 0
-        for token in tokens where token.kind == .punctuator {
-            switch token.text {
-            case "{", "(", "[":
-                depth += 1
-                if depth > Self.depthLimit {
-                    return GraphQLDiagnostic(
-                        severity: .warning,
-                        message: "This document nests deeper than \(Self.depthLimit) levels, too deep to check.",
-                        range: token.range
-                    )
-                }
-            case "}", ")", "]":
-                depth = max(0, depth - 1)
-            default:
-                break
-            }
-        }
-        return nil
+    private static func depthDiagnostic(_ token: GraphQLToken) -> GraphQLDiagnostic {
+        GraphQLDiagnostic(
+            severity: .warning,
+            message: "This document nests deeper than \(GraphQLNesting.depthLimit) levels, too deep to check.",
+            range: token.range
+        )
     }
 
     /// A document with several operations runs only the one its request names, so a missing or unknown name means the

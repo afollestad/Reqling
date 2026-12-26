@@ -54,7 +54,7 @@ public struct GraphQLDocumentChecker: Sendable {
             case .document(let parsed): ast = parsed
             case .problem(let problem): return [problem]
             }
-            let invalid = validate(schema: schema, ast: ast).map { Self.problem($0, kind: .invalid, in: document) }
+            let invalid = validate(schema: schema, ast: ast, rules: Self.rules).map { Self.problem($0, kind: .invalid, in: document) }
             let deprecated = validate(schema: schema, ast: ast, rules: [NoDeprecatedCustomRule])
                 .map { Self.problem($0, kind: .deprecated, in: document) }
             return invalid + deprecated
