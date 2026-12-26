@@ -22,10 +22,10 @@ public enum GraphQLEngine {
         var issues: [String] = []
         let schema: GraphQLSchema
         do {
-            schema = try buildSchema(source: sdl)
+            schema = try buildSchema(source: source(sdl))
         } catch {
             do {
-                schema = try buildSchema(source: sdl, assumeValid: true, assumeValidSDL: true)
+                schema = try buildSchema(source: source(sdl), assumeValid: true, assumeValidSDL: true)
                 issues.append("The schema has problems, so some checks may be off: \(describe(error, in: sdl))")
             } catch {
                 throw GraphQLEngineError("The schema could not be read: \(describe(error, in: sdl))")
@@ -47,6 +47,14 @@ public enum GraphQLEngine {
         } catch {
             throw GraphQLEngineError("The schema could not be introspected: \(error.localizedDescription)")
         }
+    }
+
+    /// `text` for GraphQLSwift to read, with spaces after it: its lexer takes the four bytes after a `\u` without
+    /// checking that the text has them, and traps when it doesn't. They can't be line breaks, since its syntax errors
+    /// trap on one that ends a text whose first character is a byte order mark. Those errors can point past the end of
+    /// `text`, which `line(atUTF8Offset:in:)` and `utf16Offset(ofUTF8Offset:in:)` allow for.
+    static func source(_ text: String) -> Source {
+        Source(body: text + "    ")
     }
 
     /// GraphQLSwift's introspection reports no default for an input object's fields (its `__InputValue.defaultValue`

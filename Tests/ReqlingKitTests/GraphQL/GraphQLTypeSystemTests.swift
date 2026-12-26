@@ -195,6 +195,15 @@ final class GraphQLTypeSystemTests: XCTestCase {
         }
     }
 
+    func testAnSDLFileEndingInACutOffEscapeSaysSo() async {
+        do {
+            _ = try await GraphQLTypeSystem.loading(schemaFile: Data("type Query { a: Int }\n\"\\u".utf8))
+            XCTFail("Loaded an invalid schema")
+        } catch {
+            XCTAssertTrue(error.message.hasPrefix("The schema could not be read: line 2: "), error.message)
+        }
+    }
+
     func testAnSDLFileWithoutAQueryTypeSaysSo() async {
         do {
             _ = try await GraphQLTypeSystem.loading(schemaFile: Data("type Book { title: String }".utf8))

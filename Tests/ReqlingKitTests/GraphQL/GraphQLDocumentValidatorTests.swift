@@ -179,6 +179,24 @@ final class GraphQLDocumentValidatorTests: XCTestCase {
         XCTAssertEqual(validator.diagnostics(for: query).map(\.severity), [.warning])
     }
 
+    /// GraphQLSwift reads four digits after `\u`, whether or not the text has them.
+    func testAnEscapeCutOffByTheEndIsASyntaxError() throws {
+        for end in ["", "1", "123", "\"", "\")"] {
+            let query = #"{ book(id: "\u"# + end
+
+            let diagnostic = try XCTUnwrap(validator.diagnostics(for: query).first, query)
+
+            XCTAssertEqual(diagnostic.severity, .error, query)
+        }
+    }
+
+    /// GraphQLSwift counts one line too few in a text that starts with a byte order mark and ends in a line break.
+    func testAByteOrderMarkBeforeASyntaxErrorAtTheEndStillReadsAsOne() {
+        for query in ["\u{FEFF}{ book", "\u{FEFF}{ book\n", "\u{FEFF}{ book(id: \"éééé"] {
+            XCTAssertEqual(validator.diagnostics(for: query).map(\.severity), [.error], query)
+        }
+    }
+
     func testDefaultsThatAreNotLiteralsStillLeaveTheRestChecked() {
         let query = GraphQLTypeSystem.NamedType(name: "Query", kind: .object, fields: [
             GraphQLTypeSystem.Field(

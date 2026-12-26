@@ -44,7 +44,7 @@ public struct GraphQLDocumentChecker: Sendable {
     public init(sdl: String) throws(GraphQLEngineError) {
         let schema: GraphQLSchema
         do {
-            schema = try buildSchema(source: sdl, assumeValid: true, assumeValidSDL: true)
+            schema = try buildSchema(source: GraphQLEngine.source(sdl), assumeValid: true, assumeValidSDL: true)
         } catch {
             throw GraphQLEngineError(GraphQLEngine.describe(error, in: sdl))
         }
@@ -72,7 +72,7 @@ public struct GraphQLDocumentChecker: Sendable {
 
     private static func parsed(_ document: String) -> Parsed {
         do {
-            return .document(try parse(source: Source(body: document)))
+            return .document(try parse(source: GraphQLEngine.source(document)))
         } catch {
             let graphQLError = error as? GraphQLError
             return .problem(GraphQLEngineProblem(
