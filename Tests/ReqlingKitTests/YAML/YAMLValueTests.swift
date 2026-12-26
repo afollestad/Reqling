@@ -69,6 +69,9 @@ final class YAMLValueTests: XCTestCase {
           d: 5
         literal:
           "<<": kept
+        single: {<<: *base, b: own, 1: first, "1": last}
+        shared:
+          <<: [*base, *more]
         """)
 
         XCTAssertEqual(value["child"], .object([
@@ -78,6 +81,16 @@ final class YAMLValueTests: XCTestCase {
             YAMLMember(key: "d", value: .number("5"))
         ]))
         XCTAssertEqual(value["literal"], .object([YAMLMember(key: "<<", value: .string("kept"))]), "A quoted << is a key")
+        XCTAssertEqual(value["single"], .object([
+            YAMLMember(key: "a", value: .number("1")),
+            YAMLMember(key: "b", value: .string("own")),
+            YAMLMember(key: "1", value: .string("last"))
+        ]))
+        XCTAssertEqual(value["shared"], .object([
+            YAMLMember(key: "a", value: .number("1")),
+            YAMLMember(key: "b", value: .number("2")),
+            YAMLMember(key: "c", value: .number("4"))
+        ]))
     }
 
     func testAnAliasBombStopsAtTheBudget() {
@@ -92,6 +105,67 @@ final class YAMLValueTests: XCTestCase {
         }
     }
 
+    /// Yams hashes a mapping's keys as it composes them, so a key that expands must never reach it.
+    func testAnAliasBombInAKeyStopsAtTheBudget() {
+        var text = "- &l0 [x, x]\n"
+        for level in 1...40 {
+            text += "- &l\(level) [*l\(level - 1), *l\(level - 1)]\n"
+        }
+
+        for key in ["- *l40 : 1", "- ? [*l40]\n  : 1", "- {*l40 : 1}", "- <<: {*l40 : 1}"] {
+            XCTAssertThrowsError(try YAML.parse(text + key), key) { error in
+                XCTAssertEqual(error as? YAMLError, .tooLarge, key)
+            }
+        }
+        let small = "a: &a [x, x, x]\n*a : 1"
+        XCTAssertNoThrow(try YAML.parse(small, maximumNodes: 11))
+        XCTAssertThrowsError(try YAML.parse(small, maximumNodes: 10), "The key's own alias counts")
+    }
+
+    func testAliasesStandForWhatTheirAnchorLastNamed() throws {
+        let value = try parse("""
+        first: &a 012
+        list: &list [*a, "*a", 2*3, '*']
+        *a : by alias
+        second: &a
+          "*": "a * b" # *a
+        again: *list
+        now: *a
+        *list : by list
+        text: |
+          *a and \u{E000}
+        escaped: "\\uE001 \\U0000e002"
+        star: &star "x*"
+        *star : *star
+        &own key : *own
+        """)
+
+        let list = YAMLValue.array([.number("12"), .string("*a"), .string("2*3"), .string("*")])
+        let second = YAMLValue.object([YAMLMember(key: "*", value: .string("a * b"))])
+        XCTAssertEqual(value, .object([
+            YAMLMember(key: "first", value: .number("12")),
+            YAMLMember(key: "list", value: list),
+            YAMLMember(key: "012", value: .string("by alias")),
+            YAMLMember(key: "second", value: second),
+            YAMLMember(key: "again", value: list),
+            YAMLMember(key: "now", value: second),
+            YAMLMember(key: #"[12,"*a","2*3","*"]"#, value: .string("by list")),
+            YAMLMember(key: "text", value: .string("*a and \u{E000}\n")),
+            YAMLMember(key: "escaped", value: .string("\u{E001} \u{E002}")),
+            YAMLMember(key: "star", value: .string("x*")),
+            YAMLMember(key: "x*", value: .string("x*")),
+            YAMLMember(key: "key", value: .string("key"))
+        ]))
+    }
+
+    func testAnAliasThatNamesNothingSaysWhere() {
+        for text in ["a: 1\nb: *c", "a: 1\nb: *.js", "a: 1\nb: *", "a: &c 1\nb: *c d", "a: &c 1\nb: !!str *c", "a: &c 1\nb: &d *c"] {
+            XCTAssertThrowsError(try parse(text), text) { error in
+                XCTAssertEqual(error as? YAMLError, YAMLError(message: "It has an alias that names nothing.", line: 2, column: 4), text)
+            }
+        }
+    }
+
     func testErrorsSayWhere() {
         XCTAssertThrowsError(try parse("a: 1\nb: [2\nc: 3")) { error in
             let error = error as? YAMLError
@@ -100,6 +174,9 @@ final class YAMLValueTests: XCTestCase {
         }
         XCTAssertThrowsError(try parse("a: 1\na: 2")) { error in
             XCTAssertEqual((error as? YAMLError)?.message, "A mapping repeats the key “a”.")
+        }
+        XCTAssertThrowsError(try parse("\"*\": 1\n\"*\": 2")) { error in
+            XCTAssertEqual((error as? YAMLError)?.message, "A mapping repeats the key “*”.")
         }
         XCTAssertThrowsError(try parse("a: 1\n---\nb: 2"), "One document was expected")
         XCTAssertThrowsError(try YAML.parse(Data([0xFF, 0xFE, 0x00])))
