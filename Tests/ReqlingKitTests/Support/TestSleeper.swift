@@ -53,10 +53,12 @@ final class TestSleeper: Sendable {
             try await withCheckedThrowingContinuation { continuation in
                 // Checked under the lock, so a cancel that lands before the waiter is added still ends it.
                 let (isCancelled, satisfied) = state.withLock { state in
-                    if !Task.isCancelled {
+                    // Read once: a cancel landing between two reads would resume the waiter both here and in `onCancel`.
+                    let isCancelled = Task.isCancelled
+                    if !isCancelled {
                         state.waiters.append(Waiter(id: id, continuation: continuation))
                     }
-                    return (Task.isCancelled, state.satisfiedCounters())
+                    return (isCancelled, state.satisfiedCounters())
                 }
                 if isCancelled {
                     continuation.resume(throwing: CancellationError())
