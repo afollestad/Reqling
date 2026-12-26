@@ -54,6 +54,27 @@ final class SyncTreeAssemblerTests: XCTestCase {
         XCTAssertEqual(try assemble(tree), [id[0].description, "  " + id[1].description, "    " + id[2].description])
     }
 
+    /// Thousands of them, as a participant can write, with a folder hanging off each.
+    func testEveryCycleIsBrokenAtItsLowestID() throws {
+        let id = ids(6_000)
+        var folders: [RequestNodeID: (parent: RequestNodeID?, order: [RequestNodeID])] = [:]
+        for index in stride(from: 0, to: id.count, by: 3) {
+            folders[id[index]] = (id[index + 1], [])
+            folders[id[index + 1]] = (id[index], [])
+            folders[id[index + 2]] = (id[index + 1], [])
+        }
+        let tree = SyncTreeAssembler(folders: folders, requests: [:], rootOrder: [])
+
+        XCTAssertEqual(try assemble(tree), id.enumerated().map { String(repeating: "  ", count: $0 % 3) + $1.description })
+    }
+
+    func testAChainLongerThanTheStackHoldsIsRefused() throws {
+        let id = ids(50_000)
+        let folders = Dictionary(uniqueKeysWithValues: zip(id, [nil] + id.map { $0 }).map { ($0, (parent: $1, order: [RequestNodeID]())) })
+
+        XCTAssertThrowsError(try assemble(SyncTreeAssembler(folders: folders, requests: [:], rootOrder: [])))
+    }
+
     func testNestingBeyondTheLimitIsRefused() throws {
         let id = ids(4)
         let tree = SyncTreeAssembler(

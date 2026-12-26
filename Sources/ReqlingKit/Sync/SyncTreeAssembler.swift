@@ -50,47 +50,20 @@ struct SyncTreeAssembler {
         for (id, folder) in folders where folder.parent.map({ folders[$0] == nil }) ?? false {
             folders[id]?.parent = nil
         }
-        // Each pass moves one folder of one cycle, then looks again: a chain hanging off a cycle reaches the top once
-        // the cycle is broken.
-        while let stranded = strandedFolders().min(by: { $0.description < $1.description }) {
-            let cycle = cycle(from: stranded)
-            if let lowest = cycle.min(by: { $0.description < $1.description }) {
+        // Every folder is followed once, so thousands of cycles, or one long chain, take no longer than as many folders
+        // in order. Breaking a cycle also frees the folders that hang off it.
+        var followed: Set<RequestNodeID> = []
+        for start in folders.keys {
+            var path: [RequestNodeID] = []
+            var next: RequestNodeID? = start
+            while let id = next, followed.insert(id).inserted {
+                path.append(id)
+                next = folders[id]?.parent
+            }
+            // Back on this path, not at the top level or on one followed before.
+            if let id = next, let first = path.firstIndex(of: id), let lowest = path[first...].min(by: { $0.description < $1.description }) {
                 folders[lowest]?.parent = nil
             }
         }
-    }
-
-    /// Folders whose chain of parents never reaches the top level.
-    private func strandedFolders() -> [RequestNodeID] {
-        var reaches: [RequestNodeID: Bool] = [:]
-        func reachesTop(_ id: RequestNodeID, visiting: inout Set<RequestNodeID>) -> Bool {
-            if let known = reaches[id] {
-                return known
-            }
-            guard visiting.insert(id).inserted, let folder = folders[id] else {
-                return false
-            }
-            let result = folder.parent.map { reachesTop($0, visiting: &visiting) } ?? true
-            reaches[id] = result
-            return result
-        }
-        return folders.keys.filter { id in
-            var visiting: Set<RequestNodeID> = []
-            return !reachesTop(id, visiting: &visiting)
-        }
-    }
-
-    /// The folders of the cycle `start`'s chain of parents runs into.
-    private func cycle(from start: RequestNodeID) -> [RequestNodeID] {
-        var path: [RequestNodeID] = []
-        var current: RequestNodeID? = start
-        while let id = current {
-            if let index = path.firstIndex(of: id) {
-                return Array(path[index...])
-            }
-            path.append(id)
-            current = folders[id]?.parent
-        }
-        return []
     }
 }
