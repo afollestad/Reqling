@@ -43,7 +43,7 @@ struct GRPCResponseView: View {
         } else if let call = exchange?.grpc {
             VStack(alignment: .leading, spacing: AppMetrics.sectionTabsSpacing) {
                 GRPCResponseSectionBar(response: response)
-                GRPCResponseTabContent(response: response, call: call)
+                GRPCResponseTabContent(response: response, call: call, model: model)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
             .padding(.horizontal, AppMetrics.detailPaneInset)
@@ -151,14 +151,16 @@ private struct GRPCResponseSectionBar: View {
 private struct GRPCResponseTabContent: View {
     let response: GRPCResponseViewModel
     let call: GRPCCallRecord
+    let model: AppModel
 
     var body: some View {
         switch response.shownTab {
         case .messages:
+            let isCacheShortened = response.exchange?.isBodyTruncated == true
             let notes = MessageTimelineView.notes(
                 trimmedCount: call.trimmedEventCount,
                 droppedCount: call.droppedEventCount,
-                isCacheShortened: response.exchange?.isBodyTruncated == true,
+                isCacheShortened: isCacheShortened,
                 kind: .call
             )
             // A failed call's status message; an OK status says nothing more.
@@ -180,7 +182,9 @@ private struct GRPCResponseTabContent: View {
                     accessibilityLabel: "Messages"
                 )
             } else {
-                MessageTimelineView(entries: response.timeline, failure: failure, notes: notes, end: end)
+                MessageTimelineView(entries: response.timeline, failure: failure, notes: notes, end: end) {
+                    model.present(.timelineItem($0, isCacheShortened: isCacheShortened))
+                }
                     .id(response.exchange?.id)
             }
         case .metadata:

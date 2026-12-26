@@ -57,6 +57,15 @@ extension SnapshotTests {
         assertBothAppearances(GRPCResponseView(response: response, model: fixture.model), size: Self.grpcResponseSize)
     }
 
+    func testTimelineRowOfAMessageTooLongToShowWhole() {
+        let item = TimelineItem(
+            sequence: 0, offset: 0.12, byteCount: 1_300_000, text: "{}", header: .grpc(direction: .received, unknownFieldCount: 0)
+        )
+        let entry = MessageTimelineEntry(item: item, text: #"{"items": ["first", "sec"#, tokens: [], isCut: true)
+
+        assertBothAppearances(MessageTimelineRow(entry: entry) {}.padding(16), size: CGSize(width: 480, height: 130))
+    }
+
     /// An open call: Streaming… in place of a status, and its messages so far.
     func testGRPCResponseStreaming() async throws {
         var record = Self.chatRecord(status: nil, eventCount: 2)

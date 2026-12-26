@@ -19,7 +19,8 @@ public struct TimelineItem: Hashable, Sendable {
     public let offset: TimeInterval
     /// The message or data as received; 0 for a note.
     public let byteCount: Int
-    /// A message's JSON, an event's data, or a note's text: what the row shows and Copy Value copies.
+    /// A message's JSON, an event's data, or a note's text: what Copy Value copies, and what the row shows, or the start
+    /// of it when long.
     public let text: String
     public let header: Header
 

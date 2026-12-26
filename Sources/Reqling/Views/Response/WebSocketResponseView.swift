@@ -43,7 +43,7 @@ struct WebSocketResponseView: View {
         } else if let record = exchange?.webSocket, record.handshake != nil || record.end != nil {
             VStack(alignment: .leading, spacing: AppMetrics.sectionTabsSpacing) {
                 WebSocketSectionBar(response: response)
-                WebSocketTabContent(response: response, record: record)
+                WebSocketTabContent(response: response, record: record, model: model)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
             .padding(.horizontal, AppMetrics.detailPaneInset)
@@ -188,14 +188,16 @@ private struct WebSocketSectionBar: View {
 private struct WebSocketTabContent: View {
     let response: WebSocketResponseViewModel
     let record: WebSocketRecord
+    let model: AppModel
 
     var body: some View {
         switch response.shownTab {
         case .messages:
+            let isCacheShortened = response.exchange?.isBodyTruncated == true
             let notes = MessageTimelineView.notes(
                 trimmedCount: record.trimmedEntryCount,
                 droppedCount: record.droppedEntryCount,
-                isCacheShortened: response.exchange?.isBodyTruncated == true,
+                isCacheShortened: isCacheShortened,
                 kind: .connection
             )
             let end = MessageTimelineEnd(
@@ -216,7 +218,9 @@ private struct WebSocketTabContent: View {
                     accessibilityLabel: "Messages"
                 )
             } else {
-                MessageTimelineView(entries: response.timeline, failure: nil, notes: notes, end: end)
+                MessageTimelineView(entries: response.timeline, failure: nil, notes: notes, end: end) {
+                    model.present(.timelineItem($0, isCacheShortened: isCacheShortened))
+                }
                     .id(response.exchange?.id)
             }
         case .handshake:

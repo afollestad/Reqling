@@ -39,7 +39,7 @@ HTTP requests, their responses, event streams, and run history. [GraphQL](graphq
 ## Find
 
 - **⌘F** finds within the focused body editor, and searches a response's text or tree in place.
-- **Timelines** of messages or events are searchable in their Tree mode.
+- **Timelines** of messages or events are searchable in their Tree mode. In Text mode, a very long message or event shows only its start; **Show All…** opens it whole.
 
 ## Run history
 

@@ -58,7 +58,7 @@ struct ResponseTabContent: View {
         switch response.shownTab {
         case .body:
             if let stream = record.eventStream {
-                ResponseEventsView(response: response, stream: stream, isCacheShortened: exchange.isBodyTruncated)
+                ResponseEventsView(response: response, stream: stream, isCacheShortened: exchange.isBodyTruncated, model: model)
             } else {
                 ResponseBodyView(response: response, isTruncated: exchange.isBodyTruncated, model: model)
             }

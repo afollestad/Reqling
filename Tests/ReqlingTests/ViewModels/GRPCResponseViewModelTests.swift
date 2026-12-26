@@ -85,6 +85,40 @@ final class GRPCResponseViewModelTests: XCTestCase {
         XCTAssertFalse(timeline.last?.tokens.isEmpty ?? true, "a new message is highlighted")
     }
 
+    /// The limit falls inside a character.
+    func testALongMessageShowsOnlyItsStart() {
+        let limit = MessageTimelineCache.textLimit
+        let whole = #"{"text": ""# + String(repeating: "x", count: limit - 12) + #""}"#
+        let long = #"{"text": "x"# + String(repeating: "é", count: limit) + #""}"#
+        let record = GRPCCallRecord(
+            target: "localhost:50051",
+            method: "\(GRPCFixtures.service)/Chat",
+            kind: .serverStreaming,
+            events: [whole, long].enumerated().map {
+                GRPCMessageEvent(direction: .received, offset: 0, json: $1, byteCount: 1, sequence: $0)
+            },
+            sentCount: 0,
+            receivedCount: 2
+        )
+
+        publish(record)
+
+        let rows = response.timeline
+        XCTAssertEqual(rows.map(\.isCut), [false, true])
+        XCTAssertEqual(rows[0].text, whole)
+        XCTAssertEqual(rows[1].item.text, long)
+        XCTAssertTrue(long.hasPrefix(rows[1].text))
+        XCTAssertEqual(rows[1].text.utf8.count, limit - 1)
+        XCTAssertEqual(rows.map(\.tokens.isEmpty), [false, true])
+    }
+
+    func testAnEventsCaptionCutsOnlyAVeryLongID() {
+        let usual = String(repeating: "x", count: 2000)
+
+        XCTAssertEqual(TimelineItem.caption(usual), usual)
+        XCTAssertEqual(TimelineItem.caption(usual + "x"), usual + "…")
+    }
+
     func testMessagesDroppedMidStreamLeaveGapsWithoutShiftingTheRest() {
         publish(record(0..<6))
         XCTAssertEqual(response.timeline.map(\.id), Array(0..<6))

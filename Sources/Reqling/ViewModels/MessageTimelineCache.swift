@@ -11,10 +11,13 @@ enum MessageTimelineMode: String, CaseIterable, Identifiable {
     }
 }
 
-/// One message or event on a Text timeline, its JSON tokenized for highlighting.
+/// One message or event on a Text timeline, its JSON tokenized for highlighting unless it's cut.
 struct MessageTimelineEntry: Identifiable, Equatable {
     let item: TimelineItem
+    /// What the row shows: the item's text, or only the start of a long one.
+    let text: String
     let tokens: [SyntaxToken]
+    let isCut: Bool
 
     /// The item's `sequence`: its place in the whole call or stream, the same in every update however the kept window
     /// moves.
@@ -26,7 +29,7 @@ struct MessageTimelineEntry: Identifiable, Equatable {
 /// One call's or stream's timeline as a tree, keyed by `TimelineItem.sequence` as `MessageTimelineCache` is: each
 /// item's JSON is indexed once, and the run keeps one timeline identity while it streams, so the tree updates in place.
 struct MessageTreeCache {
-    /// Items larger than this aren't indexed for the tree; Text mode still shows them.
+    /// Items larger than this aren't indexed for the tree; Text mode still opens them.
     static let indexLimit = 1 << 20
 
     private var startedAt: Date?
@@ -75,9 +78,9 @@ struct MessageTreeCache {
 /// A record only ever gains newer items and loses older ones, so its count and first and last sequence identify what it
 /// holds.
 struct MessageTimelineCache {
-    /// Items longer than this (in UTF-16 units) show unhighlighted: a timeline row is SwiftUI text, which lays out all
-    /// of an item at once.
-    static let highlightLimit = 20_000
+    /// The bytes a row shows of an item. A row is SwiftUI text, which lays out all it's given at once: a message of a
+    /// million characters over many lines would hold the main thread for seconds.
+    static let textLimit = 20_000
 
     private var startedAt: Date?
     private var entries: [MessageTimelineEntry] = []
@@ -106,8 +109,11 @@ struct MessageTimelineCache {
     }
 
     private static func entry(_ item: TimelineItem) -> MessageTimelineEntry {
-        let highlights = item.isJSON && (item.text as NSString).length <= highlightLimit
-        return MessageTimelineEntry(item: item, tokens: highlights ? SyntaxTokenizer.tokens(in: item.text, language: .json) : [])
+        let text = item.text.prefix(utf8Count: textLimit)
+        let isCut = text.utf8.count < item.text.utf8.count
+        // A cut one stays plain: SwiftUI takes many times longer to lay out text in many colors, which stalled scrolling.
+        let tokens = item.isJSON && !isCut ? SyntaxTokenizer.tokens(in: text, language: .json) : []
+        return MessageTimelineEntry(item: item, text: text, tokens: tokens, isCut: isCut)
     }
 }
 

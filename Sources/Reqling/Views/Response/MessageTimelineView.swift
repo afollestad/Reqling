@@ -14,6 +14,8 @@ struct MessageTimelineView: View {
     let failure: String?
     let notes: [String]
     let end: MessageTimelineEnd
+    /// Shows whole an item too long for its row.
+    let onOpen: (TimelineItem) -> Void
     @State private var position: ScrollPosition
     /// Keeps to the newest entry: a live timeline from the start, and either kind once Jump to Bottom, or the person's
     /// own scroll, reaches its end. Only the person's scrolling clears it: a lazy stack's height is an estimate until
@@ -25,11 +27,18 @@ struct MessageTimelineView: View {
     /// The person is scrolling (a drag, a swipe, or the wheel, and its deceleration), never a programmatic scroll.
     @State private var isUserScrolling = false
 
-    init(entries: [MessageTimelineEntry], failure: String? = nil, notes: [String] = [], end: MessageTimelineEnd) {
+    init(
+        entries: [MessageTimelineEntry],
+        failure: String? = nil,
+        notes: [String] = [],
+        end: MessageTimelineEnd,
+        onOpen: @escaping (TimelineItem) -> Void
+    ) {
         self.entries = entries
         self.failure = failure
         self.notes = notes
         self.end = end
+        self.onOpen = onOpen
         _follows = State(initialValue: end.isOpen)
         // A live one starts at its end line, by ID, for the reason `scrollToEnd` gives.
         _position = State(initialValue: end.isOpen ? ScrollPosition(id: Self.endID, anchor: .bottom) : ScrollPosition(edge: .top))
@@ -43,7 +52,7 @@ struct MessageTimelineView: View {
                 LazyVStack(alignment: .leading, spacing: 10) {
                     MessageTimelineNotes(failure: failure, notes: notes)
                     ForEach(entries) { entry in
-                        MessageTimelineRow(entry: entry)
+                        MessageTimelineRow(entry: entry) { onOpen(entry.item) }
                             .equatable()
                     }
                     end
@@ -70,7 +79,7 @@ struct MessageTimelineView: View {
     static func notes(trimmedCount: Int, droppedCount: Int, isCacheShortened: Bool, kind: MessageTimelineKind) -> [String] {
         var notes: [String] = []
         if isCacheShortened {
-            notes.append("This saved response was shortened to fit the run history.")
+            notes.append(MessageTimelineNotes.shortened)
         }
         if trimmedCount > 0 {
             let earlier = trimmedCount == 1 ? "1 earlier \(kind.singular)" : "\(trimmedCount) earlier \(kind.plural)"
@@ -155,6 +164,8 @@ struct MessageTimelineView: View {
 
 /// Above the entries: what went wrong, then what the timeline leaves out.
 struct MessageTimelineNotes: View {
+    static let shortened = "This saved response was shortened to fit the run history."
+
     let failure: String?
     let notes: [String]
 
@@ -308,154 +319,5 @@ private struct JumpToBottomLabelStyle: LabelStyle {
                 .foregroundStyle(accent)
             configuration.title
         }
-    }
-}
-
-/// One message, event, or note: what it is, when (since the run started), its size, and its text, JSON highlighted.
-/// Equatable on its entry, so a growing timeline re-renders only the rows it adds.
-private struct MessageTimelineRow: View, Equatable {
-    let entry: MessageTimelineEntry
-    @Environment(\.appAccent) private var accent
-
-    var body: some View {
-        let item = entry.item
-        if case .note = item.header {
-            Label {
-                HStack(spacing: 8) {
-                    Text(item.text)
-                    Text("+\(ResponseStatusBar.duration(item.offset))")
-                        .monospacedDigit()
-                }
-            } icon: {
-                Image(systemName: "arrow.triangle.2.circlepath")
-            }
-            .font(.callout)
-            .foregroundStyle(.secondary)
-            .accessibilityElement(children: .combine)
-        } else {
-            HStack(alignment: .top, spacing: 10) {
-                Image(systemName: symbol)
-                    .font(.title3)
-                    .foregroundStyle(isSent ? Color(nsColor: accent) : GRPCBadge.color)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 4) {
-                    MessageTimelineRowHeader(item: item, title: title)
-                    Text(highlighted)
-                        .font(.system(.callout, design: .monospaced))
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(8)
-                        .background(
-                            RoundedRectangle(cornerRadius: AppMetrics.inputCornerRadius, style: .continuous)
-                                .fill(Color(nsColor: .textBackgroundColor))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: AppMetrics.inputCornerRadius, style: .continuous)
-                                .strokeBorder(Color(nsColor: .separatorColor))
-                        )
-                        .accessibilityLabel(accessibilityLabel)
-                        .accessibilityValue(item.text)
-                }
-            }
-        }
-    }
-
-    /// Compares the entry, which is everything the row renders.
-    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.entry == rhs.entry
-    }
-
-    private var isSent: Bool {
-        entry.item.header.direction == .sent
-    }
-
-    /// A ping, pong, or close frame takes a smaller glyph than a message: it carries no payload worth reading.
-    private var symbol: String {
-        if case .control = entry.item.header {
-            return isSent ? "arrow.up.circle" : "arrow.down.circle"
-        }
-        return isSent ? "arrow.up.circle.fill" : "arrow.down.circle.fill"
-    }
-
-    /// A message's direction (and a WebSocket's format), an event's type, or a control frame's direction.
-    private var title: String {
-        switch entry.item.header {
-        case .grpc(let direction, _): direction == .sent ? "Sent" : "Received"
-        case .event(let type, _): type
-        case .webSocket(let direction, let format, let isBase64):
-            "\(direction == .sent ? "Sent" : "Received") \(format == .binary ? "binary" : "text")\(isBase64 ? ", base64" : "")"
-        case .control(let direction): direction == .sent ? "Sent" : "Received"
-        case .note: ""
-        }
-    }
-
-    private var accessibilityLabel: String {
-        switch entry.item.header {
-        case .event: "\(title) event"
-        case .control: "\(title) frame"
-        case .grpc, .webSocket, .note: "\(title) message"
-        }
-    }
-
-    /// The JSON in the editor's syntax colors, which are dynamic, so a row follows an appearance change unrebuilt.
-    private var highlighted: AttributedString {
-        var text = AttributedString(entry.item.text)
-        for token in entry.tokens {
-            if let range = Range(token.range, in: text) {
-                text[range].foregroundColor = Color(nsColor: SyntaxPalette.color(for: token.role))
-            }
-        }
-        return text
-    }
-}
-
-/// A row's caption: its title, an event's ID, when it arrived, its size, and fields a message's schema lacks.
-private struct MessageTimelineRowHeader: View {
-    let item: TimelineItem
-    let title: String
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Text(title)
-                .font(.callout.weight(.semibold))
-            if case .event(_, let id?) = item.header {
-                Text("id \(id)")
-                    .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
-            }
-            Text("+\(ResponseStatusBar.duration(item.offset))")
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
-                .help(origin)
-            if !isControl {
-                Text(ByteCountFormatter.string(fromByteCount: Int64(item.byteCount), countStyle: .binary))
-                    .foregroundStyle(.secondary)
-            }
-            if case .grpc(_, let unknownFieldCount) = item.header, unknownFieldCount > 0 {
-                Label(
-                    unknownFieldCount == 1 ? "1 unknown field" : "\(unknownFieldCount) unknown fields",
-                    systemImage: "exclamationmark.triangle.fill"
-                )
-                .foregroundStyle(.orange)
-                .help("The schema doesn't define these fields, so the JSON leaves them out. The schema may be older than the server's.")
-            }
-        }
-        .font(.caption)
-        .accessibilityElement(children: .combine)
-    }
-
-    private var origin: String {
-        switch item.header {
-        case .grpc, .note: MessageTimelineKind.call.origin
-        case .event: MessageTimelineKind.stream.origin
-        case .webSocket, .control: MessageTimelineKind.connection.origin
-        }
-    }
-
-    private var isControl: Bool {
-        if case .control = item.header {
-            return true
-        }
-        return false
     }
 }

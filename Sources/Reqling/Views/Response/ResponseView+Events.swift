@@ -8,6 +8,7 @@ struct ResponseEventsView: View {
     let stream: EventStreamRecord
     /// A stored run that `RunHistoryStore` cut to fit.
     let isCacheShortened: Bool
+    let model: AppModel
 
     var body: some View {
         let notes = MessageTimelineView.notes(
@@ -33,7 +34,9 @@ struct ResponseEventsView: View {
                 accessibilityLabel: "Events"
             )
         } else {
-            MessageTimelineView(entries: response.eventTimeline, notes: notes, end: end)
+            MessageTimelineView(entries: response.eventTimeline, notes: notes, end: end) {
+                model.present(.timelineItem($0, isCacheShortened: isCacheShortened))
+            }
                 .id(response.exchange?.id)
         }
     }

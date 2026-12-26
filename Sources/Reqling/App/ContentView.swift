@@ -122,6 +122,8 @@ private struct AppSheetView: View {
                 origin: origin,
                 offer: model.library.globalVariablesOffer(for: project)
             )
+        case .timelineItem(let item, let isCacheShortened):
+            TimelineItemSheet(item: item, isCacheShortened: isCacheShortened)
         }
     }
 }
