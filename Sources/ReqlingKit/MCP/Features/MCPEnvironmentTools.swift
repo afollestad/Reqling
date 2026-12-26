@@ -221,30 +221,11 @@ struct MCPEnvironmentTools {
             let target = try Self.target(arguments, context: context)
             let environment = target.environment
             let changes = try arguments.objects("variables", allowed: ["key", "newKey", "value", "enabled", "secret"]) ?? []
-            var variables = environment.variables
-            for change in changes {
-                let key = try change.string("key")
-                guard let index = variables.firstIndex(where: { $0.key == key }) else {
-                    throw MCPToolError("\(environment.name) has no variable `\(key)`; create_variables adds one.")
+            let updated = try changeVariables(of: target) { variables in
+                for change in changes {
+                    try Self.apply(change, to: &variables, in: environment.name)
                 }
-                if let newKey = try change.optionalString("newKey"), newKey != key {
-                    guard !variables.contains(where: { $0.key == newKey }) else {
-                        throw MCPToolError("\(environment.name) already has a variable `\(newKey)`.")
-                    }
-                    variables[index].key = newKey
-                }
-                let value = try change.optionalRawString("value")
-                let isSecret = try change.optionalBool("secret") ?? variables[index].isSecret
-                // Kept, the stored value would be returned below and written into the project's files.
-                guard isSecret || !variables[index].isSecret || value != nil else {
-                    throw MCPToolError("`\(key)` is secret, so its value can't be shown; give a new `value` to make it plain.")
-                }
-                variables[index].value = value ?? variables[index].value
-                variables[index].isEnabled = try change.optionalBool("enabled") ?? variables[index].isEnabled
-                variables[index].isSecret = isSecret
             }
-            let updated = variables
-            try changeVariables(of: target) { $0 = updated }
             return .object([
                 "environment": MCPDescriptions.environmentReference(environment),
                 "variables": .array(updated.map(MCPDescriptions.variable))
@@ -360,14 +341,49 @@ struct MCPEnvironmentTools {
         try context.variableTarget(project: try arguments.optionalString("project"), environment: try arguments.optionalString("environment"))
     }
 
-    /// Saves a change to the target's variables through the path that owns them: the library's Global, or the project.
-    private func changeVariables(of target: VariableTarget, _ change: (inout [Variable]) -> Void) throws {
+    /// Saves a change to the target's variables through the path that owns them, the library's Global or the project, and
+    /// returns them as changed. `change` must edit the variables it is given, never put back the target's: a secret the
+    /// Keychain couldn't give at launch is blank there, and would be saved blank over the stored value.
+    @discardableResult
+    private func changeVariables(of target: VariableTarget, _ change: (inout [Variable]) throws -> Void) throws -> [Variable] {
         switch target {
         case .global:
-            try context.mutateGlobalEnvironment { change(&$0.variables) }
+            return try context.mutateGlobalEnvironment { global in
+                try change(&global.variables)
+                return global.variables
+            }
         case .project(let project, let environment):
-            try context.mutate(project) { $0.updateEnvironment(environment.id) { change(&$0.variables) } }
+            return try context.mutate(project) { document in
+                var changed: [Variable] = []
+                try document.updateEnvironment(environment.id) {
+                    try change(&$0.variables)
+                    changed = $0.variables
+                }
+                return changed
+            }
         }
+    }
+
+    private static func apply(_ change: MCPArguments, to variables: inout [Variable], in environment: String) throws {
+        let key = try change.string("key")
+        guard let index = variables.firstIndex(where: { $0.key == key }) else {
+            throw MCPToolError("\(environment) has no variable `\(key)`; create_variables adds one.")
+        }
+        if let newKey = try change.optionalString("newKey"), newKey != key {
+            guard !variables.contains(where: { $0.key == newKey }) else {
+                throw MCPToolError("\(environment) already has a variable `\(newKey)`.")
+            }
+            variables[index].key = newKey
+        }
+        let value = try change.optionalRawString("value")
+        let isSecret = try change.optionalBool("secret") ?? variables[index].isSecret
+        // Kept, the stored value would be returned to the agent and written into the project's files.
+        guard isSecret || !variables[index].isSecret || value != nil else {
+            throw MCPToolError("`\(key)` is secret, so its value can't be shown; give a new `value` to make it plain.")
+        }
+        variables[index].value = value ?? variables[index].value
+        variables[index].isEnabled = try change.optionalBool("enabled") ?? variables[index].isEnabled
+        variables[index].isSecret = isSecret
     }
 
     static let newVariablesSchema = MCPSchema.array(MCPSchema.object([

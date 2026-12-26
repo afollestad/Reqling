@@ -98,6 +98,33 @@ final class MCPEnvironmentToolsTests: XCTestCase {
         XCTAssertTrue(try fixture.storage.secrets.secrets(for: project).isEmpty)
     }
 
+    /// The project loaded with its secrets blank, and the change is what reads the Keychain again.
+    func testUpdatingKeepsSecretsTheKeychainCouldNotReadAtLaunch() async throws {
+        for environment in ["Default", "Global"] {
+            _ = try await fixture.success("create_variables", ["project": projectArgument, "environment": .string(environment), "variables": [
+                ["key": "host", "value": "a"],
+                ["key": "token", "value": "s3cr3t-value", "secret": true]
+            ]])
+        }
+        fixture.storage.secrets.isFailingReads = true
+        fixture.library.reload(project)
+        fixture.library.loadGlobalEnvironment()
+        XCTAssertEqual(try fixture.document(project).defaultEnvironment.variables.last?.value, "")
+        XCTAssertEqual(fixture.library.globalEnvironment.variables.last?.value, "")
+        fixture.storage.secrets.isFailingReads = false
+
+        for environment in ["Default", "Global"] {
+            _ = try await fixture.success("update_variables", ["project": projectArgument, "environment": .string(environment), "variables": [
+                ["key": "host", "value": "b"]
+            ]])
+        }
+
+        XCTAssertEqual(try fixture.document(project).defaultEnvironment.variables.map(\.value), ["b", "s3cr3t-value"])
+        XCTAssertEqual(fixture.library.globalEnvironment.variables.map(\.value), ["b", "s3cr3t-value"])
+        XCTAssertEqual(Array(try fixture.storage.secrets.secrets(for: project).values), ["s3cr3t-value"])
+        XCTAssertEqual(Array(try fixture.storage.secrets.secrets(for: .global).values), ["s3cr3t-value"])
+    }
+
     func testEnvironmentsAreCreatedRenamedActivatedAndDeleted() async throws {
         let created = try await fixture.success("create_environment", [
             "project": projectArgument,

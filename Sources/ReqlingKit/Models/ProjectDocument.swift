@@ -57,15 +57,15 @@ public struct ProjectDocument: Hashable, Sendable, Identifiable {
 
     /// Applies `transform` to the Default environment or another one; returns false when `id` is unknown.
     @discardableResult
-    public mutating func updateEnvironment(_ id: EnvironmentID, _ transform: (inout RequestEnvironment) -> Void) -> Bool {
+    public mutating func updateEnvironment(_ id: EnvironmentID, _ transform: (inout RequestEnvironment) throws -> Void) rethrows -> Bool {
         if defaultEnvironment.id == id {
-            transform(&defaultEnvironment)
+            try transform(&defaultEnvironment)
             return true
         }
         guard let index = environments.firstIndex(where: { $0.id == id }) else {
             return false
         }
-        transform(&environments[index])
+        try transform(&environments[index])
         return true
     }
 }
