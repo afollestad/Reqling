@@ -325,6 +325,21 @@ final class GraphQLTypeSystemTests: XCTestCase {
         }
     }
 
+    func testASchemaFileWithABlockStringTooLongToReadIsRefused() async throws {
+        let quotes = String(repeating: "\"", count: 3)
+        func sdl(lines: Int) -> Data {
+            Data("\(quotes)a\(String(repeating: "\n", count: lines - 1))b\(quotes) type Query { a: Int }".utf8)
+        }
+
+        _ = try await GraphQLTypeSystem.loading(schemaFile: sdl(lines: 2000))
+        do {
+            _ = try await GraphQLTypeSystem.loading(schemaFile: sdl(lines: 2001))
+            XCTFail("Loaded a schema with a block string too long")
+        } catch {
+            XCTAssertEqual(error.message, "The schema has a block string of more than 2000 lines, too long to read.")
+        }
+    }
+
     // MARK: - Printing
 
     /// Descriptions with leading indentation, surrounding blank lines, or control characters cannot be block strings

@@ -205,6 +205,21 @@ final class GraphQLDocumentValidatorTests: XCTestCase {
         XCTAssertEqual(validator.diagnostics(for: afterNumber).map(\.message), [message])
     }
 
+    func testABlockStringTooLongToCheckSaysSo() {
+        func diagnostics(lines: Int, breaks: String = "\n", end: String = #"""""#) -> [GraphQLDiagnostic] {
+            let text = String(repeating: breaks, count: lines - 1)
+            return validator.diagnostics(for: #"{ node(id: """"# + text + end + ") { id } }")
+        }
+
+        for breaks in ["\n", "\r", "\r\n"] {
+            XCTAssertEqual(diagnostics(lines: 2000, breaks: breaks), [])
+            let long = diagnostics(lines: 2001, breaks: breaks)
+            XCTAssertEqual(long.map(\.message), ["This document has a block string of more than 2000 lines, too long to check."])
+            XCTAssertEqual(long.first?.range, NSRange(location: 11, length: 3))
+        }
+        XCTAssertEqual(diagnostics(lines: 2001, end: "").map(\.severity), [.error], "One that never ends")
+    }
+
     func testFragmentsThatLeadTooDeepSaySo() {
         func chain(_ name: String, _ count: Int, through link: (String) -> String = { $0 }, endingIn end: String = "__typename") -> String {
             (1..<count).map { "fragment \(name)\($0) on Root { " + link("...\(name)\($0 + 1)") + " } " }.joined()

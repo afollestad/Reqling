@@ -10,7 +10,7 @@ struct GraphQLToken: Hashable, Sendable {
         case spread
         case number
         case string(terminated: Bool)
-        case blockString(terminated: Bool)
+        case blockString(terminated: Bool, lines: Int)
         case comment
         /// A `{{variable}}`, from `TemplateParser`; it stands for whatever it resolves to.
         case template
@@ -37,7 +37,7 @@ struct GraphQLToken: Hashable, Sendable {
             return true
         }
         switch kind {
-        case .comment, .string(terminated: false), .blockString(terminated: false):
+        case .comment, .string(terminated: false), .blockString(terminated: false, _):
             return offset == end
         default:
             return false
@@ -176,15 +176,19 @@ enum GraphQLLexer {
     private static func string(at start: Int, in units: [UInt16]) -> (end: Int, kind: GraphQLToken.Kind) {
         let isBlock = start + 2 < units.count && units[start + 1] == quote && units[start + 2] == quote
         var index = start + (isBlock ? 3 : 1)
+        var lines = 1
         while index < units.count {
             let unit = units[index]
             if isBlock {
+                if unit == newline || (unit == carriageReturn && (index + 1 == units.count || units[index + 1] != newline)) {
+                    lines += 1
+                }
                 if unit == backslash, index + 3 < units.count, units[index + 1] == quote, units[index + 2] == quote, units[index + 3] == quote {
                     index += 4
                     continue
                 }
                 if unit == quote, index + 2 < units.count, units[index + 1] == quote, units[index + 2] == quote {
-                    return (index + 3, .blockString(terminated: true))
+                    return (index + 3, .blockString(terminated: true, lines: lines))
                 }
             } else {
                 if unit == newline || unit == carriageReturn {
@@ -200,6 +204,6 @@ enum GraphQLLexer {
             }
             index += 1
         }
-        return (units.count, isBlock ? .blockString(terminated: false) : .string(terminated: false))
+        return (units.count, isBlock ? .blockString(terminated: false, lines: lines) : .string(terminated: false))
     }
 }

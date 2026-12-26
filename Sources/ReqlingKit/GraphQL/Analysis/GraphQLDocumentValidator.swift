@@ -6,14 +6,14 @@ import Synchronization
 public struct GraphQLDiagnostic: Hashable, Sendable {
     public enum Severity: Hashable, Sendable {
         case error
-        /// Something deprecated, an operation name the server would not find, or a document too deep, or with a name too long, to check.
+        /// Something deprecated, an operation name the server would not find, or a document too deep, or with a name or string too long, to check.
         case warning
     }
 
     public let severity: Severity
     public let message: String
-    /// What to mark: a name where the problem has one, otherwise the token it points at; never empty, except in an
-    /// empty document.
+    /// What to mark: a name where the problem has one, otherwise the token it points at, or a long block string's opening
+    /// quotes; never empty, except in an empty document.
     public let range: NSRange
 }
 
@@ -115,7 +115,10 @@ public final class GraphQLDocumentValidator: Sendable {
 
     private static func exceededLimit(in tokens: [GraphQLToken]) -> GraphQLDiagnostic? {
         GraphQLLimit.exceeded(by: tokens).map { limit, token in
-            GraphQLDiagnostic(severity: .warning, message: "This document \(limit.problem) to check.", range: token.range)
+            // Only a block string's quotes: the editor lays out all that a mark covers each time it draws.
+            let length = limit == .blockStringLines ? 3 : token.range.length
+            let range = NSRange(location: token.range.location, length: length)
+            return GraphQLDiagnostic(severity: .warning, message: "This document \(limit.problem) to check.", range: range)
         }
     }
 
