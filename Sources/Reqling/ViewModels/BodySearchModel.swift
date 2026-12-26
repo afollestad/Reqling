@@ -51,8 +51,9 @@ final class BodySearchModel {
     private(set) var currentIndex: Int?
     /// Bumped to move keyboard focus into the search field.
     private(set) var focusRequest = 0
-    /// What the last search ran over, so a rerun on a growing call's timeline keeps the current match.
-    @ObservationIgnored private var lastSearch: (query: String, targetID: UUID)?
+    /// What the last search ran over: the only body its matches show in, where a rerun on a growing call's timeline keeps
+    /// the current one. Observed, since a view whose body hasn't been searched reads none of `result`.
+    private var lastSearch: (query: String, targetID: UUID)?
 
     /// What a search depends on, for the view's `.task(id:)`.
     struct Key: Hashable {
@@ -66,12 +67,20 @@ final class BodySearchModel {
         Key(query: query, isPresented: isPresented, targetID: target?.id, revision: target?.revision ?? 0)
     }
 
-    var currentTextMatch: Range<Int>? {
-        currentIndex.flatMap { $0 < result.textMatches.count ? result.textMatches[$0] : nil }
+    /// The matches to show in `document`, and the current one.
+    func matches(in document: TextDocument) -> (all: [Range<Int>], current: Range<Int>?) {
+        let matches = result(for: document.id).textMatches
+        return (matches, currentIndex.flatMap { $0 < matches.count ? matches[$0] : nil })
     }
 
-    var currentTreeMatch: BodyTreeMatch? {
-        currentIndex.flatMap { $0 < result.treeMatches.count ? result.treeMatches[$0] : nil }
+    func currentMatch(in structure: BodyStructure) -> BodyTreeMatch? {
+        let matches = result(for: structure.id).treeMatches
+        return currentIndex.flatMap { $0 < matches.count ? matches[$0] : nil }
+    }
+
+    /// Nothing until `id` itself has been searched: the matches of the body shown before it can lie past its end.
+    private func result(for id: UUID) -> BodySearchResult {
+        isPresented && lastSearch?.targetID == id ? result : .empty
     }
 
     /// "3 of 120", "10,000+" when the search stopped at its limit, or "No matches".

@@ -19,7 +19,7 @@ struct BodyTreePane: View {
             }
             BodyTreeView(
                 structure: structure,
-                currentMatch: search.isPresented ? search.currentTreeMatch : nil,
+                currentMatch: search.currentMatch(in: structure),
                 controller: controller,
                 accessibilityLabel: accessibilityLabel,
                 onFind: { search.perform($0) },

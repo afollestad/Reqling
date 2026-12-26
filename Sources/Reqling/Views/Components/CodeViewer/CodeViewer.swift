@@ -37,6 +37,7 @@ struct CodeViewerPane: View {
     let accessibilityLabel: String
 
     var body: some View {
+        let matches = search.matches(in: document)
         VStack(spacing: 6) {
             if search.isPresented {
                 BodySearchBar(search: search)
@@ -44,8 +45,8 @@ struct CodeViewerPane: View {
             CodeViewer(
                 document: document,
                 diff: diff,
-                matches: search.isPresented ? search.result.textMatches : [],
-                currentMatch: search.isPresented ? search.currentTextMatch : nil,
+                matches: matches.all,
+                currentMatch: matches.current,
                 accessibilityLabel: accessibilityLabel,
                 onFind: { search.perform($0) }
             )
