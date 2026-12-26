@@ -1,5 +1,6 @@
 import Foundation
 import NIOCore
+import NIOPosix
 import NIOWebSocket
 @testable import ReqlingKit
 import XCTest
@@ -77,6 +78,7 @@ final class WebSocketExecutorTests: XCTestCase {
         timeout: TimeInterval = 10,
         sleeper: TestSleeper = TestSleeper(returnsAtOnce: false),
         messageLimit: Int = WebSocketExecutor.messageLimit,
+        group: any EventLoopGroup = MultiThreadedEventLoopGroup.singleton,
         commands: [WebSocketCommand] = []
     ) throws -> Connection {
         var handshake = URLRequest(url: try XCTUnwrap(URL(string: url)))
@@ -87,7 +89,7 @@ final class WebSocketExecutorTests: XCTestCase {
         }
         let outbox = WebSocketOutbox(commands)
         let (events, feed) = AsyncStream<WebSocketEvent>.makeStream()
-        let executor = WebSocketExecutor(sleep: { try await sleeper.sleep($0) }, messageLimit: messageLimit)
+        let executor = WebSocketExecutor(sleep: { try await sleeper.sleep($0) }, group: group, messageLimit: messageLimit)
         let request = WebSocketConnectRequest(
             handshake: handshake,
             shownURL: url,
@@ -305,6 +307,29 @@ final class WebSocketExecutorTests: XCTestCase {
         guard case .ended(.closed(code: 1000, reason: "", byServer: false), _) = outcome else {
             return XCTFail("Cancelling closes with 1000: \(outcome)")
         }
+    }
+
+    func testAHandshakeCancelledBeforeItsChannelOpensNeverConnects() async throws {
+        let server = try await start()
+        let group = MultiThreadedEventLoopGroup(numberOfThreads: 1)
+        let release = DispatchSemaphore(value: 0)
+        // The bootstrap needs the group's only loop to open a channel, so the cancellation always comes first.
+        group.next().execute { release.wait() }
+
+        let cancelled = try connect("\(server.url)/cancelled", group: group)
+        cancelled.task.cancel()
+        let outcome = await cancelled.outcome
+        release.signal()
+        var next = try connect("\(server.url)/next", group: group)
+        _ = await next.next()
+        next.task.cancel()
+        _ = await next.outcome
+        try await group.shutdownGracefully()
+
+        guard case .failed(.cancelled) = outcome else {
+            return XCTFail("A cancelled handshake fails as cancelled: \(outcome)")
+        }
+        XCTAssertEqual(server.handshakes.map(\.uri), ["/next"])
     }
 
     func testCancellingOrTimingOutTheHandshakeFails() async throws {

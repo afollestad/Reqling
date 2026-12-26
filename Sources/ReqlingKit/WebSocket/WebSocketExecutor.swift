@@ -205,8 +205,10 @@ struct WebSocketExecutor: Sendable {
         let upgrade = try await ClientBootstrap(group: group)
             .connectTimeout(connectTimeout)
             .connect(host: target.host, port: target.port) { channel in
-                channels.add(channel)
-                return channel.eventLoop.makeCompletedFuture {
+                channel.eventLoop.makeCompletedFuture {
+                    guard channels.add(channel) else {
+                        throw ChannelError.ioOnClosedChannel
+                    }
                     let pipeline = channel.pipeline.syncOperations
                     if let tls {
                         try pipeline.addHandler(try tls.handler())
@@ -364,16 +366,25 @@ private struct TLSSetup: Sendable {
 }
 
 /// Every channel a handshake created, so a timed-out or cancelled one can close them all: NIO's connect has no
-/// cancellation of its own, and Happy Eyeballs may race several.
+/// cancellation of its own, and Happy Eyeballs may race several, or try the next address once one closes.
 private final class ChannelSet: Sendable {
-    private let channels = Mutex<[any Channel]>([])
+    /// `nil` once closed.
+    private let channels = Mutex<[any Channel]?>([])
 
-    func add(_ channel: any Channel) {
-        channels.withLock { $0.append(channel) }
+    /// `false` once the set is closed: the channel must not connect.
+    func add(_ channel: any Channel) -> Bool {
+        channels.withLock { channels in
+            channels?.append(channel)
+            return channels != nil
+        }
     }
 
     func closeAll() {
-        for channel in channels.withLock({ $0 }) {
+        let open = channels.withLock { channels in
+            defer { channels = nil }
+            return channels ?? []
+        }
+        for channel in open {
             channel.close(promise: nil)
         }
     }
