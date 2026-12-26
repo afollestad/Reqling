@@ -55,21 +55,23 @@
 
   function buildRequest() {
     const request = rq.request;
-    const query = request.query ? postmanList(request.query) : undefined;
-    const variables = request.pathVariables ? postmanList(request.pathVariables) : undefined;
-    return Object.freeze({
+    const fixed = (value, name) => internals.readOnly(
+      value, `pm.request${name}`, request.protocol, 'pm.request.headers.upsert({ key, value })'
+    );
+    const list = (rows, name) => (rows ? fixed(postmanList(rows), name) : undefined);
+    return fixed({
       method: request.method,
-      headers: postmanList(request.headers),
-      url: Object.freeze({
-        query,
-        variables,
+      headers: list(request.headers, '.headers'),
+      url: fixed({
+        query: list(request.query, '.url.query'),
+        variables: list(request.pathVariables, '.url.variables'),
         toString() {
           const pairs = request.query ? request.query.all() : [];
           return pairs.length === 0 ? request.url : `${request.url}?${pairs.map(({ name, value }) => `${name}=${value}`).join('&')}`;
         },
-      }),
-      body: request.body ? Object.freeze({ mode: request.body.mode, raw: request.body.raw }) : undefined,
-    });
+      }, '.url'),
+      body: request.body ? fixed({ mode: request.body.mode, raw: request.body.raw }, '.body') : undefined,
+    }, '');
   }
 
   function httpResponse() {
@@ -416,7 +418,11 @@
     }),
     visualizer: Object.freeze({ set: unsupported('pm.visualizer') }),
   };
-  Object.defineProperty(pm, 'request', { get: () => (request === undefined ? (request = buildRequest()) : request), enumerable: true });
+  Object.defineProperty(pm, 'request', {
+    get: () => (request === undefined ? (request = buildRequest()) : request),
+    set: () => fail('pm.request can\'t be replaced.'),
+    enumerable: true,
+  });
   Object.defineProperty(pm, 'response', { get: () => (response === undefined ? (response = buildResponse(httpResponse())) : response), enumerable: true });
   Object.defineProperty(globalThis, 'pm', { value: Object.freeze(pm), enumerable: false });
   Object.freeze(rq);

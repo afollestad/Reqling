@@ -162,7 +162,7 @@ rq.test("logged in", () => rq.expect(login.code).to.equal(200))
 
 ## Scripts from Postman
 
-Postman's `pm` names work as their Reqling equivalents do, so scripts brought from Postman run as they are: `pm.environment`, `pm.collectionVariables` (the Default environment), `pm.test`, `pm.expect`, `pm.response`, and the rest the [reference](#api-reference) lists. `pm.sendRequest`, with a callback or as a promise, and `pm.execution.runRequest` send requests as their Reqling equivalents do ([Sending requests](#sending-requests)). A few can't work in Reqling and throw a clear error: `pm.vault`, `pm.visualizer`, and a `pm.sendRequest` with a file or its own `auth`. Postman's old API, such as `postman.setEnvironmentVariable`, `tests["…"]`, and `responseBody`, isn't there either, nor are libraries besides `crypto-js` and `lodash`; the editor underlines each, with the `pm` name to use where there is one. The editor completes only `rq`, and hovering a `pm` name shows its Reqling equivalent.
+Postman's `pm` names work as their Reqling equivalents do, so scripts brought from Postman run as they are: `pm.environment`, `pm.collectionVariables` (the Default environment), `pm.test`, `pm.expect`, `pm.response`, and the rest the [reference](#api-reference) lists. `pm.sendRequest`, with a callback or as a promise, and `pm.execution.runRequest` send requests as their Reqling equivalents do ([Sending requests](#sending-requests)). A few can't work in Reqling and throw a clear error: `pm.vault`, `pm.visualizer`, a `pm.sendRequest` with a file or its own `auth`, and assigning to a part of `pm.request`, such as `pm.request.body.raw = …`; have the request use a variable there, and set that. Postman's old API, such as `postman.setEnvironmentVariable`, `tests["…"]`, and `responseBody`, isn't there either, nor are libraries besides `crypto-js` and `lodash`; the editor underlines each, with the `pm` name to use where there is one. The editor completes only `rq`, and hovering a `pm` name shows its Reqling equivalent.
 
 ## Trust
 
@@ -217,7 +217,7 @@ Reqling's script API.
 - `variables: Variables`: Every variable as `{{name}}` resolves it; a value set here lasts for this run.
 - `iterationData: IterationData`: This iteration's row of a folder or project run's data file.
 - `execution: Execution`: Skips this request, or picks what a folder or project run runs next.
-- `request: Request`: The request as typed. Pre-request scripts can change its headers and query.
+- `request: Request`: The request as typed. Pre-request scripts can change its headers, query, and path variables.
 - `cookies: RequestCookies`: The project's cookies for this request's URL, or for any other through `for(…)`.
 - `response: Response`: What came back; in a stream script, what the stream opened with. *(stream and post-response only)*
 - `onEvent(handler: (event: StreamEvent) => void): void`: Runs the handler on each event the stream receives, in order. *(stream, HTTP only)*

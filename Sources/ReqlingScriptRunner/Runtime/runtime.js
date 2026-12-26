@@ -217,35 +217,49 @@
 
   // MARK: Request
 
+  /// `value` as a script may only read it. Unless a script is strict, a write to a frozen object does nothing and says
+  /// nothing.
+  function readOnly(value, name, protocol, example) {
+    const changeable = protocol === 'grpc' ? 'metadata' : 'headers, query, and path variables';
+    const refuse = (_, key) => fail(
+      `${name}.${String(key)} can't be set. A pre-request script can change only the request's ${changeable}, as with ${example}, or set a `
+      + 'variable the request uses.'
+    );
+    return new Proxy(Object.freeze(value), { set: refuse, deleteProperty: refuse });
+  }
+
   function buildRequest() {
     const template = native.request();
+    const headers = template.protocol === 'grpc' ? '.metadata' : '.headers';
+    const fixed = (value, name) => readOnly(value, `rq.request${name}`, template.protocol, `rq.request${headers}.upsert(name, value)`);
+    const list = (target, name) => fixed(rowList(() => native.requestRows(target), target, true), name);
     const request = {
       protocol: template.protocol,
       url: template.url,
-      headers: rowList(() => native.requestRows('header'), 'header', true),
+      headers: list('header', headers),
     };
     if (template.protocol === 'grpc') {
       request.metadata = request.headers;
       request.service = template.service;
       request.rpc = template.rpc;
-      request.messages = Object.freeze(template.messages.slice());
+      request.messages = fixed(template.messages.slice(), '.messages');
     } else {
-      request.query = rowList(() => native.requestRows('query'), 'query', true);
-      request.pathVariables = rowList(() => native.requestRows('pathVariable'), 'pathVariable', true);
+      request.query = list('query', '.query');
+      request.pathVariables = list('pathVariable', '.pathVariables');
     }
     if (template.protocol === 'http') {
       request.method = template.method;
-      request.body = template.body === null ? null : Object.freeze({
+      request.body = template.body === null ? null : fixed({
         mode: template.body.mode,
         raw: template.body.raw,
-        fields: Object.freeze(template.body.fields.map(([name, value]) => Object.freeze({ name, value }))),
-        graphQL: template.body.graphQL === null ? null : Object.freeze(Object.assign({}, template.body.graphQL)),
-      });
+        fields: fixed(template.body.fields.map(([name, value], index) => fixed({ name, value }, `.body.fields.${index}`)), '.body.fields'),
+        graphQL: template.body.graphQL === null ? null : fixed(Object.assign({}, template.body.graphQL), '.body.graphQL'),
+      }, '.body');
     }
     if (template.protocol === 'websocket') {
-      request.messages = Object.freeze(template.messages.slice());
+      request.messages = fixed(template.messages.slice(), '.messages');
     }
-    return Object.freeze(request);
+    return fixed(request, '');
   }
 
   // MARK: Response
@@ -762,6 +776,7 @@
   };
   Object.defineProperty(rq, 'request', {
     get: () => (request === undefined ? (request = buildRequest()) : request),
+    set: () => fail('rq.request can\'t be replaced.'),
     enumerable: true,
   });
   Object.defineProperty(rq, 'response', {
@@ -840,6 +855,7 @@
       promised,
       describe,
       fail,
+      readOnly,
       variableText,
     },
     enumerable: false,

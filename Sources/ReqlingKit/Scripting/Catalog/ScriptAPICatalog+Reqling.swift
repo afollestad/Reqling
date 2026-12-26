@@ -81,7 +81,7 @@ extension ScriptAPICatalog {
         .property("variables", .named("Variables"), "Every variable as `{{name}}` resolves it; a value set here lasts for this run."),
         .property("iterationData", .named("IterationData"), "This iteration's row of a folder or project run's data file."),
         .property("execution", .named("Execution"), "Skips this request, or picks what a folder or project run runs next."),
-        .property("request", .named("Request"), "The request as typed. Pre-request scripts can change its headers and query."),
+        .property("request", .named("Request"), "The request as typed. Pre-request scripts can change its headers, query, and path variables."),
         .property("cookies", .named("RequestCookies"), "The project's cookies for this request's URL, or for any other through `for(…)`."),
         .property("response", .named("Response"), "What came back; in a stream script, what the stream opened with.", phases: .opened),
         .method("onEvent", [handler("event", "StreamEvent")], returns: .void,

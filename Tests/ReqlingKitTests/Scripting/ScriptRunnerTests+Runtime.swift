@@ -222,6 +222,94 @@ extension ScriptRunnerTests {
         ])
     }
 
+    func testAssigningToTheRequestSaysWhatCanBeChanged() async {
+        let writes = [
+            "pm.request.body.raw = '{}'",
+            "pm.request.body = {}",
+            "pm.request.method = 'POST'",
+            "pm.request.url = 'https://elsewhere.test'",
+            "pm.request.url.query.page = 2",
+            "pm.request.url.variables.id = 7",
+            "pm.request.url.host = 'elsewhere.test'",
+            "pm.request.headers['X-Token'] = '1'",
+            "delete pm.request.body.raw",
+            "pm.request = {}",
+            "rq.request.body.raw = '{}'",
+            "rq.request.body.fields[0] = {}",
+            "rq.request.query.page = 2",
+            "rq.request.pathVariables.id = 7",
+            "Object.assign(rq.request, { url: 'https://elsewhere.test' })",
+            "rq.request = {}"
+        ]
+        let source = writes.map { "try { \($0); console.log('ignored') } catch (error) { console.log(error.message) }" }.joined(separator: "\n")
+
+        let run = await fixtures.run(ScriptFixtures.input(.preRequest, [source]))
+
+        func refusal(_ example: String) -> String {
+            "can't be set. A pre-request script can change only the request's headers, query, and path variables, as with \(example), "
+                + "or set a variable the request uses."
+        }
+        let postman = refusal("pm.request.headers.upsert({ key, value })")
+        let reqling = refusal("rq.request.headers.upsert(name, value)")
+        XCTAssertEqual(run.console, [
+            "pm.request.body.raw \(postman)",
+            "pm.request.body \(postman)",
+            "pm.request.method \(postman)",
+            "pm.request.url \(postman)",
+            "pm.request.url.query.page \(postman)",
+            "pm.request.url.variables.id \(postman)",
+            "pm.request.url.host \(postman)",
+            "pm.request.headers.X-Token \(postman)",
+            "pm.request.body.raw \(postman)",
+            "pm.request can't be replaced.",
+            "rq.request.body.raw \(reqling)",
+            "rq.request.body.fields.0 \(reqling)",
+            "rq.request.query.page \(reqling)",
+            "rq.request.pathVariables.id \(reqling)",
+            "rq.request.url \(reqling)",
+            "rq.request can't be replaced."
+        ])
+    }
+
+    func testAssigningToACallNamesOnlyItsMetadata() async {
+        let source = """
+        try { rq.request.metadata.authorization = "Bearer x" } catch (error) { console.log(error.message) }
+        try { pm.request.url = "elsewhere.test" } catch (error) { console.log(error.message) }
+        """
+
+        let run = await fixtures.run(ScriptFixtures.input(.preRequest, [source], request: ScriptFixtures.request("grpc")))
+
+        let refusal = "can't be set. A pre-request script can change only the request's metadata, as with"
+        XCTAssertEqual(run.console, [
+            "rq.request.metadata.authorization \(refusal) rq.request.metadata.upsert(name, value), or set a variable the request uses.",
+            "pm.request.url \(refusal) pm.request.headers.upsert({ key, value }), or set a variable the request uses."
+        ])
+    }
+
+    func testARequestsMessagesAndGraphQLQueryCantBeAssignedEither() async {
+        let source = #"""
+        for (const write of [() => { WRITE }, () => Object.freeze(rq.request)]) {
+          try { write(); console.log("done") } catch (error) { console.log(error.message.split(" can't")[0]) }
+        }
+        """#
+        func console(_ write: String, _ request: ScriptRequestSnapshot) async -> [String] {
+            await fixtures.run(ScriptFixtures.input(.preRequest, [source.replacingOccurrences(of: "WRITE", with: write)], request: request)).console
+        }
+        var graphQL = ScriptFixtures.request()
+        graphQL.body = ScriptRequestBody(mode: "graphQL", graphQLQuery: "{ me }")
+
+        for name in ["grpc", "websocket"] {
+            let refused = await console("rq.request.messages[0] = ''", ScriptFixtures.request(name))
+            XCTAssertEqual(refused, ["rq.request.messages.0", "done"], name)
+        }
+        let refused = await console("rq.request.body.graphQL.query = ''", graphQL)
+        XCTAssertEqual(refused, ["rq.request.body.graphQL.query", "done"])
+        var form = ScriptFixtures.request()
+        form.body = ScriptRequestBody(mode: "urlEncoded", fields: [ScriptRow(name: "page", value: "1")])
+        let refusedField = await console("rq.request.body.fields[0].value = '2'", form)
+        XCTAssertEqual(refusedField, ["rq.request.body.fields.0.value", "done"])
+    }
+
     func testGRPCCallsHaveMetadataButNoQuery() async {
         let run = await fixtures.run(ScriptFixtures.input(.preRequest, ["""
         rq.request.metadata.upsert("authorization", "Bearer x")
