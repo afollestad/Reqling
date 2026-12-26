@@ -79,6 +79,41 @@ final class JSONFormatterTests: XCTestCase {
         trimmed.forEach { printer.consume($0) }
         return printer.output
     }
+
+    func testARequestBodysVariablesStayWhole() {
+        let bodies = [
+            "{{a}}\n{{b}}": "{{a}}\n{{b}}",
+            #"{"id":{{userId}},"tags":[{{tag}},"{{name}}"],{{extra}}}"#: """
+            {
+              "id": {{userId}},
+              "tags": [
+                {{tag}},
+                "{{name}}"
+              ],
+              {{extra}}
+            }
+            """,
+            #"{"é":1{{zeros}}.5,"{{a":{{{b}}}}"#: """
+            {
+              "é": 1{{zeros}}.5,
+              "{{a": {
+                {{b}}
+              }
+            }
+            """,
+            "{{body}}": "{{body}}",
+            "[{{ $randomInt }},{}]": """
+            [
+              {{ $randomInt }},
+              {}
+            ]
+            """
+        ]
+        for (body, pretty) in bodies {
+            XCTAssertEqual(JSONFormatter.pretty(body, keepingTemplates: true), pretty)
+        }
+        XCTAssertNotEqual(JSONFormatter.pretty("[{{a}}]"), JSONFormatter.pretty("[{{a}}]", keepingTemplates: true), "A response has none")
+    }
 }
 
 /// The `Character`-walking printer `JSONFormatter` used to be.

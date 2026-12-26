@@ -1,4 +1,5 @@
 import Foundation
+import ReqlingTemplating
 
 /// Re-indents JSON text without parsing it into dictionaries, so key order, number spelling, and escapes are kept
 /// exactly as the server sent them. `JSONSerialization` would reorder object keys, which is wrong for an API client.
@@ -7,13 +8,29 @@ import Foundation
 /// untouched. Walking `Character`s instead spent most of its time on grapheme breaking, seconds for a large response.
 public enum JSONFormatter {
     /// The text pretty-printed with `indent`, or `nil` when it does not start like JSON (an object or array).
-    public static func pretty(_ text: String, indent: String = "  ") -> String? {
+    /// `keepingTemplates` copies each `{{name}}` whole, for a request's body: outside a string, its braces read as JSON's.
+    public static func pretty(_ text: String, indent: String = "  ", keepingTemplates: Bool = false) -> String? {
         var text = text
+        let templates = keepingTemplates ? templateRanges(in: text) : []
         let bytes = text.withUTF8 { buffer in
             // Never cancelled: `format` checks only when asked to.
-            try? format(buffer, indent: indent, checksCancellation: false)
+            try? format(buffer, indent: indent, templates: templates, checksCancellation: false)
         }
         return bytes.flatMap { $0 }.flatMap { String(bytes: $0, encoding: .utf8) }
+    }
+
+    /// The byte range of each `{{name}}`, in order.
+    private static func templateRanges(in text: String) -> [Range<Int>] {
+        var ranges: [Range<Int>] = []
+        var reached = text.startIndex
+        var offset = 0
+        for token in TemplateParser.tokens(in: text) {
+            let start = offset + text.utf8.distance(from: reached, to: token.range.lowerBound)
+            offset = start + text.utf8.distance(from: token.range.lowerBound, to: token.range.upperBound)
+            reached = token.range.upperBound
+            ranges.append(start..<offset)
+        }
+        return ranges
     }
 
     /// `data` pretty-printed with `indent`, or `nil` when it does not start like JSON. Throws once the current task is
@@ -33,6 +50,7 @@ public enum JSONFormatter {
     private static func format(
         _ bytes: UnsafeBufferPointer<UInt8>,
         indent: String,
+        templates: [Range<Int>] = [],
         checksCancellation: Bool
     ) throws(CancellationError) -> [UInt8]? {
         guard let base = bytes.baseAddress else {
@@ -48,7 +66,7 @@ public enum JSONFormatter {
         guard start < bytes.count, base[start] == UInt8(ascii: "{") || base[start] == UInt8(ascii: "[") else {
             return nil
         }
-        var printer = Printer(base: base, count: bytes.count, indent: Array(indent.utf8))
+        var printer = Printer(base: base, count: bytes.count, indent: Array(indent.utf8), templates: templates[...])
         try printer.print(from: start, checksCancellation: checksCancellation)
         return printer.output
     }
@@ -63,6 +81,8 @@ public enum JSONFormatter {
         let base: UnsafePointer<UInt8>
         let count: Int
         let indent: [UInt8]
+        /// The byte ranges of the `{{name}}`s not reached yet, in order.
+        private var templates: ArraySlice<Range<Int>>
         private(set) var output: [UInt8] = []
         /// A newline plus each depth's indentation, so a line costs one append however deep it is.
         private var lineStarts: [[UInt8]] = [[UInt8(ascii: "\n")]]
@@ -74,10 +94,11 @@ public enum JSONFormatter {
         /// Inside a bare number or literal at the top level, which only whitespace ends.
         private var inTopLevelScalar = false
 
-        init(base: UnsafePointer<UInt8>, count: Int, indent: [UInt8]) {
+        init(base: UnsafePointer<UInt8>, count: Int, indent: [UInt8], templates: ArraySlice<Range<Int>>) {
             self.base = base
             self.count = count
             self.indent = indent
+            self.templates = templates
             output.reserveCapacity(count + count / 4)
         }
 
@@ -100,10 +121,26 @@ public enum JSONFormatter {
                     index += 1
                 } else if startToken(byte) {
                     index += 1
+                } else if let end = template(at: index) {
+                    index = end
                 } else {
                     index = token(byte, at: index)
                 }
             }
+        }
+
+        /// Copies the `{{name}}` that starts at `start`, if one does, returning where it ends.
+        private mutating func template(at start: Int) -> Int? {
+            // Those inside a string went with it.
+            while let next = templates.first, next.lowerBound < start {
+                templates.removeFirst()
+            }
+            guard let next = templates.first, next.lowerBound == start else {
+                return nil
+            }
+            output.append(contentsOf: UnsafeBufferPointer(rebasing: UnsafeBufferPointer(start: base, count: count)[next]))
+            inTopLevelScalar = depth == 0
+            return next.upperBound
         }
 
         /// Breaks the line a token needs before it; returns true when that alone consumed `byte`, the end of an empty

@@ -100,7 +100,8 @@ private struct RawBodyEditor: View {
                 Spacer()
                 if language == .json {
                     Button("Beautify") {
-                        if let pretty = JSONFormatter.pretty(raw.text), !editorHandle.replaceAll(with: pretty, actionName: "Beautify") {
+                        if let pretty = JSONFormatter.pretty(raw.text, keepingTemplates: true),
+                           !editorHandle.replaceAll(with: pretty, actionName: "Beautify") {
                             raw.text = pretty
                         }
                     }
