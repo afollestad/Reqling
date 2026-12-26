@@ -27,6 +27,15 @@ final class TemplateParserTests: XCTestCase {
         XCTAssertEqual(TemplateParser.tokens(in: "{{a} b}} {{c}}").map(\.name), ["c"])
     }
 
+    func testABraceBeforeACombiningMarkIsStillABrace() {
+        let text = "{{host}}\u{301}/{{a}\u{301}{{b}}"
+
+        XCTAssertEqual(TemplateParser.tokens(in: text).map(\.name), ["host", "b"])
+        XCTAssertEqual(TemplateParser.tokens(in: text).first?.utf16Range, NSRange(location: 0, length: 8))
+        XCTAssertNil(TemplateParser.openTokenRange(in: "{{a}\u{301}b", cursor: 6))
+        XCTAssertEqual(TemplateParser.openTokenRange(in: "{{\u{301}a", cursor: 4), NSRange(location: 2, length: 2))
+    }
+
     /// Many `{{` before a distant `}}` once rescanned to the `}}` from every `{{`, which is quadratic.
     func testUnclosedReferencesBeforeADistantCloseStayLinear() {
         let text = String(repeating: "{{x", count: 50_000) + "}}"

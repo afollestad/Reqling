@@ -30,40 +30,42 @@ public enum TemplateParser {
     /// just after the `{{`: nothing in between can open a token, so text full of `{{` with a distant `}}` stays linear
     /// instead of rescanning to the `}}` once per `{{`.
     public static func tokens(in text: String) -> [TemplateToken] {
+        // By scalar, since a brace and a combining mark after it are one `Character`, which isn't a brace.
+        let scalars = text.unicodeScalars
         var tokens: [TemplateToken] = []
         let end = text.endIndex
         var index = text.startIndex
         while index < end {
-            guard text[index] == "{" else {
-                index = text.index(after: index)
+            guard scalars[index] == "{" else {
+                index = scalars.index(after: index)
                 continue
             }
-            let second = text.index(after: index)
-            guard second < end, text[second] == "{" else {
+            let second = scalars.index(after: index)
+            guard second < end, scalars[second] == "{" else {
                 index = second
                 continue
             }
-            let nameStart = text.index(after: second)
-            if nameStart < end, text[nameStart] == "{" {
+            let nameStart = scalars.index(after: second)
+            if nameStart < end, scalars[nameStart] == "{" {
                 // A run of braces opens its token at the last pair.
                 index = second
                 continue
             }
             var stop = nameStart
-            while stop < end, text[stop] != "{", text[stop] != "}", !text[stop].isNewline {
-                stop = text.index(after: stop)
+            while stop < end, scalars[stop] != "{", scalars[stop] != "}", !isNewline(scalars[stop]) {
+                stop = scalars.index(after: stop)
             }
-            guard stop < end, text[stop] == "}" else {
+            guard stop < end, scalars[stop] == "}" else {
                 // A `{` here may open the next token, so resume on it.
                 index = stop
                 continue
             }
-            let secondClose = text.index(after: stop)
-            guard secondClose < end, text[secondClose] == "}" else {
+            let secondClose = scalars.index(after: stop)
+            guard secondClose < end, scalars[secondClose] == "}" else {
                 index = secondClose
                 continue
             }
-            let close = text.index(after: secondClose)
+            let close = scalars.index(after: secondClose)
             let name = text[nameStart..<stop].trimmingCharacters(in: .whitespaces)
             if !name.isEmpty {
                 let range = index..<close
@@ -78,13 +80,13 @@ public enum TemplateParser {
     /// nil outside one. Template completion offers names there, and GraphQL completion stays out of it.
     public static func openTokenRange(in text: NSString, cursor: Int) -> NSRange? {
         let cursor = min(max(cursor, 0), text.length)
-        let open = text.range(of: "{{", options: .backwards, range: NSRange(location: 0, length: cursor))
+        let open = text.range(of: "{{", options: [.backwards, .literal], range: NSRange(location: 0, length: cursor))
         guard open.location != NSNotFound else {
             return nil
         }
         let start = NSMaxRange(open)
         let partial = text.substring(with: NSRange(location: start, length: cursor - start))
-        guard !partial.contains("}"), !partial.contains(where: \.isNewline) else {
+        guard !partial.unicodeScalars.contains(where: { $0 == "}" || isNewline($0) }) else {
             return nil
         }
         return NSRange(location: start, length: cursor - start)
@@ -99,5 +101,9 @@ public enum TemplateParser {
             }
             return token.name
         }
+    }
+
+    private static func isNewline(_ scalar: Unicode.Scalar) -> Bool {
+        Character(scalar).isNewline
     }
 }
