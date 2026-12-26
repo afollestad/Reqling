@@ -95,6 +95,22 @@ final class SyncRecordCoderTests: XCTestCase {
         XCTAssertEqual(try ProjectRecordCoder.document(document.id, from: Array(records.values), local: nil).document, document)
     }
 
+    func testAnItemsIDIsItsRecordsNameWhateverItsPayloadStates() throws {
+        let document = sampleDocument()
+        let shared = try XCTUnwrap(document.items.first?.id.description)
+        for stated in [[], [shared], [shared, shared]] {
+            let records = try ProjectRecordCoder.records(for: document).values.map { record in
+                var record = record
+                if record.type != .project, case .object(let members) = record.payload {
+                    record.payload = .object(stated.map { OrderedJSONMember(key: "id", value: .string($0)) } + members.filter { $0.key != "id" })
+                }
+                return record
+            }
+
+            XCTAssertEqual(try ProjectRecordCoder.document(document.id, from: records, local: document).document, document, "\(stated)")
+        }
+    }
+
     func testAZoneWithoutItsProjectOrDefaultEnvironmentIsRefused() throws {
         let document = sampleDocument()
         let records = try ProjectRecordCoder.records(for: document)

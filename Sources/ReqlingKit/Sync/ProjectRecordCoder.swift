@@ -125,13 +125,13 @@ enum ProjectRecordCoder {
             for record in records {
                 switch record.type {
                 case .folder:
-                    let folder = try decode(FolderPayload.self, from: record)
+                    let folder = try decodeItem(FolderPayload.self, from: record)
                     folders[folder.id] = folder
                 case .request:
-                    let request = try decode(RequestPayload.self, from: record)
+                    let request = try decodeItem(RequestPayload.self, from: record)
                     requests[request.item.id] = request
                 case .environment:
-                    let environment = try decode(RequestEnvironment.self, from: record)
+                    let environment = try decodeItem(RequestEnvironment.self, from: record)
                     environments[environment.id] = (environment, record.secrets)
                 case .project, .currentValues, .globalEnvironment, .projectTombstone, .personalSecrets:
                     continue
@@ -175,6 +175,16 @@ enum ProjectRecordCoder {
             throw SyncRecordError.unencodable
         }
         return try OrderedJSONParser.parse(text)
+    }
+
+    /// Decodes a folder, request, or environment under its record's name, which only one record can have. Payloads can
+    /// state one ID twice, as a participant could write them, which would build an item twice at each level around it.
+    private static func decodeItem<T: Decodable>(_ type: T.Type, from record: SyncRecord) throws -> T {
+        var record = record
+        if case .object(let members) = record.payload {
+            record.payload = .object(members.filter { $0.key != "id" } + [OrderedJSONMember(key: "id", value: .string(record.id.name))])
+        }
+        return try decode(type, from: record)
     }
 
     static func decode<T: Decodable>(_ type: T.Type, from record: SyncRecord) throws -> T {
