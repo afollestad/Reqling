@@ -212,7 +212,7 @@ struct MCPEnvironmentTools {
                     "newKey": MCPSchema.string("Renames it."),
                     "value": MCPSchema.string("Its new value."),
                     "enabled": MCPSchema.boolean("Whether requests can use it."),
-                    "secret": MCPSchema.boolean("Keep the value in the Keychain instead of the project's files.")
+                    "secret": MCPSchema.boolean("Keep the value in the Keychain instead of the project's files. Turning it off needs a new `value`.")
                 ], required: ["key"]), "The changes.", minItems: 1)
             ],
             required: ["variables"],
@@ -233,11 +233,15 @@ struct MCPEnvironmentTools {
                     }
                     variables[index].key = newKey
                 }
-                if let value = try change.optionalRawString("value") {
-                    variables[index].value = value
+                let value = try change.optionalRawString("value")
+                let isSecret = try change.optionalBool("secret") ?? variables[index].isSecret
+                // Kept, the stored value would be returned below and written into the project's files.
+                guard isSecret || !variables[index].isSecret || value != nil else {
+                    throw MCPToolError("`\(key)` is secret, so its value can't be shown; give a new `value` to make it plain.")
                 }
+                variables[index].value = value ?? variables[index].value
                 variables[index].isEnabled = try change.optionalBool("enabled") ?? variables[index].isEnabled
-                variables[index].isSecret = try change.optionalBool("secret") ?? variables[index].isSecret
+                variables[index].isSecret = isSecret
             }
             let updated = variables
             try changeVariables(of: target) { $0 = updated }

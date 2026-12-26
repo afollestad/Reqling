@@ -71,6 +71,33 @@ final class MCPEnvironmentToolsTests: XCTestCase {
         XCTAssertTrue(missing.contains("no variable `nope`"), missing)
     }
 
+    func testClearingTheSecretFlagNeedsANewValue() async throws {
+        _ = try await fixture.success("create_variables", ["project": projectArgument, "variables": [
+            ["key": "plain", "value": "1"],
+            ["key": "token", "value": "s3cr3t-value", "secret": true]
+        ]])
+
+        let refused = await fixture.failure("update_variables", ["project": projectArgument, "variables": [
+            ["key": "plain", "value": "2"],
+            ["key": "token", "secret": false]
+        ]])
+
+        XCTAssertTrue(refused.contains("`token` is secret"), refused)
+        XCTAssertFalse(refused.contains("s3cr3t-value"))
+        let kept = try fixture.document(project).defaultEnvironment.variables
+        XCTAssertEqual(kept.map(\.value), ["1", "s3cr3t-value"])
+        XCTAssertEqual(kept.map(\.isSecret), [false, true])
+        XCTAssertFalse(try fixture.storage.contents("environments/default.json", in: project).contains("s3cr3t-value"))
+
+        let replaced = try await fixture.success("update_variables", ["project": projectArgument, "variables": [
+            ["key": "token", "value": "public", "secret": false]
+        ]])
+
+        XCTAssertEqual(replaced["variables"]?.arrayValue?.last?["value"], "public")
+        XCTAssertEqual(try fixture.document(project).defaultEnvironment.variables.last?.isSecret, false)
+        XCTAssertTrue(try fixture.storage.secrets.secrets(for: project).isEmpty)
+    }
+
     func testEnvironmentsAreCreatedRenamedActivatedAndDeleted() async throws {
         let created = try await fixture.success("create_environment", [
             "project": projectArgument,
