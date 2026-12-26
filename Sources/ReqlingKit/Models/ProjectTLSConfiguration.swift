@@ -17,6 +17,23 @@ public struct ProjectTLSConfiguration: Hashable, Sendable, Codable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         clientCertificates = try container.decodeIfPresent([ClientCertificateEntry].self, forKey: .clientCertificates) ?? []
         caCertificates = try container.decodeIfPresent([ProjectPathReference].self, forKey: .caCertificates) ?? []
+        replaceRepeatedIDs()
+    }
+
+    /// Gives each entry that repeats an earlier one's ID its own, since a merge that kept both sides, or a copied entry,
+    /// repeats one. Passphrases and Keychain identities are found by the ID, so the new one comes from the repeated ID and
+    /// the entry's host, never its position: after the list changes, another host's entry must not get it.
+    private mutating func replaceRepeatedIDs() {
+        var seen: Set<CertificateEntryID> = []
+        var occurrences: [String: Int] = [:]
+        var names: [Int: String] = [:]
+        for (index, entry) in clientCertificates.enumerated() where !seen.insert(entry.id).inserted {
+            let name = "client-certificate/\(entry.id)/\(entry.hostPattern)"
+            let occurrence = occurrences[name, default: 0] + 1
+            occurrences[name] = occurrence
+            names[index] = "\(name)/\(occurrence)"
+        }
+        clientCertificates.deriveIDs(at: names.keys) { index, entry in names[index] ?? entry.id.description }
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -30,8 +47,8 @@ public struct ProjectTLSConfiguration: Hashable, Sendable, Codable {
 /// A passphrase (a PKCS#12 file's, or an encrypted PEM key's) lives in the Keychain through `SecretStore`, keyed by
 /// this entry's ID. A Keychain identity is machine specific, so the project file records only that one is expected and
 /// `WorkspaceStateStore` holds this Mac's reference to it.
-public struct ClientCertificateEntry: Hashable, Sendable, Codable, Identifiable {
-    public let id: CertificateEntryID
+public struct ClientCertificateEntry: ListRow, Codable {
+    public var id: CertificateEntryID
     public var hostPattern: String
     public var source: ClientCertificateSource
 

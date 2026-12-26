@@ -1,10 +1,11 @@
-/// A row of an editable list stored in a request file: query parameters, headers, form fields, and gRPC metadata.
+/// A row of an editable list stored in a project's files: query parameters, headers, form fields, gRPC metadata,
+/// WebSocket messages, and client certificates.
 ///
 /// Each row carries an ID, unique within its list and stored with it, so a merge can tell a row the draft edited
 /// from one changed elsewhere (`ListMerge`), and a table keeps focus on the right row. Rows built in memory get a
-/// random ID. A row stored without one gets an ID derived from where it sits in its file, so reading the same bytes
-/// twice yields equal documents: `ProjectDocument` compares by content, and a random ID would make every reload of
-/// an older file look like an external edit.
+/// random ID. A row a request file stores without one gets an ID derived from where it sits there, so reading the same
+/// bytes twice yields equal documents: `ProjectDocument` compares by content, and a random ID would make every reload
+/// of an older file look like an external edit.
 ///
 /// Anything that rebuilds a list (from text, as `HTTPRequestSpec.applyDisplayURL` does, or from an agent's input) must
 /// hand surviving rows their old IDs (`carryingIDs(into:reserving:name:)`), or every edit would read as a removal
@@ -35,8 +36,8 @@ extension ListRow {
 extension Array where Element: ListRow {
     /// Gives the rows at `indices` IDs derived from `name(index, row)`, salted (`#2`, `#3`, …) past every ID another
     /// row of the list, or `reserved`, holds. Deterministic, so rebuilding the same list from the same text yields
-    /// equal rows. Callers name rows by position and content, so rows two sides derived independently share an ID
-    /// only when they are the same row, never by sitting at the same index.
+    /// equal rows. Callers name rows by what they hold, never by index alone, so rows two sides derived independently
+    /// share an ID only when they are the same row.
     mutating func deriveIDs(
         at indices: some Sequence<Int>,
         reserving reserved: Set<Element.ID> = [],

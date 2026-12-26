@@ -44,6 +44,40 @@ final class HostPatternTests: XCTestCase {
     }
 }
 
+final class RepeatedCertificateIDTests: XCTestCase {
+    func testANewIDFollowsTheEntryItWasMadeForAndNoOther() throws {
+        let original = ClientCertificateEntry(hostPattern: "a.example.com", source: .keychainIdentity)
+        let copy = ClientCertificateEntry(id: original.id, hostPattern: "b.example.com", source: .keychainIdentity)
+        let added = ClientCertificateEntry(hostPattern: "c.example.com", source: .keychainIdentity)
+        let pasted = ClientCertificateEntry(id: original.id, hostPattern: "c.example.com", source: .keychainIdentity)
+        let elsewhere = ClientCertificateEntry(hostPattern: "a.example.com", source: .keychainIdentity)
+        let ids = try Self.loadedIDs([original, copy])
+
+        XCTAssertEqual(ids.first, original.id)
+        XCTAssertEqual(Set(ids).count, 2)
+        XCTAssertEqual(try Self.loadedIDs([original, added, copy]), [original.id, added.id, ids[1]], "An entry added above it")
+        XCTAssertEqual(try Self.loadedIDs([original, pasted, copy])[2], ids[1], "Another copy pasted above it")
+        XCTAssertFalse(try Self.loadedIDs([original, pasted]).contains(ids[1]), "Replaced by a copy for another host")
+        XCTAssertNotEqual(try Self.loadedIDs([elsewhere, elsewhere])[1], ids[1], "The same place in another project")
+    }
+
+    func testANewIDIsNeverOneAnotherEntryStates() throws {
+        let original = ClientCertificateEntry(hostPattern: "a.example.com", source: .keychainIdentity)
+        let taken = try Self.loadedIDs([original, original])[1]
+        let stating = ClientCertificateEntry(id: taken, hostPattern: "b.example.com", source: .keychainIdentity)
+
+        let ids = try Self.loadedIDs([original, original, stating, original])
+
+        XCTAssertEqual(Set(ids).count, 4)
+        XCTAssertEqual(ids[2], taken)
+    }
+
+    private static func loadedIDs(_ entries: [ClientCertificateEntry]) throws -> [CertificateEntryID] {
+        let data = try JSONEncoder().encode(ProjectTLSConfiguration(clientCertificates: entries))
+        return try JSONDecoder().decode(ProjectTLSConfiguration.self, from: data).clientCertificates.map(\.id)
+    }
+}
+
 final class CertificateTests: XCTestCase {
     func testImportsTheFixtureIdentityInMemory() throws {
         let identity = try PKCS12Importer.importIdentity(

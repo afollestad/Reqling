@@ -14,8 +14,8 @@ public enum ListMerge {
     /// survives. Rows only the other side has go right after their nearest preceding row from that side, or first when
     /// none precedes them.
     ///
-    /// IDs are unique within a list (`KeyedDecodingContainer.decodeRowsIfPresent` settles repeats). Should any list
-    /// still repeat one, rows cannot be told apart, so the whole list is one field: the draft's if edited, else stored.
+    /// Loading settles repeated IDs in most lists, but not in Global's variables. Where one repeats, rows cannot be told
+    /// apart, so the whole list is one field: the draft's if edited, else stored.
     public static func merge<Row: Identifiable & Equatable>(
         base: [Row],
         draft: [Row],

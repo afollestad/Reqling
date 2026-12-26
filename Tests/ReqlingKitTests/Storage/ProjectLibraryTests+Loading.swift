@@ -107,6 +107,24 @@ extension ProjectLibraryTests {
         XCTAssertEqual(try fixture.contents("requests/legacy.json", in: id), json)
     }
 
+    func testARepeatedClientCertificateIDIsReplacedAndStaysStable() throws {
+        let id = try fixture.library.createProject(named: "Certificates")
+        let entries = ["first.example.com", "second.example.com"].map { ClientCertificateEntry(hostPattern: $0, source: .keychainIdentity) }
+        try fixture.library.mutate(id) { $0.tls.clientCertificates = entries }
+        let file = try fixture.contents("project.json", in: id)
+        try fixture.write(
+            file.replacingOccurrences(of: entries[1].id.description, with: entries[0].id.description), to: "project.json", in: id
+        )
+
+        fixture.library.reload(id)
+
+        let loaded = try XCTUnwrap(fixture.library.document(id)).tls.clientCertificates
+        XCTAssertEqual(loaded.map(\.hostPattern), ["first.example.com", "second.example.com"])
+        XCTAssertEqual(loaded.first?.id, entries[0].id, "The first entry keeps the ID, and the passphrase stored for it")
+        XCTAssertNotEqual(loaded.last?.id, entries[0].id)
+        XCTAssertEqual(fixture.relaunched().document(id)?.tls.clientCertificates, loaded)
+    }
+
     func testAFinderCopyNeverDerivesAnIDAnEarlierCopyAlreadySaved() throws {
         let id = try fixture.library.createProject(named: "Copies")
         let original = RequestItem.http("Original")
