@@ -221,6 +221,97 @@ final class GraphQLTypeSystemTests: XCTestCase {
         XCTAssertTrue(decoded.issues.first?.contains("unknownDirective") == true, "\(decoded.issues)")
     }
 
+    func testAnSDLFileKeepsItsDefaultsAsWritten() async throws {
+        let sdl = """
+        directive @cost(weight: Int! = 1, scale: [Int!]) on FIELD_DEFINITION
+        type Query { a(one: One! = {a: 1}, all: [One!] = [ # both
+          {a: 1} {b: "}"}]): Int @cost }
+        input One { a: Int, b: String }
+        extend input One { c: Float! # its type
+          = # its value
+          1.50 }
+        extend type Query { d(text: String = \"""
+          a/"b"
+          c
+        \"""): Int }
+        interface Node { b(id: ID! = "é"): Int }
+        extend interface Node { e(one: Int! = 1): Int }
+        """
+
+        let decoded = try await GraphQLTypeSystem.loading(schemaFile: Data(sdl.utf8))
+
+        XCTAssertEqual(decoded.issues, [])
+        let schema = decoded.typeSystem
+        let inputs = schema.directives.filter { $0.name == "cost" }.flatMap(\.args) + (schema.field("a", on: "Query")?.args ?? [])
+            + (schema.type(named: "One")?.inputFields ?? []) + (schema.field("d", on: "Query")?.args ?? [])
+            + ["b", "e"].flatMap { schema.field($0, on: "Node")?.args ?? [] }
+        XCTAssertEqual(inputs.map { "\($0.name): \($0.type)" + ($0.defaultValue.map { " = \($0)" } ?? "") }, [
+            "weight: Int! = 1", "scale: [Int!]", "one: One! = { a: 1 }", #"all: [One!] = [{ a: 1 }, { b: "}" }]"#,
+            "a: Int", "b: String", "c: Float! = 1.50", #"text: String = "a/\"b\"\nc""#, #"id: ID! = "é""#, "one: Int! = 1"
+        ])
+    }
+
+    /// Such a file isn't valid, as one merged from several can be, but it still loads.
+    func testAnSDLFileThatDefinesAFieldTwiceKeepsItsLastDefault() async throws {
+        for (sdl, expected) in [
+            ("input A { a: Int! = 1 } input A { a: Int! }", "Int!"),
+            ("input A { a: Int! } input A { a: Int! = 1 }", "Int! = 1"),
+            ("input A { a: Int! = 1 } extend input A { a: Int! }", "Int!"),
+            ("extend input A { a: Int = 2 } input A { a: Int = 1 }", "Int = 2")
+        ] {
+            let decoded = try await GraphQLTypeSystem.loading(schemaFile: Data("type Query { a: Int } \(sdl)".utf8))
+
+            let field = try XCTUnwrap(decoded.typeSystem.type(named: "A")?.inputField("a"))
+            XCTAssertEqual("\(field.type)" + (field.defaultValue.map { " = \($0)" } ?? ""), expected, sdl)
+        }
+    }
+
+    /// GraphQLSwift keeps both directives, and ignores an extension of another kind.
+    func testADefaultNeverMovesToAnotherDefinition() async throws {
+        for (first, second) in [("Int!", "Int! = 1"), ("Int! = 1", "Int!"), ("Int! = 1", "Int = 2")] {
+            let decoded = try await GraphQLTypeSystem.loading(schemaFile: Data("""
+            type Query { a: Int }
+            directive @a(a: \(first)) on FIELD
+            directive @a(a: \(second)) on FIELD
+            interface A { a(a: \(first)): Int }
+            extend type A { a(a: \(second)): Int }
+            """.utf8))
+
+            let directives = decoded.typeSystem.directives.filter { $0.name == "a" }.flatMap(\.args)
+            let field = try XCTUnwrap(decoded.typeSystem.field("a", on: "A")?.args.first)
+            XCTAssertEqual((directives + [field]).map { "\($0.type)" + ($0.defaultValue.map { " = \($0)" } ?? "") }, [first, second, first])
+        }
+    }
+
+    /// GraphQLSwift overflows the stack on the first two, and takes twice as long for each level of the others.
+    func testAnSDLFileWithDefaultsMadeToHangLoads() async throws {
+        let nested = String(repeating: "[", count: 60) + String(repeating: "]", count: 60)
+        for sdl in [
+            "input A { a: A = {} }", "input A { b: B = {} } input B { a: [A] = [{}] }", "input A { a: Int = \(nested) }",
+            "enum E { A } input A { a: E = \(nested) }", "type A { a: Int @deprecated(reason: \(nested)) }",
+            "scalar A @specifiedBy(url: \(nested))", "directive @a(a: Int @deprecated(reason: \(nested))) on FIELD",
+            "type A { a: directive @deprecated(reason: \(nested)) } scalar directive"
+        ] {
+            let decoded = try await GraphQLTypeSystem.loading(schemaFile: Data("type Query { a: Int } \(sdl)".utf8))
+
+            XCTAssertEqual(decoded.issues, [], sdl)
+        }
+    }
+
+    func testAnSDLFileNestedTooDeepIsRefused() async throws {
+        func sdl(nesting levels: Int) -> Data {
+            Data("type Query { a: \(String(repeating: "[", count: levels - 1))Int\(String(repeating: "]", count: levels - 1)) }".utf8)
+        }
+
+        _ = try await GraphQLTypeSystem.loading(schemaFile: sdl(nesting: 64))
+        do {
+            _ = try await GraphQLTypeSystem.loading(schemaFile: sdl(nesting: 65))
+            XCTFail("Loaded a schema nested too deep")
+        } catch {
+            XCTAssertEqual(error.message, "The schema nests deeper than 64 levels, too deep to read.")
+        }
+    }
+
     // MARK: - Printing
 
     /// Descriptions with leading indentation, surrounding blank lines, or control characters cannot be block strings

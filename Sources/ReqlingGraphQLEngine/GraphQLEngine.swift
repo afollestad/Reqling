@@ -20,12 +20,18 @@ public enum GraphQLEngine {
         query introspectionQuery: String
     ) async throws(GraphQLEngineError) -> (json: Data, issues: [String]) {
         var issues: [String] = []
+        let plain: (sdl: String, defaults: [[String]: Default])
+        do {
+            plain = try withoutDefaults(sdl)
+        } catch {
+            throw GraphQLEngineError("The schema could not be read: \(describe(error, in: sdl))")
+        }
         let schema: GraphQLSchema
         do {
-            schema = try buildSchema(source: source(sdl))
+            schema = try buildSchema(source: source(plain.sdl))
         } catch {
             do {
-                schema = try buildSchema(source: source(sdl), assumeValid: true, assumeValidSDL: true)
+                schema = try buildSchema(source: source(plain.sdl), assumeValid: true, assumeValidSDL: true)
                 issues.append("The schema has problems, so some checks may be off: \(describe(error, in: sdl))")
             } catch {
                 throw GraphQLEngineError("The schema could not be read: \(describe(error, in: sdl))")
@@ -43,7 +49,7 @@ public enum GraphQLEngine {
         }
         issues += result.errors.map { "Introspection reported: \(cleanMessage($0.message))" }
         do {
-            return (withInputFieldDefaults(try GraphQLJSONEncoder().encode(result), from: schema), issues)
+            return (restoring(plain.defaults, in: try GraphQLJSONEncoder().encode(result)), issues)
         } catch {
             throw GraphQLEngineError("The schema could not be introspected: \(error.localizedDescription)")
         }
@@ -55,41 +61,6 @@ public enum GraphQLEngine {
     /// `text`, which `line(atUTF8Offset:in:)` and `utf16Offset(ofUTF8Offset:in:)` allow for.
     static func source(_ text: String) -> Source {
         Source(body: text + "    ")
-    }
-
-    /// GraphQLSwift's introspection reports no default for an input object's fields (its `__InputValue.defaultValue`
-    /// resolver reads only arguments), so `limit: Int! = 10` would read as required. The schema still has each field's
-    /// definition, whose default prints as the literal introspection would have sent.
-    private static func withInputFieldDefaults(_ json: Data, from schema: GraphQLSchema) -> Data {
-        guard var response = try? JSONSerialization.jsonObject(with: json) as? [String: Any],
-              var data = response["data"] as? [String: Any],
-              var schemaObject = data["__schema"] as? [String: Any],
-              let types = schemaObject["types"] as? [[String: Any]] else {
-            return json
-        }
-        schemaObject["types"] = types.map { type -> [String: Any] in
-            guard type["kind"] as? String == "INPUT_OBJECT",
-                  let name = type["name"] as? String,
-                  let definitions = try? (schema.getType(name: name) as? GraphQLInputObjectType)?.fields(),
-                  let inputFields = type["inputFields"] as? [[String: Any]] else {
-                return type
-            }
-            var type = type
-            type["inputFields"] = inputFields.map { field -> [String: Any] in
-                guard field["defaultValue"] is NSNull || field["defaultValue"] == nil,
-                      let fieldName = field["name"] as? String,
-                      let literal = definitions[fieldName]?.astNode?.defaultValue else {
-                    return field
-                }
-                var field = field
-                field["defaultValue"] = GraphQL.print(ast: literal)
-                return field
-            }
-            return type
-        }
-        data["__schema"] = schemaObject
-        response["data"] = data
-        return (try? JSONSerialization.data(withJSONObject: response)) ?? json
     }
 }
 
