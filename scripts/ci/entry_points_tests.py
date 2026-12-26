@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import os
+import re
 import unittest
 from pathlib import Path
 
 CI_DIRECTORY = Path(__file__).parent
 SCRIPTS_DIRECTORY = CI_DIRECTORY.parent
+WORKFLOWS_DIRECTORY = SCRIPTS_DIRECTORY.parent / ".github" / "workflows"
 
 
 def entry_points() -> list[Path]:
@@ -30,6 +32,29 @@ class EntryPointsTests(unittest.TestCase):
                 first_line = path.read_text(encoding="utf-8").splitlines()[0]
                 expected = "#!/usr/bin/env python3" if path.suffix == ".py" else "#!/bin/bash"
                 self.assertEqual(first_line, expected)
+
+
+class NpmInstallTests(unittest.TestCase):
+    """An npm package runs beside the release's write token, so a new version must arrive by a commit."""
+
+    def test_every_global_install_names_an_exact_version_and_a_date(self) -> None:
+        installs = [
+            line.strip()
+            for workflow in sorted(WORKFLOWS_DIRECTORY.glob("*.yml"))
+            for line in workflow.read_text(encoding="utf-8").splitlines()
+            if re.search(r"\bnpm (install|i|add)\b", line)
+        ]
+        self.assertTrue(installs)
+        for install in installs:
+            with self.subTest(install=install):
+                self.assertRegex(install, r"npm install --global --before \d{4}-\d{2}-\d{2} \S+@\d+\.\d+\.\d+$")
+
+    def test_the_signing_keychain_is_gone_before_npm_runs(self) -> None:
+        workflow = (WORKFLOWS_DIRECTORY / "release.yml").read_text(encoding="utf-8")
+        deletion = workflow.index("run: scripts/ci/delete-signing-keychain.sh")
+        self.assertLess(workflow.index("run: scripts/ci/create-release-zip.sh"), deletion)
+        self.assertLess(deletion, workflow.index("uses: actions/setup-node"))
+        self.assertLess(deletion, workflow.index("npm install"))
 
 
 if __name__ == "__main__":

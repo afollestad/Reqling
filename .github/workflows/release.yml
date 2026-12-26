@@ -160,6 +160,10 @@ jobs:
         id: package
         run: scripts/ci/create-release-zip.sh
 
+      # Before any step that runs npm packages, which have no business near the signing identity.
+      - name: Delete signing keychain
+        run: scripts/ci/delete-signing-keychain.sh
+
       - name: Upload canary app
         if: needs.detect.outputs.mode == 'canary'
         uses: actions/upload-artifact@v7
@@ -203,11 +207,14 @@ jobs:
 
       - name: Install Copilot CLI
         if: needs.detect.outputs.mode == 'release'
-        run: npm install --global @github/copilot
+        # `--before` holds its dependencies to that date too; move both together.
+        run: npm install --global --before 2026-11-26 @github/copilot@1.0.116
 
       - name: Build release notes with Copilot
         if: needs.detect.outputs.mode == 'release'
         env:
+          # Off by default in CI; set so the pin doesn't rest on Copilot detecting CI.
+          COPILOT_AUTO_UPDATE: "false"
           GITHUB_TOKEN: ${{ github.token }}
           PREVIOUS_TAG: ${{ steps.previous_tag.outputs.tag }}
           RELEASE_NOTES_BASE: ${{ steps.previous_tag.outputs.notes_base }}
