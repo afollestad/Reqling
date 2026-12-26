@@ -34,7 +34,7 @@ final class LiveEventBuffer<Event: Sendable>: Sendable {
     /// nothing else bounds what's queued here.
     func appendControl(_ event: Event, replacing isReplaced: ((Event) -> Bool)? = nil) {
         deliver { state in
-            if let isReplaced, let index = state.control[state.controlHead...].firstIndex(where: { isReplaced($0.event) }) {
+            if let isReplaced, let index = state.control.firstIndex(where: { isReplaced($0.event) }) {
                 state.control.remove(at: index)
             }
             state.control.append((state.nextOrdinal, event))
@@ -125,12 +125,11 @@ final class LiveEventBuffer<Event: Sendable>: Sendable {
         let isSent: Bool
     }
 
-    /// Two queues, merged by `ordinal` on the way out, so dropping a message never disturbs the other events. Each
-    /// queue advances a head index and compacts occasionally, rather than shifting on every removal; a message's slot is
-    /// emptied as it leaves, since thousands can wait to be compacted.
+    /// Two queues, merged by `ordinal` on the way out, so dropping a message never disturbs the other events. Messages,
+    /// of which thousands can wait, advance a head index and compact occasionally, rather than shifting on every removal;
+    /// each one's slot is emptied as it leaves.
     private struct State {
         var control: [(ordinal: Int, event: Event)] = []
-        var controlHead = 0
         var messages: [Message?] = []
         var messageHead = 0
         var messageBytes = 0
@@ -180,11 +179,9 @@ final class LiveEventBuffer<Event: Sendable>: Sendable {
                 reportedReceived = droppedReceived
                 return omitted(droppedSent, droppedReceived)
             }
-            let nextControl = controlHead < control.count ? control[controlHead].ordinal : nil
             let nextMessage = messageHead < messages.count ? messages[messageHead]?.ordinal : nil
-            if let nextControl, nextMessage.map({ nextControl < $0 }) ?? true {
-                defer { controlHead += 1 }
-                return control[controlHead].event
+            if let nextControl = control.first?.ordinal, nextMessage.map({ nextControl < $0 }) ?? true {
+                return control.removeFirst().event
             }
             return takeOldestMessage()?.event
         }
@@ -193,10 +190,6 @@ final class LiveEventBuffer<Event: Sendable>: Sendable {
             if messageHead > 1_024, messageHead * 2 > messages.count {
                 messages.removeFirst(messageHead)
                 messageHead = 0
-            }
-            if controlHead > 64, controlHead * 2 > control.count {
-                control.removeFirst(controlHead)
-                controlHead = 0
             }
         }
     }

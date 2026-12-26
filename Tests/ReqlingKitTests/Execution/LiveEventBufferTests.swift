@@ -70,6 +70,19 @@ final class LiveEventBufferTests: XCTestCase {
         XCTAssertNotNil(queued)
     }
 
+    func testAnEventThatIsNotAMessageIsFreedOnceDelivered() async {
+        let buffer = LiveEventBuffer<Payload?>(messageLimit: 2, byteLimit: 100) { _, _ in nil }
+        weak var delivered: Payload?
+        do {
+            let payload = Payload()
+            delivered = payload
+            buffer.appendControl(payload)
+        }
+        _ = await buffer.next()
+
+        XCTAssertNil(delivered)
+    }
+
     func testAnEventReplacesOnlyTheQueuedOneItSupersedes() async {
         let buffer = LiveEventBuffer<String>(messageLimit: 10, byteLimit: 100) { _, _ in "omitted" }
         buffer.appendControl("opened")
