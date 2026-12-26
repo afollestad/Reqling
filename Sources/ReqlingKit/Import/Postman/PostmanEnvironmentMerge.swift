@@ -49,7 +49,7 @@ public enum PostmanEnvironmentMerge {
     public static func merge(_ imported: [Variable], into environment: inout RequestEnvironment) -> (added: [String], updated: [String]) {
         var added: [String] = []
         var updated: [String] = []
-        for variable in imported {
+        for variable in resolving(imported) {
             // The last of a key's variables is the one that resolves, so it's the one Postman's value replaces.
             guard let index = environment.variables.lastIndex(where: { $0.key == variable.key }) else {
                 environment.variables.append(Variable(key: variable.key, value: variable.value, isEnabled: variable.isEnabled,
@@ -65,12 +65,27 @@ public enum PostmanEnvironmentMerge {
             existing.isSecret = existing.isSecret || variable.isSecret
             if existing != environment.variables[index] {
                 environment.variables[index] = existing
-                if !updated.contains(variable.key) && !added.contains(variable.key) {
-                    updated.append(variable.key)
-                }
+                updated.append(variable.key)
             }
         }
         return (added, updated)
+    }
+
+    /// One variable per key: the last enabled one, which Postman resolves, or the last when none is. Secret if any was.
+    private static func resolving(_ imported: [Variable]) -> [Variable] {
+        var kept: [Variable] = []
+        for variable in imported {
+            guard let index = kept.firstIndex(where: { $0.key == variable.key }) else {
+                kept.append(variable)
+                continue
+            }
+            let isSecret = kept[index].isSecret || variable.isSecret
+            if variable.isEnabled || !kept[index].isEnabled {
+                kept[index] = variable
+            }
+            kept[index].isSecret = isSecret
+        }
+        return kept
     }
 
     private static func merge(_ file: PostmanVariableFile, into targets: inout Targets) -> (ImportEnvironmentChange, EnvironmentID) {

@@ -25,6 +25,27 @@ final class PostmanEnvironmentMergeTests: XCTestCase {
         XCTAssertEqual(updated, ["host", "off"])
     }
 
+    func testAKeyListedTwiceTakesItsLastEnabledValue() {
+        var environment = RequestEnvironment(name: "Staging", variables: [Variable(key: "host", value: "stored")])
+
+        let (added, updated) = PostmanEnvironmentMerge.merge([
+            Variable(key: "host", value: "first"),
+            Variable(key: "token", value: "old", isEnabled: false, isSecret: true),
+            Variable(key: "host", value: "used"),
+            Variable(key: "token", value: "current"),
+            Variable(key: "host", value: "off", isEnabled: false),
+            Variable(key: "spare", value: "1", isEnabled: false),
+            Variable(key: "spare", value: "2", isEnabled: false, isSecret: true)
+        ], into: &environment)
+
+        XCTAssertEqual(environment.variables.map(\.key), ["host", "token", "spare"])
+        XCTAssertEqual(environment.variables.map(\.value), ["used", "current", "2"])
+        XCTAssertEqual(environment.variables.map(\.isEnabled), [true, true, false])
+        XCTAssertEqual(environment.variables.map(\.isSecret), [false, true, true], "secret if any of them is")
+        XCTAssertEqual(added, ["token", "spare"])
+        XCTAssertEqual(updated, ["host"])
+    }
+
     func testFilesMergeIntoTheEnvironmentOfTheirNameOrAreAdded() throws {
         let staging = RequestEnvironment(name: "Staging", variables: [Variable(key: "host", value: "old")])
         var targets = PostmanEnvironmentMerge.Targets(
