@@ -416,11 +416,6 @@ extension LibrarySync {
         if changedScripts, lifecycle.workspace.projectState(id).scriptTrust == .trusted {
             lifecycle.workspace.updateProject(id) { $0.scriptTrust = .unknown }
         }
-        // A certificate entry whose host another Mac changed no longer presents the Keychain identity chosen here.
-        let hosts = Dictionary((previous?.tls.clientCertificates ?? []).map { ($0.id, $0.hostPattern) }) { first, _ in first }
-        for entry in document.tls.clientCertificates where hosts[entry.id].map({ $0 != entry.hostPattern }) ?? false {
-            lifecycle.workspace.setKeychainIdentity(nil, for: entry.id)
-        }
         let before = Set(previous?.allRequests.map(\.0.id) ?? [])
         let after = Set(document.allRequests.map(\.0.id))
         removedRequests[id, default: []].formUnion(before.subtracting(after))

@@ -37,7 +37,7 @@ struct MCPTLSTools {
             description: "Sets a project's client certificates and CA certificates. Each list given replaces the current one, so "
                 + "list existing certificates by `id` to keep them; omitted lists stay. A new client certificate needs a PKCS#12 "
                 + "`file` (.p12/.pfx), or a PEM `certificate` and its `key` (the same path when one file holds both); Keychain "
-                + "identities can only be chosen in Reqling's window, and are kept by `id`.",
+                + "identities can only be chosen in Reqling's window, and are kept while their `id` and `hostPattern` stay.",
             properties: [
                 "project": MCPSchema.project,
                 "clientCertificates": MCPSchema.array(MCPSchema.object([
@@ -67,9 +67,9 @@ struct MCPTLSTools {
                 guard kept.count == tls.clientCertificates.count else {
                     throw MCPToolError("`clientCertificates` lists one certificate's `id` more than once.")
                 }
-                for removed in document.tls.clientCertificates.map(\.id) where !kept.contains(removed) {
-                    passphrases.updateValue(nil, forKey: removed)
-                    context.workspace.setKeychainIdentity(nil, for: removed)
+                for removed in document.tls.clientCertificates where !kept.contains(removed.id) {
+                    passphrases.updateValue(nil, forKey: removed.id)
+                    context.workspace.setKeychainIdentity(nil, for: removed, in: project.id)
                 }
             }
             if let authorities = try arguments.objects("caCertificates", allowed: ["path", "local"]) {
@@ -122,7 +122,7 @@ struct MCPTLSTools {
         }
         if let source = try source(entry, replacing: certificate.source, of: certificate.id, in: project) {
             if certificate.source == .keychainIdentity {
-                context.workspace.setKeychainIdentity(nil, for: certificate.id)
+                context.workspace.setKeychainIdentity(nil, for: certificate, in: project.id)
             }
             certificate.source = source
         }
@@ -195,7 +195,7 @@ struct MCPTLSTools {
                     description["key"] = context.describePath(key, in: .clientCertificate(entry.id), of: project, identity: true)
                 case .keychainIdentity:
                     description["source"] = "keychainIdentity"
-                    description["chosenOnThisMac"] = .bool(context.workspace.keychainIdentity(for: entry.id) != nil)
+                    description["chosenOnThisMac"] = .bool(context.workspace.keychainIdentity(for: entry, in: project) != nil)
                 }
                 return .object(description)
             }),

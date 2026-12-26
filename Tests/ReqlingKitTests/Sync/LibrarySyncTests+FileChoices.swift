@@ -95,4 +95,32 @@ extension LibrarySyncTests {
             }
         } }
     }
+
+    /// Recorded for an entry alone, which whoever shares a project or hands over its folder can state too.
+    func testKeychainIdentitiesFromAnEarlierVersionGoOnlyToYourOwnProjectsListedAtLaunch() async throws {
+        let (participant, _) = try await makeParticipant()
+        defer { participant.cleanUp() }
+        let entries = ["shared.test", "own.test", "later.test"].map { ClientCertificateEntry(hostPattern: $0, source: .keychainIdentity) }
+        let shared = try await share(with: participant)
+        try macA.library.mutate(shared) { $0.tls.clientCertificates = [entries[0]] }
+        await macA.sync.syncNow()
+        await participant.sync.syncNow()
+        XCTAssertEqual(participant.library.document(shared)?.tls.clientCertificates, [entries[0]])
+        let own = try participant.lifecycle.createProject(named: "Mine")
+        try participant.library.mutate(own) { $0.tls.clientCertificates = [entries[1]] }
+        participant.workspace.update { state in
+            state.unclaimedKeychainIdentities = Dictionary(uniqueKeysWithValues: entries.map { ($0.id.description, Data([1])) })
+        }
+
+        participant.lifecycle.settleEarlierKeychainIdentities()
+        let later = try participant.lifecycle.createProject(named: "Later")
+        try participant.library.mutate(later) { $0.tls.clientCertificates = [entries[2]] }
+        participant.library.setSharing(nil, for: shared)
+        participant.lifecycle.settleEarlierKeychainIdentities()
+
+        for (entry, project) in zip(entries, [shared, own, later]) {
+            let expected = project == own ? Data([1]) : nil
+            XCTAssertEqual(participant.workspace.keychainIdentity(for: entry, in: project), expected, entry.hostPattern)
+        }
+    }
 }

@@ -67,7 +67,7 @@ extension RequestRunner {
             library.certificatePassphrase(for: entry.id, in: project).map { (entry.id, $0) }
         })
         let references = Dictionary(uniqueKeysWithValues: entries.compactMap { entry in
-            workspace.keychainIdentity(for: entry.id).map { (entry.id, $0) }
+            workspace.keychainIdentity(for: entry, in: project).map { (entry.id, $0) }
         })
         let resolver = ProjectTLSResolver(
             configuration: configuration,

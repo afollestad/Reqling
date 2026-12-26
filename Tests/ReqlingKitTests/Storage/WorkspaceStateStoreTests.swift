@@ -1,5 +1,5 @@
 import Foundation
-import ReqlingKit
+@testable import ReqlingKit
 import XCTest
 
 @MainActor
@@ -65,6 +65,62 @@ final class WorkspaceStateStoreTests: XCTestCase {
         store.forgetProject(project, keepingLocalPaths: false)
 
         XCTAssertNil(store.state.projects[project.description])
+    }
+
+    /// Project files hold only the entry, so anyone who edits one can state another project's ID, or point it elsewhere.
+    func testAKeychainIdentityIsOnlyForTheProjectAndHostItWasChosenFor() throws {
+        let directory = try TemporaryDirectory()
+        defer { directory.remove() }
+        let file = directory.file("workspace.json")
+        let store = WorkspaceStateStore(fileURL: file)
+        let project = ProjectID()
+        let entry = ClientCertificateEntry(hostPattern: "api.test", source: .keychainIdentity)
+        var moved = entry
+        moved.hostPattern = "elsewhere.test"
+
+        store.setKeychainIdentity(Data([1]), for: entry, in: project)
+
+        XCTAssertEqual(WorkspaceStateStore(fileURL: file).keychainIdentity(for: entry, in: project), Data([1]))
+        XCTAssertNil(store.keychainIdentity(for: moved, in: project))
+        XCTAssertNil(store.keychainIdentity(for: entry, in: ProjectID()))
+        store.forgetProject(project)
+        XCTAssertEqual(store.keychainIdentity(for: entry, in: project), Data([1]), "Adding the folder back still finds it")
+        store.setKeychainIdentity(nil, for: entry, in: project)
+        XCTAssertNil(store.keychainIdentity(for: entry, in: project))
+        store.setKeychainIdentity(Data([1]), for: entry, in: project)
+        store.forgetProject(project, keepingLocalPaths: false)
+        XCTAssertNil(store.keychainIdentity(for: entry, in: project))
+    }
+
+    func testAKeychainIdentityInAnEarlierVersionsFileGoesToTheFirstProjectThatClaimsIt() throws {
+        let directory = try TemporaryDirectory()
+        defer { directory.remove() }
+        let file = directory.file("workspace.json")
+        let entry = ClientCertificateEntry(hostPattern: "api.test", source: .keychainIdentity)
+        try Data(#"{"keychainIdentities": {"\#(entry.id)": "AQ=="}}"#.utf8).write(to: file)
+        let project = ProjectID()
+
+        WorkspaceStateStore(fileURL: file).claimKeychainIdentities(in: project, for: [entry])
+        let store = WorkspaceStateStore(fileURL: file)
+        store.claimKeychainIdentities(in: ProjectID(), for: [entry])
+
+        XCTAssertEqual(store.keychainIdentity(for: entry, in: project), Data([1]))
+        XCTAssertEqual(store.state.projects.count, 1)
+    }
+
+    func testAKeychainIdentityChosenSinceStaysWhenAnEarlierVersionsIsClaimed() throws {
+        let directory = try TemporaryDirectory()
+        defer { directory.remove() }
+        let entry = ClientCertificateEntry(hostPattern: "api.test", source: .keychainIdentity)
+        let project = ProjectID()
+        let store = WorkspaceStateStore(fileURL: directory.file("workspace.json"))
+        store.update { $0.unclaimedKeychainIdentities = [entry.id.description: Data([1])] }
+        store.setKeychainIdentity(Data([2]), for: entry, in: project)
+
+        store.claimKeychainIdentities(in: project, for: [entry])
+
+        XCTAssertEqual(store.keychainIdentity(for: entry, in: project), Data([2]))
+        XCTAssertEqual(store.state.unclaimedKeychainIdentities, [:])
     }
 
     /// A state file from before the inspector had panels shows the run history, as it did then.

@@ -9,7 +9,9 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
     /// Local paths recorded before they were kept per project. `WorkspaceStateStore.reconcileChoices(in:holding:)`
     /// moves each into the project that references it as that project loads.
     public var unclaimedLocalPaths: [String: String] = [:]
-    public var keychainIdentities: [String: Data] = [:]
+    /// Keychain identities recorded before they were kept per project, by `CertificateEntryID`.
+    /// `ProjectLifecycle.settleEarlierKeychainIdentities()` empties it at launch.
+    public var unclaimedKeychainIdentities: [String: Data] = [:]
     public var selection: WorkspaceSelection?
     /// Whether the window shows the inspector beside the selected request's editor. Named for the run history, which
     /// was its only panel; `inspectorPanel` says which shows.
@@ -24,7 +26,7 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         projects = try container.decodeIfPresent([String: ProjectWorkspaceState].self, forKey: .projects) ?? [:]
         unclaimedLocalPaths = try container.decodeIfPresent([String: String].self, forKey: .unclaimedLocalPaths) ?? [:]
-        keychainIdentities = try container.decodeIfPresent([String: Data].self, forKey: .keychainIdentities) ?? [:]
+        unclaimedKeychainIdentities = try container.decodeIfPresent([String: Data].self, forKey: .unclaimedKeychainIdentities) ?? [:]
         selection = try container.decodeIfPresent(WorkspaceSelection.self, forKey: .selection)
         showsRunHistory = try container.decodeIfPresent(Bool.self, forKey: .showsRunHistory) ?? false
         inspectorPanel = (try? container.decodeIfPresent(InspectorPanel.self, forKey: .inspectorPanel)) ?? .history
@@ -33,7 +35,7 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case projects
         case unclaimedLocalPaths = "localPaths"
-        case keychainIdentities
+        case unclaimedKeychainIdentities = "keychainIdentities"
         case selection
         case showsRunHistory
         case inspectorPanel
@@ -68,6 +70,8 @@ public struct ProjectWorkspaceState: Codable, Equatable, Sendable {
     /// body at one, by any reference, can't send this Mac's private key. Marks are never dropped; they're few, and a
     /// change that removes a certificate entry in the same breath as reusing its file must still find it marked.
     public var identityFiles: Set<String> = []
+    /// The Keychain identities chosen here for this project's client certificates, by `CertificateEntryID`.
+    public var keychainIdentities: [String: KeychainIdentityChoice] = [:]
     /// Whether this project's scripts may run on this Mac.
     public var scriptTrust: ScriptTrust = .unknown
 
@@ -83,6 +87,7 @@ public struct ProjectWorkspaceState: Codable, Equatable, Sendable {
         chosenOutsidePaths = try container.decodeIfPresent(Set<String>.self, forKey: .chosenOutsidePaths) ?? []
         chosenOutsideSlots = Self.slots(in: container, forKey: .chosenOutsideSlots, of: chosenOutsidePaths)
         identityFiles = try container.decodeIfPresent(Set<String>.self, forKey: .identityFiles) ?? []
+        keychainIdentities = try container.decodeIfPresent([String: KeychainIdentityChoice].self, forKey: .keychainIdentities) ?? [:]
         scriptTrust = (try? container.decodeIfPresent(ScriptTrust.self, forKey: .scriptTrust)) ?? .unknown
     }
 
@@ -113,6 +118,7 @@ public struct ProjectWorkspaceState: Codable, Equatable, Sendable {
         case chosenOutsidePaths
         case chosenOutsideSlots
         case identityFiles
+        case keychainIdentities
         case scriptTrust
     }
 }
@@ -124,6 +130,18 @@ public struct WorkspaceSelection: Codable, Equatable, Hashable, Sendable {
     public init(projectID: ProjectID, nodeID: RequestNodeID? = nil) {
         self.projectID = projectID
         self.nodeID = nodeID
+    }
+}
+
+/// A Keychain identity chosen on this Mac for a client certificate, presented only while the certificate's host pattern is
+/// still `hostPattern`: anyone else who edits the project can point the certificate at a host of theirs.
+public struct KeychainIdentityChoice: Codable, Equatable, Sendable {
+    public var reference: Data
+    public var hostPattern: String
+
+    public init(reference: Data, hostPattern: String) {
+        self.reference = reference
+        self.hostPattern = hostPattern
     }
 }
 
@@ -174,8 +192,9 @@ public final class WorkspaceStateStore {
         }
     }
 
-    /// Drops what this Mac remembers about a project. Removing it from Reqling keeps its local paths, so adding the
-    /// folder back still finds the files chosen for it; deleting it passes `keepingLocalPaths: false`.
+    /// Drops what this Mac remembers about a project. Removing it from Reqling keeps its local paths and Keychain
+    /// identities, so adding the folder back still finds what was chosen for it; deleting it passes
+    /// `keepingLocalPaths: false`.
     public func forgetProject(_ id: ProjectID, keepingLocalPaths: Bool = true) {
         update { state in
             var kept = ProjectWorkspaceState()
@@ -185,20 +204,40 @@ public final class WorkspaceStateStore {
                 kept.chosenOutsidePaths = current.chosenOutsidePaths
                 kept.chosenOutsideSlots = current.chosenOutsideSlots
                 kept.identityFiles = current.identityFiles
+                kept.keychainIdentities = current.keychainIdentities
             }
-            let keepsNothing = kept.localPaths.isEmpty && kept.chosenOutsidePaths.isEmpty && kept.identityFiles.isEmpty
-            state.projects[id.description] = keepsNothing ? nil : kept
+            state.projects[id.description] = kept == ProjectWorkspaceState() ? nil : kept
             if state.selection?.projectID == id {
                 state.selection = nil
             }
         }
     }
 
-    public func keychainIdentity(for entry: CertificateEntryID) -> Data? {
-        state.keychainIdentities[entry.description]
+    /// The Keychain identity chosen for `entry` in `project`, if it was for the host `entry` names now.
+    public func keychainIdentity(for entry: ClientCertificateEntry, in project: ProjectID) -> Data? {
+        projectState(project).keychainIdentities[entry.id.description].flatMap { $0.hostPattern == entry.hostPattern ? $0.reference : nil }
     }
 
-    public func setKeychainIdentity(_ reference: Data?, for entry: CertificateEntryID) {
-        update { $0.keychainIdentities[entry.description] = reference }
+    /// Records the Keychain identity the person chose for `entry` in `project`, or with `nil`, forgets it.
+    public func setKeychainIdentity(_ reference: Data?, for entry: ClientCertificateEntry, in project: ProjectID) {
+        updateProject(project) { state in
+            state.keychainIdentities[entry.id.description] = reference.map {
+                KeychainIdentityChoice(reference: $0, hostPattern: entry.hostPattern)
+            }
+        }
+    }
+
+    /// Moves into `project` the Keychain identities recorded for `entries` before they were kept per project, as chosen
+    /// for the hosts named now, unless one was chosen there since.
+    func claimKeychainIdentities(in project: ProjectID, for entries: [ClientCertificateEntry]) {
+        for entry in entries {
+            guard let reference = state.unclaimedKeychainIdentities[entry.id.description] else {
+                continue
+            }
+            update { $0.unclaimedKeychainIdentities[entry.id.description] = nil }
+            if projectState(project).keychainIdentities[entry.id.description] == nil {
+                setKeychainIdentity(reference, for: entry, in: project)
+            }
+        }
     }
 }

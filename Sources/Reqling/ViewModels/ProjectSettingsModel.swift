@@ -41,8 +41,6 @@ final class ProjectSettingsModel {
     @ObservationIgnored private var savedPassphrases: [CertificateEntryID: String] = [:]
     /// The Keychain identity choices as loaded, so saving writes only the ones the user changed.
     @ObservationIgnored private var savedKeychainIdentities: [CertificateEntryID: Data] = [:]
-    /// The entries the project had, so saving can delete the passphrases and identity references of removed ones.
-    @ObservationIgnored private var savedEntryIDs: Set<CertificateEntryID> = []
     /// The settings as loaded or last saved: the base of Done's merge.
     @ObservationIgnored private var base: ProjectSettingsBase
     /// Serial and off the cooperative pool: a status check blocks while `PKCS12ImportProbe` waits on its helper.
@@ -288,13 +286,18 @@ final class ProjectSettingsModel {
             if typed != savedPassphrases[entry.id] {
                 changes.updateValue(typed, forKey: entry.id)
             }
-            if keychainIdentities[entry.id] != savedKeychainIdentities[entry.id] {
-                app.workspace.setKeychainIdentity(keychainIdentities[entry.id], for: entry.id)
+            let identity = keychainIdentities[entry.id]
+            let savedHost = base.tls.clientCertificates.first { $0.id == entry.id }?.hostPattern
+            // With none shown, one may still be stored for another host, which changing the pattern back should find.
+            let movesShownIdentity = entry.source == .keychainIdentity && identity != nil && entry.hostPattern != savedHost
+            if identity != savedKeychainIdentities[entry.id] || movesShownIdentity {
+                app.workspace.setKeychainIdentity(identity, for: entry, in: projectID)
             }
         }
-        for removed in savedEntryIDs.subtracting(clientCertificates.map(\.id)) {
-            changes.updateValue(nil, forKey: removed)
-            app.workspace.setKeychainIdentity(nil, for: removed)
+        let kept = Set(clientCertificates.map(\.id))
+        for removed in base.tls.clientCertificates where !kept.contains(removed.id) {
+            changes.updateValue(nil, forKey: removed.id)
+            app.workspace.setKeychainIdentity(nil, for: removed, in: projectID)
         }
         if !changes.isEmpty {
             try app.library.updateCertificatePassphrases(changes, in: projectID)
@@ -330,12 +333,11 @@ final class ProjectSettingsModel {
             } catch {
                 unreadablePassphrases.insert(entry.id)
             }
-            keychainIdentities[entry.id] = app.workspace.keychainIdentity(for: entry.id)
+            keychainIdentities[entry.id] = app.workspace.keychainIdentity(for: entry, in: projectID)
         }
         let entryIDs = Set(clientCertificates.map(\.id))
         savedPassphrases = passphrases.filter { entryIDs.contains($0.key) && !$0.value.isEmpty }
         savedKeychainIdentities = keychainIdentities.filter { entryIDs.contains($0.key) }
-        savedEntryIDs = entryIDs
     }
 }
 

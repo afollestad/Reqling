@@ -161,6 +161,7 @@ final class AppModel {
         for project in library.projects {
             lifecycle.reconcileFileChoices(in: project.id)
         }
+        lifecycle.settleEarlierKeychainIdentities()
         syncProtoWorkspaces()
         mcpServer.host = self
         runner.trustDecider = self

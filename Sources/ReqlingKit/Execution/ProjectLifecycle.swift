@@ -73,6 +73,18 @@ public struct ProjectLifecycle {
         }
     }
 
+    /// Gives this person's own projects the Keychain identities an earlier version recorded for their certificates, and
+    /// forgets the rest, to be chosen again. Those name no project or host, so call this only at launch, before sync
+    /// starts: whoever shares a project, edits it, or hands over its folder can state any entry for a host of theirs.
+    public func settleEarlierKeychainIdentities() {
+        for project in library.projects where project.sharing == nil {
+            workspace.claimKeychainIdentities(in: project.id, for: project.document?.tls.clientCertificates ?? [])
+        }
+        if !workspace.state.unclaimedKeychainIdentities.isEmpty {
+            workspace.update { $0.unclaimedKeychainIdentities = [:] }
+        }
+    }
+
     /// Readies `project` for a change another Mac made to it: settles this Mac's file choices against `previous`, its
     /// copy here, so none can be taken from where the change puts it (`WorkspaceStateStore.slotUnslottedChoices`), and
     /// marks its client identity files. With no copy here, the change writes the folder, and choices made before slots

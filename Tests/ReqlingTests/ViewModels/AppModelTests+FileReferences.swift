@@ -51,6 +51,20 @@ extension AppModelTests {
         XCTAssertEqual(workspace.choices(in: project), [:])
     }
 
+    func testLaunchingSettlesKeychainIdentitiesFromAnEarlierVersion() throws {
+        let entries = ["own.test", "gone.test"].map { ClientCertificateEntry(hostPattern: $0, source: .keychainIdentity) }
+        let project = try makeProject()
+        try fixture.library.mutate(project) { $0.tls.clientCertificates = [entries[0]] }
+        fixture.component.workspaceState.update { state in
+            state.unclaimedKeychainIdentities = Dictionary(uniqueKeysWithValues: entries.map { ($0.id.description, Data([1])) })
+        }
+
+        let workspace = AppFixture(profile: fixture.profile).component.workspaceState
+
+        XCTAssertEqual(workspace.keychainIdentity(for: entries[0], in: project), Data([1]))
+        XCTAssertEqual(workspace.state.unclaimedKeychainIdentities, [:])
+    }
+
     /// A duplicate's files are chosen for it as they were for its original, the person's own doing; one another Mac
     /// moved into the original stays missing in the copy too.
     func testADuplicateKeepsTheFilesChosenForItsOriginal() throws {

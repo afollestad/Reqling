@@ -123,6 +123,21 @@ final class MCPProjectSettingsToolsTests: XCTestCase {
         XCTAssertNil(fixture.library.certificatePassphrase(for: try XCTUnwrap(CertificateEntryID(string: id)), in: project))
     }
 
+    func testAKeychainIdentityStaysWhileItsCertificateIsListed() async throws {
+        let entry = ClientCertificateEntry(hostPattern: "api.test", source: .keychainIdentity)
+        try fixture.library.mutate(project) { $0.tls.clientCertificates = [entry] }
+        fixture.workspace.setKeychainIdentity(Data([1]), for: entry, in: project)
+
+        let kept = try await fixture.success("update_tls_config", [
+            "project": projectArgument,
+            "clientCertificates": [["id": .string(entry.id.description)]]
+        ])
+        XCTAssertEqual(kept["clientCertificates"]?.arrayValue?.first?["chosenOnThisMac"], true)
+        _ = try await fixture.success("update_tls_config", ["project": projectArgument, "clientCertificates": []])
+
+        XCTAssertNil(fixture.workspace.keychainIdentity(for: entry, in: project))
+    }
+
     func testAPEMCertificateTakesItsCertificateAndKeyFiles() async throws {
         let added = try await fixture.success("update_tls_config", [
             "project": projectArgument,

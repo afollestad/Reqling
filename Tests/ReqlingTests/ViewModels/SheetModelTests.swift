@@ -209,7 +209,7 @@ final class SheetModelTests: XCTestCase {
         try fixture.library.mutate(project) { $0.tls.clientCertificates = [kept, removed] }
         try fixture.library.setCertificatePassphrase("first", for: kept.id, in: project)
         try fixture.library.setCertificatePassphrase("second", for: removed.id, in: project)
-        fixture.component.workspaceState.setKeychainIdentity(Data([1]), for: removed.id)
+        fixture.component.workspaceState.setKeychainIdentity(Data([1]), for: removed, in: project)
         let settings = ProjectSettingsModel(projectID: project, app: fixture.model)
         // Changed after the sheet loaded it: a field the user never touched must not save its stale copy back.
         try fixture.library.setCertificatePassphrase("rotated", for: kept.id, in: project)
@@ -219,7 +219,7 @@ final class SheetModelTests: XCTestCase {
 
         XCTAssertEqual(try fixture.library.loadCertificatePassphrase(for: kept.id, in: project), "rotated")
         XCTAssertNil(try fixture.library.loadCertificatePassphrase(for: removed.id, in: project))
-        XCTAssertNil(fixture.component.workspaceState.keychainIdentity(for: removed.id))
+        XCTAssertNil(fixture.component.workspaceState.keychainIdentity(for: removed, in: project))
     }
 
     func testProjectSettingsDoneMergesWithChangesMadeElsewhereWhileTheSheetWasOpen() throws {
