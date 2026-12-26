@@ -212,6 +212,8 @@ final class AppModel {
 
     private func selectionDidChange(from oldValue: SidebarItem?) {
         flushPendingEdits()
+        // One that couldn't be written goes with its editor, as a request's does.
+        folderAuthDraft = nil
         syncEditor()
         syncContainerScripts()
         if selection != nil {
@@ -342,16 +344,16 @@ final class AppModel {
 
     // MARK: - Pending edits
 
-    /// Saves what can be saved before quitting, then asks first if quitting would still lose an edit stranded on an
-    /// unavailable project; returns whether to quit.
+    /// Saves what can be saved before quitting, then asks first if quitting would still lose an edit; returns whether to
+    /// quit.
     func confirmTermination() -> Bool {
         if !isFolderAuthStranded {
             flushFolderAuth()
         }
         editor?.flush()
         containerScripts?.flush()
-        let isStranded = isFolderAuthStranded || editor?.hasStrandedChanges == true || containerScripts?.hasStrandedChanges == true
-        guard !isQuittingForUpdate, isStranded else {
+        let losesEdit = folderAuthDraft != nil || editor?.hasUnsavedChanges == true || containerScripts?.hasUnsavedChanges == true
+        guard !isQuittingForUpdate, losesEdit else {
             return true
         }
         return system.confirmQuitDiscardingUnsavedChanges()
@@ -397,7 +399,8 @@ final class AppModel {
     }
 
     /// Saves a pending folder auth edit now. A folder or project removed meanwhile has nothing to save into and drops
-    /// it silently; a project that is listed but did not load says the edit was discarded.
+    /// it silently; a project that is listed but did not load says the edit was discarded. One that couldn't be written
+    /// stays while its folder is shown, so the next flush tries again and quitting asks first.
     private func flushFolderAuth() {
         folderAuthSaveTask?.cancel()
         folderAuthSaveTask = nil
@@ -415,8 +418,12 @@ final class AppModel {
         guard let folder = document.folder(draft.folderID), folder.auth != draft.auth else {
             return
         }
-        perform("Couldn't Save the Folder") {
+        let saved: Void? = perform("Couldn't Save the Folder") {
             try library.mutate(draft.projectID) { try $0.updateFolder(draft.folderID) { $0.auth = draft.auth } }
+        }
+        // A read-only project never takes it.
+        if saved == nil, !project.isReadOnly {
+            folderAuthDraft = draft
         }
     }
 

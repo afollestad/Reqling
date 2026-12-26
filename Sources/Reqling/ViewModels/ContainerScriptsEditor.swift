@@ -54,6 +54,10 @@ final class ContainerScriptsEditor {
         draft.hasStrandedChanges(content)
     }
 
+    var hasUnsavedChanges: Bool {
+        draft.isDirty(content)
+    }
+
     func flush() {
         show(draft.flush(content))
     }

@@ -242,6 +242,22 @@ final class RequestEditorViewModelTests: XCTestCase {
         XCTAssertTrue(fixture.model.confirmTermination())
     }
 
+    func testQuittingAsksBeforeLosingAnEditThatCouldNotBeWritten() throws {
+        editor.spec.method = .post
+        let folder = try XCTUnwrap(fixture.library.project(project)).url.appendingPathComponent("requests")
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) }
+
+        XCTAssertFalse(fixture.model.confirmTermination())
+
+        XCTAssertEqual(fixture.system.quitConfirmations, 1)
+        XCTAssertEqual(fixture.model.alert?.title, "Couldn't Save the Request")
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+        XCTAssertTrue(fixture.model.confirmTermination())
+        XCTAssertEqual(fixture.system.quitConfirmations, 1, "It saved this time")
+        XCTAssertEqual(savedSpec?.method, .post)
+    }
+
     func testLeavingADraftStrandedByAnUnavailableProjectSaysItWasDiscarded() throws {
         editor.spec.method = .post
         _ = try makeProjectUnavailable()

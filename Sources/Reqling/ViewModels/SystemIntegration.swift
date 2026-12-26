@@ -140,7 +140,7 @@ struct AppKitSystemIntegration: SystemIntegration {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = "Quit and discard unsaved changes?"
-        alert.informativeText = "A project with unsaved edits isn't available, so they can't be saved. They're lost if you quit now."
+        alert.informativeText = "An edit couldn't be saved, so it's lost if you quit now."
         alert.addButton(withTitle: "Cancel")
         let quit = alert.addButton(withTitle: "Quit Anyway")
         quit.hasDestructiveAction = true
