@@ -207,7 +207,8 @@ struct OpenAPISchemaExample {
             return text
         }
         if case .number(let text)? = schema["exclusiveMinimum"]?.value, let bound = Int(text), schema["type"]?.value.string == "integer" {
-            return String(bound + 1)
+            let (next, overflows) = bound.addingReportingOverflow(1)
+            return overflows ? text : String(next)
         }
         return "0"
     }

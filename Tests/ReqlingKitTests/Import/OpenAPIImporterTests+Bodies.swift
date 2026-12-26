@@ -56,6 +56,22 @@ extension OpenAPIImporterTests {
         XCTAssertEqual(order.body.urlEncoded.map { "\($0.key)=\($0.value) \($0.isEnabled)" }, ["petId=0 true", "note=string false"])
     }
 
+    func testAnIntegersExampleIsOnePastItsExclusiveMinimum() async throws {
+        let plan = try await plan(Self.body(schema: """
+        type: object
+        properties:
+          past: {type: integer, exclusiveMinimum: 4}
+          largest: {type: integer, exclusiveMinimum: 9223372036854775807}
+        """))
+
+        XCTAssertEqual(try spec(plan, "Body").body.raw.text, """
+        {
+          "past": 5,
+          "largest": 9223372036854775807
+        }
+        """, "The largest integer has none past it")
+    }
+
     func testOtherMediaTypesAndExamples() async throws {
         let plan = try await plan(Self.mediaDocument)
         let upload = try spec(plan, "Upload")
@@ -69,6 +85,30 @@ extension OpenAPIImporterTests {
         XCTAssertEqual(try spec(plan, "Choice").body.raw.text, "{\n  \"kind\": \"dog\",\n  \"barks\": true\n}")
         XCTAssertEqual(messages(plan, .node(["Upload"])), ["Choose the file for “photo”."])
         XCTAssertEqual(messages(plan, .node(["Raw"])), ["Choose its body's file (application/octet-stream)."])
+    }
+
+    /// A document whose one operation, “Body”, sends `schema` as `media`; `schemas` is its `components.schemas`.
+    static func body(_ media: String = "application/json", schema: String, schemas: String = "{}") -> String {
+        func indented(_ text: String, by spaces: Int) -> String {
+            text.split(separator: "\n").map { String(repeating: " ", count: spaces) + $0 }.joined(separator: "\n")
+        }
+        return """
+        openapi: 3.1.0
+        info: {title: Body, version: '1'}
+        paths:
+          /body:
+            post:
+              summary: Body
+              requestBody:
+                content:
+                  \(media):
+                    schema:
+        \(indented(schema, by: 14))
+              responses: {}
+        components:
+          schemas:
+        \(indented(schemas, by: 4))
+        """
     }
 
     private static let mediaDocument = """
