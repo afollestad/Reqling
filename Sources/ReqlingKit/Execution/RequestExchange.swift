@@ -65,6 +65,11 @@ public struct RequestExchange: Hashable, Sendable, Codable {
         self.scriptReport = scriptReport
     }
 
+    /// The body kept isn't whole, since the history shortened it or reading it stopped at `HTTPExecutor.responseLimit`.
+    public var isBodyPartial: Bool {
+        isBodyTruncated || response?.isCutOff == true
+    }
+
     public var response: HTTPResponseRecord? {
         if case .response(let response) = outcome {
             return response

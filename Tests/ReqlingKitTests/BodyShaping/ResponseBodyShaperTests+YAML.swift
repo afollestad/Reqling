@@ -40,7 +40,7 @@ extension ResponseBodyShaperTests {
         }
         XCTAssertEqual(index.text(index.roots[0]), #"[{"a":1},{"b":2}]"#)
         XCTAssertTrue(message.hasPrefix("Line "), message)
-        XCTAssertEqual(cutMessage, "The body was cut short to fit the run history, so it isn't whole YAML.")
+        XCTAssertEqual(cutMessage, "The body was cut short, so it isn't whole YAML.")
     }
 
     func testPrettyReEmitsYAMLAndRawLeavesItAsSent() throws {

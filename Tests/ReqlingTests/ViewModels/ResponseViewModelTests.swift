@@ -28,7 +28,13 @@ final class ResponseViewModelTests: XCTestCase {
 
     /// Makes a response the request's latest exchange. The runner's `latest` is Kit's to write, so this goes through the
     /// run history: `forget` drops the previous exchange, and reading it back loads this one.
-    private func publish(_ body: Data, contentType: String?, at seconds: TimeInterval = 1_700_000_000, isTruncated: Bool = false) {
+    private func publish(
+        _ body: Data,
+        contentType: String?,
+        at seconds: TimeInterval = 1_700_000_000,
+        isTruncated: Bool = false,
+        isCutOff: Bool? = nil
+    ) {
         let runner = fixture.component.requestRunner
         let request = response.requestID
         runner.forget(request, in: project)
@@ -45,7 +51,8 @@ final class ResponseViewModelTests: XCTestCase {
                 body: body,
                 url: "https://api.test",
                 startedAt: startedAt,
-                duration: 0.1
+                duration: 0.1,
+                isCutOff: isCutOff
             )),
             isBodyTruncated: isTruncated
         ))
@@ -241,19 +248,38 @@ final class ResponseViewModelTests: XCTestCase {
         XCTAssertEqual(response.contentType, "application/json; charset=utf-8")
     }
 
-    /// A body restored from the cache, cut at its size limit, still opens as a tree of what was kept.
-    func testARestoredCutBodyStillOpensAsATree() {
+    /// Cut to fit the run history, or where Reqling stopped reading it.
+    func testACutBodyStillOpensAsATreeAndSaysWhy() throws {
         let cut = Data(#"{"fuel_stations": [{"id": 1}, {"id": 2}, {"station_na"#.utf8)
-        publish(cut, contentType: "application/json", isTruncated: true)
+        for (seconds, isTruncated, note) in [
+            (1, true, "Only the first 5 MB of this response were kept."), (2, false, "Reqling stopped reading this response at 1 GB.")
+        ] {
+            publish(cut, contentType: "application/json", at: TimeInterval(seconds), isTruncated: isTruncated, isCutOff: isTruncated ? nil : true)
 
-        guard case .tree(.json(let index)) = response.body.content else {
-            return XCTFail("\(response.body.content)")
+            guard case .tree(.json(let index)) = response.body.content else {
+                return XCTFail("\(response.body.content)")
+            }
+            XCTAssertEqual(index.rootEntries().first?.isTruncated, true)
+            XCTAssertEqual(ResponseViewModel.bodyNote(for: try XCTUnwrap(response.exchange)), note)
         }
-        XCTAssertEqual(index.rootEntries().first?.isTruncated, true)
 
-        publish(cut, contentType: "application/json", at: 2)
+        publish(cut, contentType: "application/json", at: 3)
         guard case .treeFailed = response.body.content else {
             return XCTFail("a live body that ends early is an error: \(response.body.content)")
+        }
+        XCTAssertNil(ResponseViewModel.bodyNote(for: try XCTUnwrap(response.exchange)))
+    }
+
+    func testALargeCutBodyStillOpensAsATree() async throws {
+        let cut = "[" + String(repeating: #"{"id":1},"#, count: ResponseViewModel.inlineShapingLimit / 9 + 1) + #"{"i"#
+        publish(Data(cut.utf8), contentType: "application/json", isCutOff: true)
+
+        response.startShaping(try XCTUnwrap(response.body.pendingShape))
+        _ = try await response.shapingTask?.value
+        await waitUntil("the tree lands") { self.response.body.pendingShape == nil }
+
+        guard case .tree = response.body.content else {
+            return XCTFail("\(response.body.content)")
         }
     }
 

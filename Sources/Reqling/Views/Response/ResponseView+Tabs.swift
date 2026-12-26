@@ -60,7 +60,7 @@ struct ResponseTabContent: View {
             if let stream = record.eventStream {
                 ResponseEventsView(response: response, stream: stream, isCacheShortened: exchange.isBodyTruncated, model: model)
             } else {
-                ResponseBodyView(response: response, isTruncated: exchange.isBodyTruncated, model: model)
+                ResponseBodyView(response: response, note: ResponseViewModel.bodyNote(for: exchange), model: model)
             }
         case .headers:
             HeaderList(headers: record.headers)
@@ -78,14 +78,14 @@ struct ResponseTabContent: View {
 
 private struct ResponseBodyView: View {
     @Bindable var response: ResponseViewModel
-    let isTruncated: Bool
+    let note: String?
     let model: AppModel
 
     var body: some View {
         let presentation = response.body
         VStack(alignment: .leading, spacing: 6) {
-            if isTruncated {
-                Text("Only the first 5 MB of this response were kept.")
+            if let note {
+                Text(note)
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

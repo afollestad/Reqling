@@ -6,6 +6,9 @@ public struct HTTPResponseRecord: Hashable, Sendable, Codable {
     public var statusCode: Int
     public var headers: [KeyValuePair]
     public var body: Data
+    /// The response went on past `HTTPExecutor.responseLimit`, where reading it stopped, so `body` is only its start. The
+    /// history shortening its copy is `RequestExchange.isBodyTruncated` instead. Optional, so earlier runs decode.
+    public var isCutOff: Bool?
     /// The final URL, after any redirects that were followed, with the request's secrets masked.
     public var url: String
     public var startedAt: Date
@@ -31,7 +34,8 @@ public struct HTTPResponseRecord: Hashable, Sendable, Codable {
         tlsVersion: String? = nil,
         presentedClientCertificate: Bool = false,
         redirectCount: Int = 0,
-        eventStream: EventStreamRecord? = nil
+        eventStream: EventStreamRecord? = nil,
+        isCutOff: Bool? = nil
     ) {
         self.statusCode = statusCode
         self.headers = headers
@@ -45,6 +49,7 @@ public struct HTTPResponseRecord: Hashable, Sendable, Codable {
         self.presentedClientCertificate = presentedClientCertificate
         self.redirectCount = redirectCount
         self.eventStream = eventStream
+        self.isCutOff = isCutOff
     }
 
     /// The standard reason phrase (RFC 9110 and friends). `HTTPURLResponse`'s localized strings are prose
@@ -157,9 +162,18 @@ public enum HTTPExecution: Sendable {
 /// Each TLS policy (verification on or off, plus `TLSContext.fingerprint`) therefore gets its own session, through
 /// `HTTPSessionPool`; all of them share one cookie jar, so changing TLS settings never logs the project out.
 public final class HTTPExecutor: Sendable {
-    private let pool: HTTPSessionPool
+    /// The bytes read of one response, or of one event of a stream, so a server that never ends one can't fill the
+    /// memory.
+    public static let responseLimit = 1_000_000_000
 
-    public init(configuration: @escaping @Sendable () -> URLSessionConfiguration = HTTPExecutor.defaultConfiguration) {
+    private let pool: HTTPSessionPool
+    private let responseLimit: Int
+
+    public init(
+        responseLimit: Int = HTTPExecutor.responseLimit,
+        configuration: @escaping @Sendable () -> URLSessionConfiguration = HTTPExecutor.defaultConfiguration
+    ) {
+        self.responseLimit = responseLimit
         pool = HTTPSessionPool(configuration: configuration)
     }
 
@@ -259,6 +273,7 @@ public final class HTTPExecutor: Sendable {
             verifiesServer: request.verifyTLS,
             tls: tls,
             credentialHeaderNames: ExchangeDelegate.redirectStrippedHeaders.union(request.credentialHeaderNames),
+            responseLimit: responseLimit,
             stream: buffer.map { buffer in
                 ExchangeDelegate.Stream(
                     buffer: buffer,
@@ -324,16 +339,17 @@ public final class HTTPExecutor: Sendable {
                 url: url ?? request.summary.url,
                 startedAt: startedAt,
                 duration: state.metrics?.taskInterval.duration ?? now().timeIntervalSince(startedAt),
-                timing: transaction.map(HTTPExecutor.timing),
+                timing: transaction.map { HTTPExecutor.timing($0, taskEnd: state.metrics?.taskInterval.end) },
                 protocolName: transaction?.networkProtocolName,
                 tlsVersion: transaction?.negotiatedTLSProtocolVersion.map(HTTPExecutor.describe),
                 presentedClientCertificate: state.presentedClientCertificate,
-                redirectCount: state.metrics.map { max($0.redirectCount, 0) } ?? 0
+                redirectCount: state.metrics.map { max($0.redirectCount, 0) } ?? 0,
+                isCutOff: state.reachedLimit ? true : nil
             )
         }
     }
 
-    private static func timing(_ transaction: URLSessionTaskTransactionMetrics) -> HTTPTiming {
+    private static func timing(_ transaction: URLSessionTaskTransactionMetrics, taskEnd: Date?) -> HTTPTiming {
         func span(_ start: Date?, _ end: Date?) -> TimeInterval? {
             guard let start, let end else {
                 return nil
@@ -347,7 +363,8 @@ public final class HTTPExecutor: Sendable {
             tlsHandshake: span(transaction.secureConnectionStartDate, transaction.secureConnectionEndDate),
             requestSent: span(transaction.requestStartDate, transaction.requestEndDate),
             waiting: span(transaction.requestEndDate, transaction.responseStartDate),
-            download: span(transaction.responseStartDate, transaction.responseEndDate),
+            // A task that ends before its response does, as by a cancel or a timeout, may have no end here.
+            download: span(transaction.responseStartDate, transaction.responseEndDate ?? taskEnd),
             isReusedConnection: transaction.isReusedConnection
         )
     }

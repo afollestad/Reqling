@@ -300,6 +300,10 @@ struct MCPExecutionTools {
         if let tlsVersion = response.tlsVersion {
             description["tlsVersion"] = .string(tlsVersion)
         }
+        if response.isCutOff == true {
+            let limit = HTTPExecutor.responseLimit.formatted(.byteCount(style: .file))
+            description["bodyCutOff"] = .string("The response went on past \(limit), where Reqling stopped reading it.")
+        }
         if let stream = response.eventStream {
             return description.merging(eventStream(stream, cachedCut: cachedCut, mask: mask)) { $1 }
         }

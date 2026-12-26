@@ -53,6 +53,11 @@ public struct ServerSentEventParser: Sendable {
     /// The last event ID as last reported, so `.lastEventID` comes only when it changes.
     private var lastEventID = ""
 
+    /// The bytes held of an event, or a line, that hasn't ended.
+    var heldByteCount: Int {
+        line.count + type.utf8.count + data.utf8.count + lastEventIDBuffer.utf8.count
+    }
+
     public init() {}
 
     /// Everything `bytes` completes, in stream order.

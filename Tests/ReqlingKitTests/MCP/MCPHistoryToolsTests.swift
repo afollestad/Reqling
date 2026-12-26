@@ -35,6 +35,28 @@ final class MCPHistoryToolsTests: XCTestCase {
         fixture.cleanUp()
     }
 
+    func testAResponseReqlingStoppedReadingSaysSo() async throws {
+        let requestID = try XCTUnwrap(RequestNodeID(string: request))
+        for isCutOff in [nil, true] {
+            fixture.runner.forget(requestID, in: project)
+            RunHistoryStore(directory: fixture.storage.directory.file("Support/History")).save(RequestExchange(
+                projectID: project,
+                requestID: requestID,
+                startedAt: Date(timeIntervalSince1970: isCutOff == nil ? 1 : 2),
+                environmentName: nil,
+                request: nil,
+                outcome: .response(HTTPResponseRecord(
+                    statusCode: 200, headers: [], body: Data(), url: server.baseURL, startedAt: .distantPast, duration: 1, isCutOff: isCutOff
+                ))
+            ))
+
+            let last = try await fixture.success("get_last_response", ["project": .string(project.description), "request": .string(request)])
+
+            let note = last["response"]?["bodyCutOff"]?.stringValue
+            XCTAssertEqual(note, isCutOff == nil ? nil : "The response went on past 1 GB, where Reqling stopped reading it.")
+        }
+    }
+
     func testRunsListNewestFirstAndReadBackMaskedWithTheirTemplate() async throws {
         let first = try await execute()
         let second = try await execute(["overrides": ["url": "{{baseUrl}}/again"]])

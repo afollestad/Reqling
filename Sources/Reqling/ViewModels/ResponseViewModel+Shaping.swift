@@ -64,11 +64,23 @@ extension ResponseViewModel {
         }
         // A small image can still take a while to decode.
         if response.body.count <= Self.inlineShapingLimit, format != .image,
-           let done = try? ResponseBodyShaper.shape(response.body, as: format, mode: mode.shapingMode, isTruncated: exchange.isBodyTruncated) {
+           let done = try? ResponseBodyShaper.shape(response.body, as: format, mode: mode.shapingMode, isTruncated: exchange.isBodyPartial) {
             inlineShapes.store(done, for: key)
             return Self.presentation(done, preference: preference)
         }
         return ResponseBodyPresentation(content: .shaping, availableModes: modes, mode: mode, pendingShape: key)
+    }
+
+    /// Why the body shown isn't whole; `nil` when it is.
+    static func bodyNote(for exchange: RequestExchange) -> String? {
+        if exchange.isBodyTruncated {
+            return "Only the first 5 MB of this response were kept."
+        }
+        guard exchange.isBodyPartial else {
+            return nil
+        }
+        let limit = HTTPExecutor.responseLimit.formatted(.byteCount(style: .file))
+        return "Reqling stopped reading this response at \(limit)."
     }
 
     /// Shapes `key`'s body off the main actor, superseding any shaping still running for another key. `nil`, for a
@@ -90,7 +102,7 @@ extension ResponseViewModel {
         let body = response.body
         let format = format(of: response, startedAt: key.startedAt, shaped: shapedBodies)
         let mode = key.mode.shapingMode
-        let isTruncated = exchange.isBodyTruncated
+        let isTruncated = exchange.isBodyPartial
         let task = Task.detached(priority: .userInitiated) {
             try ResponseBodyShaper.shape(body, as: format, mode: mode, isTruncated: isTruncated)
         }

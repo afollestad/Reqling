@@ -79,9 +79,8 @@ public enum ResponseBodyShaper {
         }
     }
 
-    /// The body as `format` (from `classify`) shows it in `mode`. `isTruncated` says the body was cut short to fit the
-    /// run history, so a tree keeps what came before the cut rather than failing on it. Throws once the current task
-    /// is cancelled.
+    /// The body as `format` (from `classify`) shows it in `mode`. `isTruncated` says the body was cut short, so
+    /// a tree keeps what came before the cut rather than failing on it. Throws once the current task is cancelled.
     public static func shape(
         _ body: Data,
         as format: BodyFormat,
@@ -174,13 +173,13 @@ public enum ResponseBodyShaper {
     }
 
     /// The tree of the JSON the body's YAML converts to, which copies values back as YAML (`sourceLanguage`). A body
-    /// cut short for the run history rarely ends where YAML can, so it says so rather than quoting the parser.
+    /// cut short rarely ends where YAML can, so it says so rather than quoting the parser.
     private static func yamlTree(_ body: Data, isTruncated: Bool) throws(CancellationError) -> ShapedBody.Content {
         let json: Data
         do {
             json = try YAMLFormatter.treeJSON(body)
         } catch {
-            return .treeFailed(isTruncated ? "The body was cut short to fit the run history, so it isn't whole YAML." : error.localizedDescription)
+            return .treeFailed(isTruncated ? "The body was cut short, so it isn't whole YAML." : error.localizedDescription)
         }
         do {
             var index = try JSONStructureIndex.build(json, allowsSequence: false, allowsTruncation: false)

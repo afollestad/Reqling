@@ -23,6 +23,8 @@ final class ExchangeDelegate: NSObject, URLSessionDataDelegate, Sendable {
         var isStream = false
         var parser = ServerSentEventParser()
         var receivedByteCount = 0
+        /// The body, or one event of a stream, passed `responseLimit`, so the task was cancelled.
+        var reachedLimit = false
         /// How the task ended, translated; `nil` for success.
         var failure: HTTPExecutionError?
         var isComplete = false
@@ -49,15 +51,24 @@ final class ExchangeDelegate: NSObject, URLSessionDataDelegate, Sendable {
     let tls: TLSContext
     /// Lower-cased header names removed when a redirect leaves the original origin.
     let credentialHeaderNames: Set<String>
+    let responseLimit: Int
     /// `nil` collects every body whole, an event stream's too.
     private let stream: Stream?
     private let state = Mutex(State())
 
-    init(followRedirects: Bool, verifiesServer: Bool, tls: TLSContext, credentialHeaderNames: Set<String>, stream: Stream?) {
+    init(
+        followRedirects: Bool,
+        verifiesServer: Bool,
+        tls: TLSContext,
+        credentialHeaderNames: Set<String>,
+        responseLimit: Int = HTTPExecutor.responseLimit,
+        stream: Stream?
+    ) {
         self.followRedirects = followRedirects
         self.verifiesServer = verifiesServer
         self.tls = tls
         self.credentialHeaderNames = credentialHeaderNames
+        self.responseLimit = responseLimit
         self.stream = stream
     }
 
@@ -85,7 +96,13 @@ final class ExchangeDelegate: NSObject, URLSessionDataDelegate, Sendable {
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
         let waiter = state.withLock { state in
-            state.failure = error.map { Self.translate($0, trustFailure: state.trustFailure) }
+            state.failure = if !state.reachedLimit {
+                error.map { Self.translate($0, trustFailure: state.trustFailure) }
+            } else if state.isStream {
+                .transport("The server sent an event longer than \(responseLimit.formatted(.byteCount(style: .file))).")
+            } else {
+                nil
+            }
             state.isComplete = true
             defer { state.waiter = nil }
             return state.waiter
@@ -130,12 +147,23 @@ final class ExchangeDelegate: NSObject, URLSessionDataDelegate, Sendable {
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
         // The session's delegate queue is serial, so chunks parse in order; the lock is for the other callbacks.
         let parsed = state.withLock { state -> (fields: [ServerSentEventField], receivedByteCount: Int)? in
+            // Data can still come in before the cancellation lands.
+            guard !state.reachedLimit else {
+                return nil
+            }
             guard state.isStream else {
-                state.body.append(data)
+                let room = responseLimit - state.body.count
+                state.body.append(data.prefix(room))
+                state.reachedLimit = data.count > room
                 return nil
             }
             state.receivedByteCount += data.count
-            return (state.parser.parse(data), state.receivedByteCount)
+            let fields = state.parser.parse(data)
+            state.reachedLimit = state.parser.heldByteCount > responseLimit
+            return (fields, state.receivedByteCount)
+        }
+        if state.withLock({ $0.reachedLimit }) {
+            dataTask.cancel()
         }
         guard let parsed, let stream else {
             return
