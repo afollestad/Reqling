@@ -21,6 +21,15 @@ extension PostmanImporterTests {
         ])
     }
 
+    func testAVariableThatIsntTextTakesItsValueAsWritten() throws {
+        let plan = try self.plan(items: "[]", extra: """
+        "variable": [{"key": "id", "value": 9007199254740993}, {"key": "price", "value": 1.10}, {"key": "on", "value": true}, \
+        {"key": "none", "value": null}, {"key": "body", "value": {"b": [1.0, "a/b"], "a": {}}}]
+        """)
+
+        XCTAssertEqual(plan.defaultVariables.map(\.value), ["9007199254740993", "1.10", "true", "", #"{"a":{},"b":[1.0,"a/b"]}"#])
+    }
+
     /// Postman's "Default" is Reqling's Default, and "Global" names the environment every project shares.
     func testEnvironmentsNamedLikeReqlingsOwnLandWhereTheyFit() throws {
         let files = try ["Default", "global"].map { name in

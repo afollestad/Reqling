@@ -1,4 +1,5 @@
 import Foundation
+internal import ReqlingYAML
 
 /// A file Postman exports: a collection, an environment, or its globals, recognized by its content rather than its name.
 public enum PostmanFile: Sendable {
@@ -24,9 +25,11 @@ public enum PostmanFile: Sendable {
 
     /// `name` is the file's, for messages.
     public static func read(_ data: Data, named name: String) throws(PostmanImportError) -> PostmanFile {
-        guard let root = try? JSONDecoder().decode(PostmanJSON.self, from: data), root.object != nil else {
+        // Not `JSONDecoder`, which overflows the stack on JSON nested a few hundred levels deep.
+        guard let document = try? StructuredText.parseJSON(data), document.members != nil else {
             throw .notJSON(name)
         }
+        let root = PostmanJSON(document)
         if root["info"] != nil, root["item"]?.array != nil {
             return .collection(PostmanCollection(root: root))
         }

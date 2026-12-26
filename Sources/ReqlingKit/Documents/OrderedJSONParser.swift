@@ -1,19 +1,22 @@
-/// A strict RFC 8259 parser into `OrderedJSON`, reporting the line and column of the first syntax error. The gRPC codec
-/// reads messages through it, and imports read JSON documents through it, since `JSONSerialization` loses key order.
+/// An RFC 8259 parser into `OrderedJSON`, reporting the line and column of the first syntax error, and strict except
+/// where trailing commas are allowed. The gRPC codec reads messages through it, and imports read JSON documents through
+/// it, since `JSONSerialization` loses key order.
 struct OrderedJSONParser {
     /// Matches protobuf's recursion limit, and keeps hostile nesting from exhausting the stack.
     static let maxDepth = 100
 
     private let bytes: [UInt8]
+    private let allowsTrailingCommas: Bool
     private var offset = 0
     private var depth = 0
 
-    private init(_ text: String) {
+    private init(_ text: String, allowsTrailingCommas: Bool) {
         bytes = Array(text.utf8)
+        self.allowsTrailingCommas = allowsTrailingCommas
     }
 
-    static func parse(_ text: String) throws(JSONSyntaxError) -> OrderedJSON {
-        var parser = OrderedJSONParser(text)
+    static func parse(_ text: String, allowingTrailingCommas: Bool = false) throws(JSONSyntaxError) -> OrderedJSON {
+        var parser = OrderedJSONParser(text, allowsTrailingCommas: allowingTrailingCommas)
         parser.skipWhitespace()
         let value = try parser.parseValue()
         parser.skipWhitespace()
@@ -111,7 +114,15 @@ struct OrderedJSONParser {
             return true
         }
         try expect(",")
-        return false
+        guard allowsTrailingCommas else {
+            return false
+        }
+        skipWhitespace()
+        guard peek() == UInt8(ascii: close) else {
+            return false
+        }
+        offset += 1
+        return true
     }
 
     private mutating func parseString() throws(JSONSyntaxError) -> String {

@@ -45,4 +45,46 @@ final class ImportDocumentTests: XCTestCase {
             XCTAssertTrue(detail.contains("line 1"), detail)
         }
     }
+
+    func testAPostmanFileMayHoldTrailingCommas() throws {
+        guard case .postman(let collection) = try read(#"{"info": {"name": "By hand \ud83d\ude00",}, "item": [],}"#),
+              case .environment(let environment) = try PostmanFile.read(
+                  Data(#"{"name": "Staging", "values": [{"key": "a", "value": "1", "enabled": false, }, ], }"#.utf8),
+                  named: "staging.json"
+              ) else {
+            return XCTFail("a collection and an environment")
+        }
+        XCTAssertEqual(collection.name, "By hand 😀")
+        XCTAssertEqual(environment.variables.map(\.isEnabled), [false])
+    }
+
+    /// The first three read as YAML, with other values: a comment joins what's before it, and a line break turns into a
+    /// space.
+    func testAPostmanFileIsNeverReadAsYAML() {
+        for value in ["false // off\n", "\"-----BEGIN\nMIIB\"", "", "[,]", "[1,,]"] {
+            let values = #"{"values": [{"key": "a", "value": \#(value)}]}"#
+            XCTAssertThrowsError(try PostmanFile.read(Data(values.utf8), named: "staging.json"), value) { error in
+                XCTAssertEqual(error as? PostmanImportError, .notJSON("staging.json"))
+            }
+            let collection = #"{"info": {"name": \#(value)}, "item": []}"#
+            XCTAssertThrowsError(try read(collection), value)
+        }
+    }
+
+    func testJSONNestedTooDeepIsRefused() {
+        func variables(_ depth: Int) -> String {
+            let value = String(repeating: "[", count: depth - 3) + String(repeating: "]", count: depth - 3)
+            return #"{"name": "Staging", "values": [{"key": "deep", "value": \#(value)}]}"#
+        }
+        XCTAssertNoThrow(try PostmanFile.read(Data(variables(100).utf8), named: "staging.json"))
+        XCTAssertThrowsError(try PostmanFile.read(Data(variables(101).utf8), named: "staging.json")) { error in
+            XCTAssertEqual(error as? PostmanImportError, .notJSON("staging.json"))
+        }
+        XCTAssertThrowsError(try read(variables(101))) { error in
+            guard case .syntax(_, let detail)? = error as? ImportError else {
+                return XCTFail("\(error)")
+            }
+            XCTAssertTrue(detail.contains("nesting deeper than 100 levels"), detail)
+        }
+    }
 }

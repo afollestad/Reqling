@@ -62,21 +62,16 @@ enum StructuredText {
     /// many JSON writers emit; text that starts like JSON but isn't is tried as flow-style YAML (`{openapi: 3.1.0}`)
     /// before its JSON error is reported.
     static func parse(_ data: Data) throws(StructuredTextError) -> YAMLValue {
-        guard var text = String(data: data, encoding: .utf8) else {
-            throw StructuredTextError(message: "It isn't UTF-8 text.")
-        }
-        if text.hasPrefix("\u{FEFF}") {
-            text.removeFirst()
-        }
+        let text = try text(data)
         let first = text.first { !$0.isWhitespace }
         if first == "{" || first == "[" {
             do {
-                return YAMLValue(try OrderedJSONParser.parse(text))
+                return try json(text)
             } catch {
                 if let yaml = try? YAML.parse(text) {
                     return yaml
                 }
-                throw StructuredTextError(message: error.description)
+                throw error
             }
         }
         do {
@@ -84,6 +79,31 @@ enum StructuredText {
         } catch {
             throw StructuredTextError(message: error.localizedDescription)
         }
+    }
+
+    /// `data` as JSON alone, for a file that's never YAML: broken JSON can read as YAML that says something else, such
+    /// as a comment joining the value before it.
+    static func parseJSON(_ data: Data) throws(StructuredTextError) -> YAMLValue {
+        try json(try text(data))
+    }
+
+    /// A comma after the last item is let through, as an edit by hand can leave one.
+    private static func json(_ text: String) throws(StructuredTextError) -> YAMLValue {
+        do {
+            return YAMLValue(try OrderedJSONParser.parse(text, allowingTrailingCommas: true))
+        } catch {
+            throw StructuredTextError(message: error.description)
+        }
+    }
+
+    private static func text(_ data: Data) throws(StructuredTextError) -> String {
+        guard var text = String(data: data, encoding: .utf8) else {
+            throw StructuredTextError(message: "It isn't UTF-8 text.")
+        }
+        if text.hasPrefix("\u{FEFF}") {
+            text.removeFirst()
+        }
+        return text
     }
 }
 
