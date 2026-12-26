@@ -172,6 +172,16 @@ final class GraphQLDocumentValidatorTests: XCTestCase {
         XCTAssertNil(custom.issue)
     }
 
+    func testOnlyAValueForGraphQLsOwnTypesCanBeOfTheWrongKind() async throws {
+        let sdl = "scalar BigInt type Query { a(big: BigInt, count: Int): Int }"
+        let custom = GraphQLDocumentValidator(typeSystem: try await GraphQLTypeSystem.loading(schemaFile: Data(sdl.utf8)).typeSystem)
+
+        for value in ["123456789012345678901234567890", "1.5", "\"x\"", "ANY", "[1]", "{k: 1}"] {
+            let query = "{ a(big: \(value), count: [2]) b: a(count: \"no\") }"
+            XCTAssertEqual(custom.diagnostics(for: query).map { marked($0, in: query) }, ["[", "\"no\""], value)
+        }
+    }
+
     /// The template's quote closes the string before it is masked, not after.
     func testATemplateCantHideNesting() {
         let query = #"{ node(id: "{{a"b}}" "# + String(repeating: "[", count: 65) + #"") }"#

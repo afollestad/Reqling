@@ -17,7 +17,12 @@ extension GraphQLDocumentChecker {
                     guard misplacedValue(node, in: context) == nil else {
                         return .skip
                     }
-                    return visitor.enter(node: node, key: key, parent: parent, path: path, ancestors: ancestors)
+                    let result = visitor.enter(node: node, key: key, parent: parent, path: path, ancestors: ancestors)
+                    // A rule means only to skip the node, as in graphql-js, but would be done with the whole document.
+                    guard case .break = result else {
+                        return result
+                    }
+                    return .skip
                 },
                 leave: { node, key, parent, path, ancestors in
                     visitor.leave(node: node, key: key, parent: parent, path: path, ancestors: ancestors)
@@ -50,9 +55,8 @@ extension GraphQLDocumentChecker {
         guard isLong(node), let type = context.inputType, let named = getNamedType(type: type) else {
             return nil
         }
-        // Any other scalar is the schema's own, which can take any kind.
         let isScalar = named is GraphQLScalarType
-        guard !isScalar || ["Int", "Float", "String", "Boolean", "ID"].contains(named.name) else {
+        guard !isScalar || isBuiltIn(named) else {
             return nil
         }
         let isTaken = switch node.kind {
@@ -65,6 +69,18 @@ extension GraphQLDocumentChecker {
             isScalar
         }
         return isTaken ? nil : "Expected value of type \"\(type)\", found \(found)."
+    }
+
+    /// Lets the scalars `schema` defines take any value, as only the server knows which they do. GraphQLSwift refuses a
+    /// whole number over 64 bits, and quotes the whole document at each.
+    static func acceptAnyValue(forScalarsOf schema: GraphQLSchema) {
+        for case let scalar as GraphQLScalarType in schema.typeMap.values where !isBuiltIn(scalar) {
+            scalar.parseLiteral = { _ in .null }
+        }
+    }
+
+    private static func isBuiltIn(_ scalar: any GraphQLNamedType) -> Bool {
+        ["Int", "Float", "String", "Boolean", "ID"].contains(scalar.name)
     }
 
     /// Whether `value` takes over 200 bytes or five levels, so that printing it stays quick however it nests.

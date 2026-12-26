@@ -50,6 +50,7 @@ public struct GraphQLDocumentChecker: Sendable {
         } catch {
             throw GraphQLEngineError(GraphQLEngine.describe(error, in: sdl))
         }
+        Self.acceptAnyValue(forScalarsOf: schema)
         check = { document in
             let ast: Document
             var errors: [GraphQLError]
