@@ -119,9 +119,11 @@ extension ScriptRunnerTests {
                                body: { mode: "formdata", formdata: [{ key: "name", value: "Ada" }] } })
         await pm.sendRequest({ url: "https://example.test/gql", method: "POST",
                                body: { mode: "graphql", graphql: { query: "{ me { id } }", variables: '{"a": 1}' } } })
+        await pm.sendRequest({ url: "https://example.test/text", method: "POST", body: "a=1" })
         const res = await pm.sendRequest("https://example.test/plain")
         console.log(res.code, res.status, res.json().ok, res.headers.get("content-type"), res.size())
         pm.test("status", () => res.to.have.status(200))
+        for (const body of ["", {}, null]) await pm.sendRequest({ url: "https://example.test/empty", body })
         console.log((await pm.execution.runRequest("request-id", { variables: { a: 1 } })).code)
         """]))
 
@@ -134,7 +136,7 @@ extension ScriptRunnerTests {
             }
             return nil
         }
-        XCTAssertEqual(requests.count, 5)
+        XCTAssertEqual(requests.count, 9)
         XCTAssertEqual(requests[0], ScriptFetchRequest(method: "POST", url: "https://example.test/raw", headers: [
             ScriptRow(name: "X-A", value: "1"), ScriptRow(name: "Content-Type", value: "application/json")
         ], body: Data(#"{"a":1}"#.utf8)))
@@ -149,14 +151,17 @@ extension ScriptRunnerTests {
         XCTAssertEqual(requests[2].body, Data((part + "--\(boundary)--\r\n").utf8))
         XCTAssertEqual(requests[3].headers, [ScriptRow(name: "Content-Type", value: "application/json")])
         XCTAssertEqual(requests[3].body, Data(#"{"query":"{ me { id } }","variables":{"a":1}}"#.utf8))
-        XCTAssertEqual(requests[4], ScriptFetchRequest(method: "GET", url: "https://example.test/plain"))
+        XCTAssertEqual(requests[4], ScriptFetchRequest(method: "POST", url: "https://example.test/text", body: Data("a=1".utf8)))
+        XCTAssertEqual(requests[5], ScriptFetchRequest(method: "GET", url: "https://example.test/plain"))
+        XCTAssertEqual(Set(requests[6...]), [ScriptFetchRequest(method: "GET", url: "https://example.test/empty")])
         XCTAssertEqual(run.fetches.last, .run(request: "request-id", variables: ["a": "1"]))
     }
 
     func testAPostmanRequestReqlingCantSendThrowsRatherThanGoingOutWithoutWhatItAsked() async {
         let run = await fixtures.run(ScriptFixtures.input(.preRequest, ["""
         const bad = [{ url: "x", auth: {} }, { url: "x", body: { mode: "file" } },
-                     { url: "x", body: { mode: "formdata", formdata: [{ key: "f", type: "file", src: "/etc/hosts" }] } }]
+                     { url: "x", body: { mode: "formdata", formdata: [{ key: "f", type: "file", src: "/etc/hosts" }] } },
+                     { url: "x", body: { id: 1 } }, { url: "x", body: 7 }]
         for (const request of bad) {
           try { pm.sendRequest(request) } catch (error) { console.log(error.message) }
         }
@@ -165,7 +170,9 @@ extension ScriptRunnerTests {
         XCTAssertEqual(run.console, [
             #"pm.sendRequest takes a request's url, method, header, body in Reqling scripts, not "auth"."#,
             "pm.sendRequest can't send files from Reqling scripts.",
-            "pm.sendRequest can't send files from Reqling scripts."
+            "pm.sendRequest can't send files from Reqling scripts.",
+            #"pm.sendRequest's body is text, or an object with a mode, such as { mode: "raw", raw: "…" }."#,
+            #"pm.sendRequest's body is text, or an object with a mode, such as { mode: "raw", raw: "…" }."#
         ])
         XCTAssertTrue(run.fetches.isEmpty)
     }

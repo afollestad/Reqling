@@ -289,11 +289,19 @@
     return `${text}--${boundary}--\r\n`;
   }
 
-  /// Postman's `body`, by its `mode`, as the text `rq.sendRequest` sends, with the `Content-Type` its mode implies
-  /// unless the headers name one.
+  /// Postman's `body`, text or an object read by its `mode`, as the text `rq.sendRequest` sends, with the `Content-Type`
+  /// its mode implies unless the headers name one.
   function postmanBody(body, rows) {
-    if (body === undefined || body === null || body.mode === undefined || body.mode === 'none') {
+    // Postman sends none for an empty one either, which a GET request couldn't hold.
+    const isEmpty = body === '' || (typeof body === 'object' && Object.keys(body || {}).length === 0);
+    if (body === undefined || isEmpty || body.mode === 'none') {
       return undefined;
+    }
+    if (typeof body === 'string') {
+      return body;
+    }
+    if (body.mode === undefined) {
+      fail('pm.sendRequest\'s body is text, or an object with a mode, such as { mode: "raw", raw: "…" }.');
     }
     const type = (value) => {
       if (!hasHeader(rows, 'content-type')) {

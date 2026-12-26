@@ -54,7 +54,7 @@ extension ScriptAPICatalog {
             .property("method", .string, "The HTTP method; `GET` when left out.").postman("OutgoingRequest.method"),
             .property("header", .any, "`{ key, value }` entries, `Name: value` lines, or an object of names and values.")
                 .postman("OutgoingRequest.headers"),
-            .property("body", .any, "Postman's body: `raw`, `urlencoded`, `formdata`, or `graphql`.").postman("OutgoingRequest.body"),
+            .property("body", .any, "Text, or Postman's body: `raw`, `urlencoded`, `formdata`, or `graphql`.").postman("OutgoingRequest.body"),
             .unsupported("auth", "a script's request goes without auth, so set its header instead")
         ]),
         ScriptType("PostmanCookies", "The cookies for the request's URL.", members: [
