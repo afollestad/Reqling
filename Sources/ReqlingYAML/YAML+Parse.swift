@@ -1,8 +1,7 @@
 import Foundation
-@_implementationOnly import Yams
 
-/// Reads YAML through Yams (libyaml) into `YAMLValue`s. Plain scalars are typed by YAML 1.2's core schema
-/// (`YAMLScalars`) rather than Yams' YAML 1.1 defaults, which read `no`, `on`, and `012` as a boolean, a boolean, and an
+/// Reads YAML through libyaml into `YAMLValue`s. Plain scalars are typed by YAML 1.2's core schema
+/// (`YAMLScalars`) rather than YAML 1.1's, which reads `no`, `on`, and `012` as a boolean, a boolean, and an
 /// octal number; JSON is YAML 1.2, so JSON text reads as JSON means it.
 public enum YAML {
     /// How many lists and mappings a value may sit within, aliases followed, so that code walking it can't exhaust the
@@ -29,10 +28,10 @@ public enum YAML {
     /// Every document in a stream, in order, as a response of several `---` documents holds.
     public static func parseAll(_ text: String, maximumSize: Int? = nil) throws(YAMLError) -> [YAMLValue] {
         let budget = maximumSize ?? max(1_000_000, text.utf8.count * 2)
-        // Yams composes by recursing, before `maxDepth` can be checked, through about 2,000 levels at most: libyaml stops
-        // at 1,000 but doesn't count some. That overflows the stack of a dispatch queue's or a task's thread.
+        // `maxDepth` levels of mappings take more than the stack of a dispatch queue's or a task's thread in a Debug build.
         return try onDeepStack { () throws(YAMLError) in
-            try documents(in: text, budget: budget)
+            var reader = YAMLReader(text, budget: budget)
+            return try reader.documents()
         }
     }
 
@@ -52,25 +51,6 @@ public enum YAML {
         return try result.get()
     }
 
-    private static func documents(in text: String, budget: Int) throws(YAMLError) -> [YAMLValue] {
-        let source = try YAMLAliasText(text)
-        var converter = YAMLConverter(source: source, budget: budget)
-        var documents: [YAMLValue] = []
-        do {
-            let parser = try Parser(yaml: source.text, resolver: YAMLScalars.resolver, encoding: .utf8)
-            while let node = try parser.nextRoot() {
-                documents.append(try converter.value(node))
-            }
-        } catch let error as YAMLError {
-            throw error
-        } catch let error as YamlError {
-            throw YAMLError(error, in: source)
-        } catch {
-            throw YAMLError(message: error.localizedDescription)
-        }
-        return documents
-    }
-
     public static func parseAll(_ data: Data, maximumSize: Int? = nil) throws(YAMLError) -> [YAMLValue] {
         try parseAll(try text(data), maximumSize: maximumSize)
     }
@@ -86,19 +66,18 @@ public enum YAML {
     }
 }
 
-/// Yams' composed nodes to `YAMLValue`s, with the aliases `YAMLAliasText` hid from Yams resolved here. A few lines of
-/// aliases can stand for billions of values, or gigabytes of text; `budget` counts what's made (`YAML.parse`), an alias's
-/// as much as what it names holds, and stops there.
-private struct YAMLConverter {
-    let source: YAMLAliasText
-    var budget: Int
-    /// The lists and mappings around the node being read, and the most around any read within the one being read.
+/// Reads libyaml's events into `YAMLValue`s. A few lines of aliases can stand for billions of values, or gigabytes of
+/// text; `budget` counts what's made (`YAML.parse`), an alias's as much as what it names holds, and stops there.
+private struct YAMLReader {
+    private let events: YAMLEvents
+    private var budget: Int
+    /// The lists and mappings around the event being read, and the most around any read within the one being read.
     private var depth = 0
     private var deepest = 0
     private var anchors: [String: Anchored] = [:]
 
-    /// What an anchor names, converted once: its value, a scalar's text, how much of the budget it took, and how many
-    /// levels it nests.
+    /// What an anchor names, read once: its value, a scalar's text, how much of the budget it took, and how many levels
+    /// it nests.
     private struct Anchored {
         let value: YAMLValue
         let text: String?
@@ -112,57 +91,84 @@ private struct YAMLConverter {
         case merged([YAMLMember])
     }
 
-    init(source: YAMLAliasText, budget: Int) {
-        self.source = source
+    /// What makes a key a repeat: a scalar's text and tag (`1` isn't `"1"`), an alias's name, not what it names, or the
+    /// JSON a list or mapping reads as.
+    private enum Spelling: Hashable {
+        case scalar(String, tag: String?)
+        case alias(String)
+        case collection(String)
+
+        /// Cut short to go in an error, since a small document can spell a key megabytes long.
+        var shown: String {
+            let text = switch self {
+            case .scalar(let text, _), .collection(let text): text
+            case .alias(let name): "*\(name)"
+            }
+            let start = String(String.UnicodeScalarView(text.unicodeScalars.prefix(100)))
+            return start.utf8.count == text.utf8.count ? text : start + "…"
+        }
+    }
+
+    init(_ text: String, budget: Int) {
+        events = YAMLEvents(text)
         self.budget = budget
     }
 
-    mutating func value(_ node: Node) throws(YAMLError) -> YAMLValue {
-        if let alias = try alias(node) {
+    mutating func documents() throws(YAMLError) -> [YAMLValue] {
+        var documents: [YAMLValue] = []
+        while case .documentStart = try events.next().kind {
+            documents.append(try value(try events.next()))
+        }
+        return documents
+    }
+
+    private mutating func value(_ event: YAMLEvent) throws(YAMLError) -> YAMLValue {
+        if let alias = try alias(event) {
             return alias.value
         }
         let (start, outerDeepest) = (budget, deepest)
         deepest = depth
         try spend(1)
-        let value = try unaliased(node)
-        if let anchor = node.anchor {
-            let text = node.scalar.map { source.restored($0.string) }
-            anchors[anchor.rawValue] = Anchored(value: value, text: text, cost: start - budget, height: deepest - depth)
+        let value = try unaliased(event)
+        if let anchor = event.anchor {
+            let text: String? = if case .scalar(let text) = event.kind { text } else { nil }
+            anchors[anchor] = Anchored(value: value, text: text, cost: start - budget, height: deepest - depth)
         }
         deepest = max(deepest, outerDeepest)
         return value
     }
 
-    private mutating func unaliased(_ node: Node) throws(YAMLError) -> YAMLValue {
-        switch node {
-        case .scalar(let scalar):
-            let text = source.restored(scalar.string)
+    private mutating func unaliased(_ event: YAMLEvent) throws(YAMLError) -> YAMLValue {
+        if case .scalar(let text) = event.kind {
             try spend(text.utf8.count / 16)
-            return YAMLScalars.value(of: text, tag: node.tag.description)
-        case .sequence(let sequence):
-            try nest(1, at: node)
-            depth += 1
-            defer { depth -= 1 }
-            var values: [YAMLValue] = []
-            for element in sequence {
-                values.append(try self.value(element))
-            }
-            return .array(values)
-        case .mapping(let mapping):
-            try nest(1, at: node)
-            depth += 1
-            defer { depth -= 1 }
-            return .object(try members(of: mapping))
-        case .alias:
-            throw Self.unknownAlias(node)
+            return YAMLScalars.value(of: text, tag: event.tag)
         }
+        try nest(1, at: event)
+        depth += 1
+        defer { depth -= 1 }
+        if case .mappingStart = event.kind {
+            return .object(try members())
+        }
+        var values: [YAMLValue] = []
+        while let element = try nextInCollection() {
+            values.append(try value(element))
+        }
+        return .array(values)
     }
 
-    /// Notes that `node` puts `levels` more around what it holds.
-    private mutating func nest(_ levels: Int, at node: Node) throws(YAMLError) {
+    /// The next item of the innermost list or mapping; `nil` at its end.
+    private func nextInCollection() throws(YAMLError) -> YAMLEvent? {
+        let event = try events.next()
+        if case .end = event.kind {
+            return nil
+        }
+        return event
+    }
+
+    /// Notes that `event` puts `levels` more around what it holds.
+    private mutating func nest(_ levels: Int, at event: YAMLEvent) throws(YAMLError) {
         guard depth + levels <= YAML.maxDepth else {
-            let message = "It nests more than \(YAML.maxDepth) levels deep."
-            throw YAMLError(message: message, line: node.mark?.line, column: node.mark?.column)
+            throw YAMLError(message: "It nests more than \(YAML.maxDepth) levels deep.", line: event.line, column: event.column)
         }
         deepest = max(deepest, depth + levels)
     }
@@ -174,34 +180,40 @@ private struct YAMLConverter {
         }
     }
 
-    /// What `node` stands for when it's an alias, charged to the budget; `nil` when it isn't one.
-    private mutating func alias(_ node: Node) throws(YAMLError) -> Anchored? {
-        guard let scalar = node.scalar, scalar.style == .plain, let name = source.aliasName(scalar.string) else {
+    /// What `event` stands for when it's an alias, charged to the budget; `nil` when it isn't one.
+    private mutating func alias(_ event: YAMLEvent) throws(YAMLError) -> Anchored? {
+        guard case .alias(let name) = event.kind else {
             return nil
         }
-        // An alias can't have an anchor or a tag of its own.
-        guard node.anchor == nil, node.tag.description == YAMLScalars.plainTag, let anchored = anchors[name] else {
-            throw Self.unknownAlias(node)
+        guard let anchored = anchors[name] else {
+            throw YAMLError(message: "It has an alias that names nothing.", line: event.line, column: event.column)
         }
         try spend(anchored.cost)
-        try nest(anchored.height, at: node)
+        try nest(anchored.height, at: event)
         return anchored
     }
 
-    /// The mapping's members in order. A plain `<<` key merges in the mapping it names, or each of a list of them, at
+    /// A mapping's members in order. A plain `<<` key merges in the mapping it names, or each of a list of them, at
     /// its place: the mapping's own keys win over merged ones, and an earlier merged mapping over a later one. A key
-    /// spelled the same twice (`1` and `"1"`, or by an alias) keeps its first place and its last value, as JSON readers do.
-    private mutating func members(of mapping: Node.Mapping) throws(YAMLError) -> [YAMLMember] {
+    /// that reads the same twice (`1` and `"1"`, or by an alias) keeps its first place and its last value, as JSON
+    /// readers do; one with the same `Spelling` twice is an error.
+    private mutating func members() throws(YAMLError) -> [YAMLMember] {
         // Read in document order, which decides the anchor an alias names.
         var entries: [Entry] = []
         var ownKeys: Set<String> = []
-        for (key, node) in mapping {
-            if Self.isMergeKey(key) {
-                entries.append(.merged(try Self.merged(try value(node), at: node)))
+        var spellings: Set<Spelling> = []
+        while let key = try nextInCollection() {
+            let text = try text(of: key)
+            let spelling = Self.spelling(of: key, reading: text)
+            guard spellings.insert(spelling).inserted else {
+                throw YAMLError(message: "A mapping repeats the key “\(spelling.shown)”.", line: key.line, column: key.column)
+            }
+            let event = try events.next()
+            if spelling == .scalar("<<", tag: nil) {
+                entries.append(.merged(try Self.merged(try value(event), at: event)))
             } else {
-                let member = YAMLMember(key: try text(of: key), value: try value(node))
-                ownKeys.insert(member.key)
-                entries.append(.own(member))
+                entries.append(.own(YAMLMember(key: text, value: try value(event))))
+                ownKeys.insert(text)
             }
         }
         var members: [YAMLMember] = []
@@ -226,15 +238,15 @@ private struct YAMLConverter {
     }
 
     /// The members a `<<` key brings in, an earlier mapping's before a later one's, which may repeat its keys.
-    private static func merged(_ value: YAMLValue, at node: Node) throws(YAMLError) -> [YAMLMember] {
+    private static func merged(_ value: YAMLValue, at event: YAMLEvent) throws(YAMLError) -> [YAMLMember] {
         let sources: [YAMLValue] = if case .array(let values) = value { values } else { [value] }
         var result: [YAMLMember] = []
         for source in sources {
             guard case .object(let members) = source else {
                 throw YAMLError(
                     message: "A << merge key needs a mapping or a list of mappings.",
-                    line: node.mark?.line,
-                    column: node.mark?.column
+                    line: event.line,
+                    column: event.column
                 )
             }
             result += members
@@ -242,44 +254,23 @@ private struct YAMLConverter {
         return result
     }
 
-    private mutating func text(of key: Node) throws(YAMLError) -> String {
+    /// A key as JSON holds it: a scalar's text, or a list's or mapping's JSON.
+    private mutating func text(of key: YAMLEvent) throws(YAMLError) -> String {
         if let alias = try alias(key) {
-            return alias.text ?? alias.value.jsonText()
+            return if let text = alias.text { text } else { alias.value.jsonText() }
         }
         let value = try value(key)
-        return key.scalar.map { source.restored($0.string) } ?? value.jsonText()
-    }
-
-    private static func isMergeKey(_ key: Node) -> Bool {
-        key.scalar?.string == "<<" && key.tag.description == YAMLScalars.plainTag
-    }
-
-    private static func unknownAlias(_ node: Node) -> YAMLError {
-        YAMLError(message: "It has an alias that names nothing.", line: node.mark?.line, column: node.mark?.column)
-    }
-}
-
-extension YAMLError {
-    /// Yams' error as one message and where, without the snippet of the text Yams' own description quotes.
-    init(_ error: YamlError, in source: YAMLAliasText) {
-        switch error {
-        case .scanner(let context, let problem, let mark, _),
-             .parser(let context, let problem, let mark, _),
-             .composer(let context, let problem, let mark, _):
-            self.init(message: Self.sentence(context.map { "\($0.text), \(problem)" } ?? problem), line: mark.line, column: mark.column)
-        case .reader(let problem, let offset, _, _):
-            let line = offset.map { source.text.prefix($0).count(where: \.isNewline) + 1 }
-            self.init(message: Self.sentence(problem), line: line)
-        case .duplicatedKeysInMapping(let duplicates, let context):
-            let listed = duplicates.map { "“\(source.restored($0))”" }.joined(separator: ", ")
-            self.init(message: "A mapping repeats the key \(listed).", line: context.mark.line, column: context.mark.column)
-        default:
-            self.init(message: String(describing: error))
+        guard case .scalar(let text) = key.kind else {
+            return value.jsonText()
         }
+        return text
     }
 
-    /// libyaml's lower-case phrase (`did not find expected key`) as a sentence.
-    private static func sentence(_ phrase: String) -> String {
-        "\(phrase.prefix(1).uppercased())\(phrase.dropFirst())."
+    private static func spelling(of key: YAMLEvent, reading text: String) -> Spelling {
+        switch key.kind {
+        case .scalar: .scalar(text, tag: key.tag)
+        case .alias(let name): .alias(name)
+        default: .collection(text)
+        }
     }
 }

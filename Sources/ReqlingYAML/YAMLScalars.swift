@@ -5,16 +5,13 @@ import Foundation
 /// null; `true` and `false` (and their capitalized spellings) are booleans; decimal, `0o` octal, and `0x` hex integers
 /// and decimal floats are numbers, in JSON's grammar; everything else is a string.
 enum YAMLScalars {
-    /// The tag every untagged plain scalar resolves to (`resolver`), so typing can tell `123` from `!!str 123` and
-    /// `"123"`, which Yams tags `str` alike.
-    static let plainTag = "tag:reqling.app,2026:plain"
+    /// The tag of a scalar that is always a string, as one in quotes is.
+    static let stringTag = Tag.Name.str.rawValue
 
-    /// No rules but one matching every plain scalar Yams can't otherwise tag.
-    static let resolver = (try? Resolver.basic.appending(Tag.Name(rawValue: plainTag), "^")) ?? .basic
-
-    static func value(of text: String, tag: String) -> YAMLValue {
+    /// `tag` is `nil` for a plain scalar without one, so typing can tell `123` from `!!str 123` and `"123"`.
+    static func value(of text: String, tag: String?) -> YAMLValue {
         switch tag {
-        case plainTag: core(text)
+        case nil: core(text)
         case Tag.Name.null.rawValue: .null
         case Tag.Name.bool.rawValue: bool(text).map(YAMLValue.bool) ?? .string(text)
         case Tag.Name.int.rawValue, Tag.Name.float.rawValue: number(text).map(YAMLValue.number) ?? .string(text)

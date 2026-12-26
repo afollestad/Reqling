@@ -105,7 +105,6 @@ final class YAMLValueTests: XCTestCase {
         }
     }
 
-    /// Yams hashes a mapping's keys as it composes them, so a key that expands must never reach it.
     func testAnAliasBombInAKeyStopsAtTheBudget() {
         var text = "- &l0 [x, x]\n"
         for level in 1...40 {
@@ -210,9 +209,26 @@ final class YAMLValueTests: XCTestCase {
     }
 
     func testAnAliasThatNamesNothingSaysWhere() {
-        for text in ["a: 1\nb: *c", "a: 1\nb: *.js", "a: 1\nb: *", "a: &c 1\nb: *c d", "a: &c 1\nb: !!str *c", "a: &c 1\nb: &d *c"] {
+        XCTAssertThrowsError(try parse("a: 1\nb: *c")) { error in
+            XCTAssertEqual(error as? YAMLError, YAMLError(message: "It has an alias that names nothing.", line: 2, column: 4))
+        }
+        for text in ["a: 1\nb: *.js", "a: 1\nb: *", "a: &c 1\nb: *c d", "a: &c 1\nb: !!str *c", "a: &c 1\nb: &d *c"] {
             XCTAssertThrowsError(try parse(text), text) { error in
-                XCTAssertEqual(error as? YAMLError, YAMLError(message: "It has an alias that names nothing.", line: 2, column: 4), text)
+                XCTAssertEqual((error as? YAMLError)?.line, 2, text)
+            }
+        }
+    }
+
+    /// Neither of these keys is less than the other to Yams, which finds that out twice at each level when it sorts them.
+    func testRepeatedNestedKeysAreAnError() {
+        func key(_ depth: Int, _ inner: String) -> String {
+            "? " + String(repeating: "[", count: depth) + inner + String(repeating: "]", count: depth) + "\n"
+        }
+
+        for depth in [2, 90] {
+            let text = [key(depth, "a"), key(depth, "{}"), key(depth, "{}"), key(depth, "a")].joined()
+            XCTAssertThrowsError(try parse(text)) { error in
+                XCTAssertEqual((error as? YAMLError)?.line, 3)
             }
         }
     }
@@ -226,8 +242,15 @@ final class YAMLValueTests: XCTestCase {
         XCTAssertThrowsError(try parse("a: 1\na: 2")) { error in
             XCTAssertEqual((error as? YAMLError)?.message, "A mapping repeats the key “a”.")
         }
-        XCTAssertThrowsError(try parse("\"*\": 1\n\"*\": 2")) { error in
-            XCTAssertEqual((error as? YAMLError)?.message, "A mapping repeats the key “*”.")
+        XCTAssertThrowsError(try parse("[a, 1]: 1\n? - a\n  - 1\n: 2")) { error in
+            XCTAssertEqual(error as? YAMLError, YAMLError(message: "A mapping repeats the key “[\"a\",1]”.", line: 2, column: 3))
+        }
+        let long = String(repeating: "k", count: 101)
+        XCTAssertThrowsError(try parse("\(long): 1\n\(long): 2")) { error in
+            XCTAssertEqual((error as? YAMLError)?.message, "A mapping repeats the key “\(long.dropLast())…”.")
+        }
+        XCTAssertThrowsError(try parse("é: 1\r\nb: \u{1}")) { error in
+            XCTAssertEqual((error as? YAMLError)?.line, 2)
         }
         XCTAssertThrowsError(try parse("a: 1\n---\nb: 2"), "One document was expected")
         XCTAssertThrowsError(try YAML.parse(Data([0xFF, 0xFE, 0x00])))
@@ -237,6 +260,10 @@ final class YAMLValueTests: XCTestCase {
         let value = try YAML.parse(Data(#"{"name": "Ada 😀", "id": 007, "tags": [], "nested": {"ok": null}}"#.utf8))
 
         XCTAssertEqual(value.jsonText(), #"{"name":"Ada 😀","id":7,"tags":[],"nested":{"ok":null}}"#)
+    }
+
+    func testTextAfterAZeroByteIsKept() throws {
+        XCTAssertEqual(try parse(#"{"a\0b": "c\0d", "a\0e": 1}"#).jsonText(), #"{"a\u0000b":"c\u0000d","a\u0000e":1}"#)
     }
 
     func testStreamsReadEachDocument() throws {
