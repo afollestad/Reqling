@@ -10,10 +10,10 @@ import Foundation
 /// one queue. Tests and the screenshot mode seed it directly. A file that fails to decode reads as absent: the history
 /// is what this Mac saw, never the only copy of anything.
 public struct RunHistoryStore: Sendable {
-    /// Each stored HTTP body, and all of a gRPC call's stored messages or an event stream's stored events together,
+    /// Each stored HTTP body, and all of a gRPC call's stored messages or an event stream's stored entries together,
     /// are cut to this.
     public static let bodyLimit = 5 * 1024 * 1024
-    /// Each stored gRPC message's JSON, and each stored event's data, is cut to this.
+    /// Each stored gRPC message's JSON, and each text of a stored event stream, is cut to this.
     public static let messageLimit = 64 * 1024
 
     /// A run as its request's index lists it.
@@ -182,7 +182,7 @@ public struct RunHistoryStore: Sendable {
         }
         switch exchange.outcome {
         case .response(var response) where response.eventStream != nil:
-            if let fitted = response.eventStream?.fittingCache(dataLimit: messageLimit, totalLimit: bodyLimit), fitted.wasCut {
+            if let fitted = response.eventStream?.fittingCache(textLimit: messageLimit, totalLimit: bodyLimit), fitted.wasCut {
                 response.eventStream = fitted.record
                 stored.outcome = .response(response)
                 stored.isBodyTruncated = true

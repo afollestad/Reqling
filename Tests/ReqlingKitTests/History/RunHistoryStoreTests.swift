@@ -67,6 +67,47 @@ final class RunHistoryStoreTests: XCTestCase {
         XCTAssertEqual(entry.summary.responseByteCount, 13_000_000)
     }
 
+    func testEveryTextOfAStreamIsCutToFit() throws {
+        func texts(of kind: EventStreamEntry.Kind) -> [String] {
+            switch kind {
+            case .event(let event): [event.type, event.id ?? "", event.data]
+            case .note(let text): [text]
+            }
+        }
+        let long = String(repeating: "é", count: RunHistoryStore.messageLimit)
+        let kinds: [EventStreamEntry.Kind] = [.event(ServerSentEvent(type: long, data: "")), .event(ServerSentEvent(id: long, data: "")), .note(long)]
+        for kind in kinds {
+            let entries = (0..<100).map { EventStreamEntry(sequence: $0, offset: 0, kind: kind) }
+
+            let fitted = EventStreamRecord(entries: entries, lastEventID: long, end: .failed(message: long))
+                .fittingCache(textLimit: RunHistoryStore.messageLimit, totalLimit: RunHistoryStore.bodyLimit)
+
+            XCTAssertTrue(fitted.wasCut)
+            XCTAssertEqual(fitted.record.lastEventID?.utf8.count, RunHistoryStore.messageLimit)
+            XCTAssertEqual(fitted.record.end, fitted.record.lastEventID.map { .failed(message: $0) })
+            XCTAssertEqual(fitted.record.entries.last?.sequence, 99)
+            XCTAssertGreaterThan(fitted.record.entries.count, 1)
+            let kept = fitted.record.entries.flatMap { texts(of: $0.kind) }
+            XCTAssertLessThanOrEqual(kept.reduce(0) { $0 + $1.utf8.count }, RunHistoryStore.bodyLimit)
+            XCTAssertTrue(kept.allSatisfy { $0.utf8.count <= RunHistoryStore.messageLimit })
+        }
+    }
+
+    func testAStreamCountsAsCutOnlyWhenOneOfItsTextsWas() {
+        let long = String(repeating: "x", count: RunHistoryStore.messageLimit + 1)
+        let kinds: [(EventStreamEntry.Kind, Bool)] = [
+            (.event(ServerSentEvent(type: "tick", id: "1", data: "{}")), false),
+            (.event(ServerSentEvent(type: long, data: "")), true), (.event(ServerSentEvent(id: long, data: "")), true),
+            (.event(ServerSentEvent(data: long)), true), (.note(long), true)
+        ]
+        for (kind, isCut) in kinds {
+            let fitted = EventStreamRecord(entries: [EventStreamEntry(sequence: 0, offset: 0, kind: kind)], end: .closed)
+                .fittingCache(textLimit: RunHistoryStore.messageLimit, totalLimit: RunHistoryStore.bodyLimit)
+
+            XCTAssertEqual(fitted.wasCut, isCut)
+        }
+    }
+
     /// The outcome index follows each request's newest run as runs go, and forgets the request with its last one.
     func testOutcomesFollowEachRequestsNewestRun() {
         let key = RunKey(RequestNodeID(), in: ProjectID())

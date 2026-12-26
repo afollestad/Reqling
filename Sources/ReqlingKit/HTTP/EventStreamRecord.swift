@@ -82,23 +82,35 @@ public struct EventStreamRecord: Hashable, Sendable, Codable {
         return mediaType.caseInsensitiveCompare("text/event-stream") == .orderedSame
     }
 
-    /// The record cut to fit the run history: each event's data to `dataLimit` UTF-8 bytes, then the oldest entries
-    /// dropped until the rest's data totals `totalLimit`. `wasCut` says whether anything changed.
-    func fittingCache(dataLimit: Int, totalLimit: Int) -> (record: EventStreamRecord, wasCut: Bool) {
+    /// The record cut to fit the run history: each text to `textLimit` UTF-8 bytes, then the oldest entries dropped until
+    /// the rest total `totalLimit`. `wasCut` says whether anything changed.
+    func fittingCache(textLimit: Int, totalLimit: Int) -> (record: EventStreamRecord, wasCut: Bool) {
         var record = self
         var wasCut = false
-        for index in record.entries.indices {
-            guard case .event(var event) = record.entries[index].kind, event.data.utf8.count > dataLimit else {
-                continue
+        func cut(_ text: String) -> String {
+            guard text.utf8.count > textLimit else {
+                return text
             }
-            event.data = event.data.prefix(utf8Count: dataLimit)
-            record.entries[index].kind = .event(event)
             wasCut = true
+            return text.prefix(utf8Count: textLimit)
+        }
+        record.lastEventID = lastEventID.map(cut)
+        // It can quote a server's header.
+        if case .failed(let message) = end {
+            record.end = .failed(message: cut(message))
+        }
+        for index in record.entries.indices where record.entries[index].heldByteCount > textLimit {
+            switch record.entries[index].kind {
+            case .event(let event):
+                record.entries[index].kind = .event(ServerSentEvent(type: cut(event.type), id: event.id.map(cut), data: cut(event.data)))
+            case .note(let text):
+                record.entries[index].kind = .note(cut(text))
+            }
         }
         var total = 0
         var keptFrom = record.entries.endIndex
         while keptFrom > record.entries.startIndex {
-            let size = record.entries[keptFrom - 1].event?.data.utf8.count ?? 0
+            let size = record.entries[keptFrom - 1].heldByteCount
             guard total + size <= totalLimit else {
                 break
             }
@@ -140,6 +152,14 @@ public struct EventStreamEntry: Hashable, Sendable, Codable, Identifiable {
             self.byteCount = byteCount ?? event.data.utf8.count
         } else {
             self.byteCount = 0
+        }
+    }
+
+    /// The bytes of all its text as kept, for limits on that. A note can quote the server's event ID.
+    var heldByteCount: Int {
+        switch kind {
+        case .event(let event): event.heldByteCount
+        case .note(let text): text.utf8.count
         }
     }
 

@@ -28,7 +28,7 @@ final class EventStreamLive: LiveRun {
     private var head: HTTPResponseRecord?
     private var hasMetrics = false
     private var window = LiveWindow<EventStreamEntry>(limit: EventStreamRecord.entryLimit, byteLimit: GRPCLiveCall.byteLimit) {
-        $0.byteCount
+        $0.heldByteCount
     }
     private var nextSequence = 0
     private(set) var eventCount = 0

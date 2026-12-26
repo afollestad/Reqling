@@ -14,6 +14,11 @@ public struct ServerSentEvent: Hashable, Sendable, Codable {
         self.id = id
         self.data = data
     }
+
+    /// The bytes of all three fields, each as long as the server likes, for limits on what's kept.
+    var heldByteCount: Int {
+        type.utf8.count + (id?.utf8.count ?? 0) + data.utf8.count
+    }
 }
 
 /// What `ServerSentEventParser` reads from a stream, in order.

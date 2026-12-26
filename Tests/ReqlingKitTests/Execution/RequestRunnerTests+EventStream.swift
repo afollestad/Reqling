@@ -86,6 +86,27 @@ extension RequestRunnerTests {
         XCTAssertEqual(notes.first, "note The server closed the stream. Reconnecting in 86400 s.")
     }
 
+    func testLongEventNamesCountTowardWhatAnOpenStreamKeeps() {
+        let live = EventStreamLive(context: EventStreamLive.Context(
+            runID: RunID(),
+            projectID: ProjectID(),
+            requestID: RequestNodeID(),
+            startedAt: .distantPast,
+            environmentName: nil,
+            request: ResolvedHTTPRequest(method: "GET", url: "", headers: [], bodyPreview: nil, bodyByteCount: 0),
+            unresolvedVariables: [],
+            limit: nil
+        ))
+        let event = ServerSentEvent(type: String(repeating: "a", count: GRPCLiveCall.byteLimit / 4), data: "")
+
+        for sequence in 0..<10 {
+            live.apply(.event(event, sequence: sequence, receivedByteCount: 0, timestamp: .distantPast))
+        }
+
+        XCTAssertLessThanOrEqual(live.record.entries.count, 4)
+        XCTAssertEqual(live.record.eventCount, 10)
+    }
+
     /// A POST would run again on reconnecting, so it ends when the server closes it.
     func testOtherMethodsNeverReconnect() async throws {
         let feed = StreamFeed()

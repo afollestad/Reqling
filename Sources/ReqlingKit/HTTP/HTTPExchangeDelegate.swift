@@ -144,7 +144,7 @@ final class ExchangeDelegate: NSObject, URLSessionDataDelegate, Sendable {
         for field in parsed.fields {
             switch field {
             case .event(let event):
-                stream.buffer.appendMessage(bytes: event.data.utf8.count, isSent: false) { sequence in
+                stream.buffer.appendMessage(bytes: event.heldByteCount, isSent: false) { sequence in
                     .event(event, sequence: sequence, receivedByteCount: parsed.receivedByteCount, timestamp: timestamp)
                 }
             case .lastEventID(let id):

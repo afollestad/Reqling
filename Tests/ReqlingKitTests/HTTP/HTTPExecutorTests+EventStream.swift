@@ -1,6 +1,6 @@
 import Foundation
 import NIOHTTP1
-import ReqlingKit
+@testable import ReqlingKit
 import XCTest
 
 /// Event-stream responses through `executeStreaming`: read as they arrive, and ended without throwing.
@@ -46,6 +46,32 @@ extension HTTPExecutorTests {
         }
         XCTAssertEqual(finalHead.protocolName, "http/1.1", "The final head carries the connection's metrics")
         XCTAssertEqual(byteCount, ("data: one\n\n" + rest).utf8.count, "Every byte counts, comments included")
+    }
+
+    func testLongEventNamesAndIDsCountTowardTheLiveBuffersLimit() async throws {
+        let url = try XCTUnwrap(URL(string: "http://localhost"))
+        let head = HTTPResponseRecord(statusCode: 200, headers: [], body: Data(), url: "", startedAt: .distantPast, duration: 0)
+        for field in ["event", "id"] {
+            let buffer = LiveEventBuffer<HTTPStreamEvent>(messageLimit: 10, byteLimit: 100) { .omitted($1) }
+            let delegate = ExchangeDelegate(
+                followRedirects: true,
+                verifiesServer: true,
+                tls: .default,
+                credentialHeaderNames: [],
+                stream: ExchangeDelegate.Stream(buffer: buffer, head: { _, _ in head }, now: { .distantPast })
+            )
+            // Never resumed, so nothing is sent.
+            let task = URLSession.shared.dataTask(with: url)
+            let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "text/event-stream"])
+            _ = await delegate.urlSession(.shared, dataTask: task, didReceive: try XCTUnwrap(response))
+
+            for letter in ["a", "b", "c"] {
+                let event = "\(field): \(String(repeating: letter, count: 80))\ndata: 1\n\n"
+                delegate.urlSession(.shared, dataTask: task, didReceive: Data(event.utf8))
+            }
+
+            XCTAssertEqual(buffer.dropped.received, 2, field)
+        }
     }
 
     /// Only a 200 of type `text/event-stream` streams; an error page of that type, or a 200 of another, is read whole.
