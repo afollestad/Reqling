@@ -221,6 +221,39 @@ final class GraphQLDocumentValidatorTests: XCTestCase {
         }
     }
 
+    /// GraphQLSwift traps on these only sometimes, by where two equal keys land in a dictionary.
+    func testARepeatedOperationIsReportedOnce() {
+        let named = "query A { nmae # one\n } query A { nmae, }"
+        let diagnostics = validator.diagnostics(for: named, operationName: "A")
+        XCTAssertEqual(diagnostics.map { marked($0, in: named) }, ["A", "nmae"])
+        XCTAssertEqual(diagnostics.first?.message, "There can be only one operation named \"A\".")
+
+        let another = "query A { me { id } } query A { ping } query A { ping }"
+        XCTAssertEqual(validator.diagnostics(for: another, operationName: "A").map(\.range), [NSRange(location: 6, length: 1)])
+
+        let anonymous = "{ nmae } query { nmae } { me { id } }"
+        let errors = validator.diagnostics(for: anonymous).filter { $0.severity == .error }
+        XCTAssertEqual(errors.map { marked($0, in: anonymous) }, ["{", "nmae", "query", "{"])
+
+        let quoted = "{ ... \"on\" Root { nmae } } { ... on Root { nmae } }"
+        XCTAssertEqual(validator.diagnostics(for: quoted).filter { marked($0, in: quoted) == "nmae" }.count, 1)
+
+        let two = "{ ping } { ping }"
+        XCTAssertEqual(validator.diagnostics(for: two).filter { $0.severity == .error }.map(\.range.location), [0, 9])
+    }
+
+    func testOnlyARepeatedOperationsOwnErrorsWait() {
+        for (query, count) in [
+            ("query A { nmae } query B { nmae }", 2), ("query A { nmae } mutation A { nmae }", 2),
+            ("query A { me { id } } query A { me { id } nmae }", 1), ("query A { me { nmae } } query A { me nmae }", 2),
+            ("query A { node(id: \"}\") { id } } query A { node(id: \"}\") { nmae } }", 1),
+            ("query A($a: Int @include(if: true)) { nmae } query A($a: Int) { nmae }", 1)
+        ] {
+            let errors = validator.diagnostics(for: query, operationName: "A").filter { marked($0, in: query) == "nmae" }
+            XCTAssertEqual(errors.count, count, query)
+        }
+    }
+
     /// GraphQLSwift reads four digits after `\u`, whether or not the text has them.
     func testAnEscapeCutOffByTheEndIsASyntaxError() throws {
         for end in ["", "1", "123", "\"", "\")"] {
