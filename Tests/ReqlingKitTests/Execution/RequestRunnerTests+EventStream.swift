@@ -68,6 +68,24 @@ extension RequestRunnerTests {
         XCTAssertNotNil(exchange.response?.timing, "The first connection's metrics complete the head")
     }
 
+    func testAServersLargestRetryIsWaitedAndDescribed() async throws {
+        let feed = StreamFeed()
+        let server = try await streamServer([.stream(headers: Self.eventStream, feed: feed), .reply(status: .noContent)])
+        let key = try makeStreamProject(url: server.baseURL)
+        let sleeper = TestSleeper(returnsAtOnce: true)
+        let runner = makeRunner(sleep: sleeper)
+        let run = Task { await runner.run(key.requestID, in: key.projectID) }
+
+        await feed.opened()
+        try await feed.send("retry: \(Int.max)\ndata: a\n\n")
+        try await feed.end()
+        let exchange = await run.value
+
+        XCTAssertEqual(sleeper.durations, [.seconds(86_400)])
+        let notes = Self.describe(exchange.response?.eventStream?.entries ?? []).filter { $0.hasPrefix("note") }
+        XCTAssertEqual(notes.first, "note The server closed the stream. Reconnecting in 86400 s.")
+    }
+
     /// A POST would run again on reconnecting, so it ends when the server closes it.
     func testOtherMethodsNeverReconnect() async throws {
         let feed = StreamFeed()

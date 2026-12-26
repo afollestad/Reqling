@@ -30,7 +30,7 @@ HTTP requests, their responses, event streams, and run history. [GraphQL](graphq
 ## Event streams
 
 - **Live.** A `text/event-stream` (Server-Sent Events) response stays open and shows events as they arrive, each with its type, ID, data, and arrival time, as a tree whose JSON data opens to its fields, or as text.
-- **GET streams reconnect** whenever they end, after the server's `retry:` delay, sending `Last-Event-ID`.
+- **GET streams reconnect** whenever they end, after the server's `retry:` delay (100 ms to 24 hours), sending `Last-Event-ID`.
 - **Other methods**, such as a POST to an LLM API, end when the server closes the stream rather than running again.
 - **Stop** (⌘.) ends a stream and keeps its events.
 - **Timeout** is how long a stream may stay silent.

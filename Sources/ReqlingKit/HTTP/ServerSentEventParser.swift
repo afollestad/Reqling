@@ -21,7 +21,7 @@ public enum ServerSentEventField: Hashable, Sendable {
     case event(ServerSentEvent)
     /// The stream's last event ID changed: what a reconnect sends as `Last-Event-ID`, which it leaves out while empty.
     case lastEventID(String)
-    /// The server set its reconnection delay, in milliseconds.
+    /// The server set its reconnection delay, in milliseconds, held to `ServerSentEventParser.retryRange`.
     case retry(Int)
 }
 
@@ -32,6 +32,10 @@ public enum ServerSentEventField: Hashable, Sendable {
 /// decoded only once whole, since CR and LF never occur inside a UTF-8 sequence. A trailing event that no blank line
 /// ends is never dispatched, as the spec says of a stream that ends mid-event.
 public struct ServerSentEventParser: Sendable {
+    /// The delays a server can set, in milliseconds. `retry: 0` would reconnect in a loop with no pause, and a delay
+    /// near `Int.max` overflows the arithmetic on it.
+    static let retryRange = 100...86_400_000
+
     private var line: [UInt8] = []
     /// The last line ended with CR, so an LF that starts the next chunk belongs to it.
     private var endedWithCR = false
@@ -101,9 +105,8 @@ public struct ServerSentEventParser: Sendable {
         case "id" where !value.contains("\u{0}"):
             lastEventIDBuffer = String(value)
         case "retry" where !value.isEmpty && value.unicodeScalars.allSatisfy({ ("0"..."9").contains($0) }):
-            if let milliseconds = Int(value) {
-                fields.append(.retry(milliseconds))
-            }
+            // Digits alone fail only by overflowing.
+            fields.append(.retry(min(max(Int(value) ?? .max, Self.retryRange.lowerBound), Self.retryRange.upperBound)))
         default:
             break
         }

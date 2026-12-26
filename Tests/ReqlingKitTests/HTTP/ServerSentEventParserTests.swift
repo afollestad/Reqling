@@ -51,6 +51,11 @@ final class ServerSentEventParserTests: XCTestCase {
         XCTAssertEqual(Self.parse("retry: 3s\nretry:\nretry: -1\n\n"), [])
     }
 
+    func testRetryIsHeldToADelayThatCanBeWaited() {
+        XCTAssertEqual(Self.parse("retry: 0\n"), [.retry(100)])
+        XCTAssertEqual(Self.parse("retry: \(Int.max)\nretry: 99999999999999999999\n"), [.retry(86_400_000), .retry(86_400_000)])
+    }
+
     func testAnEventNoBlankLineEndsNeverFires() {
         XCTAssertEqual(Self.parse("data: tail\n"), [])
         XCTAssertEqual(Self.parse("data: tail"), [])
