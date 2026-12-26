@@ -120,11 +120,12 @@ final class LiveEventBuffer<Event: Sendable>: Sendable {
     }
 
     /// Two queues, merged by `ordinal` on the way out, so dropping a message never disturbs the other events. Each
-    /// queue advances a head index and compacts occasionally, rather than shifting on every removal.
+    /// queue advances a head index and compacts occasionally, rather than shifting on every removal; a message's slot is
+    /// emptied as it leaves, since thousands can wait to be compacted.
     private struct State {
         var control: [(ordinal: Int, event: Event)] = []
         var controlHead = 0
-        var messages: [Message] = []
+        var messages: [Message?] = []
         var messageHead = 0
         var messageBytes = 0
         var nextOrdinal = 0
@@ -151,11 +152,20 @@ final class LiveEventBuffer<Event: Sendable>: Sendable {
         }
 
         mutating func dropOldestMessage() {
-            let message = messages[messageHead]
+            if let message = takeOldestMessage() {
+                countDrop(isSent: message.isSent)
+            }
+        }
+
+        private mutating func takeOldestMessage() -> Message? {
+            guard messageHead < messages.count, let message = messages[messageHead] else {
+                return nil
+            }
+            messages[messageHead] = nil
             messageBytes -= message.bytes
-            countDrop(isSent: message.isSent)
             messageHead += 1
             compact()
+            return message
         }
 
         mutating func popNext(_ omitted: (_ sent: Int, _ received: Int) -> Event) -> Event? {
@@ -165,19 +175,12 @@ final class LiveEventBuffer<Event: Sendable>: Sendable {
                 return omitted(droppedSent, droppedReceived)
             }
             let nextControl = controlHead < control.count ? control[controlHead].ordinal : nil
-            let nextMessage = messageHead < messages.count ? messages[messageHead].ordinal : nil
+            let nextMessage = messageHead < messages.count ? messages[messageHead]?.ordinal : nil
             if let nextControl, nextMessage.map({ nextControl < $0 }) ?? true {
                 defer { controlHead += 1 }
                 return control[controlHead].event
             }
-            guard nextMessage != nil else {
-                return nil
-            }
-            let message = messages[messageHead]
-            messageBytes -= message.bytes
-            messageHead += 1
-            compact()
-            return message.event
+            return takeOldestMessage()?.event
         }
 
         private mutating func compact() {

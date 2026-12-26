@@ -50,6 +50,26 @@ final class LiveEventBufferTests: XCTestCase {
         XCTAssertEqual(rest.sequences, [6, 7], "No repeat report when nothing more was dropped")
     }
 
+    func testMessagesTakenOrDroppedAreFreed() async {
+        let buffer = LiveEventBuffer<Payload?>(messageLimit: 2, byteLimit: 100) { _, _ in nil }
+        weak var dropped: Payload?
+        weak var taken: Payload?
+        weak var queued: Payload?
+        do {
+            let payloads = [Payload(), Payload(), Payload()]
+            (dropped, taken, queued) = (payloads[0], payloads[1], payloads[2])
+            for payload in payloads {
+                buffer.appendMessage(bytes: 1, isSent: false) { _ in payload }
+            }
+        }
+        _ = await buffer.next()
+        _ = await buffer.next()
+
+        XCTAssertNil(dropped)
+        XCTAssertNil(taken)
+        XCTAssertNotNil(queued)
+    }
+
     func testOneMessageLargerThanTheBudgetStillComesThrough() async {
         let buffer = LiveEventBuffer<GRPCCallEvent>(messageLimit: 10, byteLimit: 100)
         buffer.appendMessage(bytes: 500, isSent: false) { .received([], sequence: $0, timestamp: .distantPast) }
@@ -99,3 +119,5 @@ final class LiveEventBufferTests: XCTestCase {
         return events
     }
 }
+
+private final class Payload: Sendable {}
