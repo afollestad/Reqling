@@ -176,7 +176,7 @@ public enum GraphQLIntrospection {
         guard response.body.count <= responseLimit else {
             return .failed(.tooLarge(response.body.count))
         }
-        let object = try? JSONSerialization.jsonObject(with: response.body) as? [String: Any]
+        let object = try? JSONSerialization.shallowObject(with: response.body) as? [String: Any]
         let errors = (object?["errors"] as? [Any])?.map(errorMessage) ?? []
         if let data = object?["data"] as? [String: Any], let json = try? JSONSerialization.data(withJSONObject: data) {
             return .data(json, errors: errors)

@@ -107,6 +107,26 @@ final class GraphQLIntrospectionTests: XCTestCase {
         XCTAssertEqual(tooLarge, .tooLarge(GraphQLIntrospection.responseLimit + 1))
     }
 
+    func testAResponseNestedTooDeepIsRefused() throws {
+        func body(nesting levels: Int) -> String {
+            #"{"data":"# + String(repeating: #"{"[[{\"}":"#, count: levels) + "1" + String(repeating: "}", count: levels + 1)
+        }
+
+        guard case .data = GraphQLIntrospection.classify(response(body(nesting: 99))) else {
+            return XCTFail("Expected data")
+        }
+        guard case .failed(.notGraphQL) = GraphQLIntrospection.classify(response(body(nesting: 100))) else {
+            return XCTFail("Expected a failure")
+        }
+        XCTAssertThrowsError(try GraphQLTypeSystem.decoding(introspection: Data(body(nesting: 100).utf8))) { error in
+            XCTAssertEqual(error as? GraphQLSchemaDecodingError, .notJSON)
+        }
+        let utf16 = try XCTUnwrap(body(nesting: 1).data(using: .utf16LittleEndian))
+        guard case .failed(.notGraphQL) = GraphQLIntrospection.classify(response(utf16)) else {
+            return XCTFail("Expected a failure")
+        }
+    }
+
     // MARK: - Support
 
     private func response(_ body: String, status: Int = 200, headers: [KeyValuePair] = [], redirects: Int = 0) -> HTTPResponseRecord {

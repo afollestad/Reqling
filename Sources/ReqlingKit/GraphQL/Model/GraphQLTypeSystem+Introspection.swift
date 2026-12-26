@@ -20,7 +20,7 @@ extension GraphQLTypeSystem {
     public static func decoding(introspection data: Data) throws(GraphQLSchemaDecodingError) -> Decoded {
         let root: Any
         do {
-            root = try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
+            root = try JSONSerialization.shallowObject(with: data, options: [.fragmentsAllowed])
         } catch {
             throw .notJSON
         }
