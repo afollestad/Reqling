@@ -63,8 +63,9 @@ extension ScriptsEditingTests {
         let scripts = try openRequest()
 
         scripts.source = "rq.response.code\nconst = 1"
-        await releaseAutosave()
-        await waitUntil("the check") { scripts.diagnostics.text == scripts.source && scripts.diagnostics.items.count == 2 }
+        await waitUntil("the autosave and the check to start waiting") { gate.pendingCount == 2 }
+        gate.releaseAll()
+        await waitUntilObserved("the check") { scripts.diagnostics.text == scripts.source && scripts.diagnostics.items.count == 2 }
 
         let items = scripts.diagnostics.items
         XCTAssertEqual(items.first?.severity, .error)

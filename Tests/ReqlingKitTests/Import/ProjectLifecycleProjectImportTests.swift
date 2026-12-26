@@ -35,13 +35,14 @@ final class ProjectLifecycleProjectImportTests: XCTestCase {
         fixture.directory.remove()
     }
 
-    private func petstore(files: [String] = []) throws -> ProjectImport {
+    private func petstore(files: [String] = []) async throws -> ProjectImport {
         let collection = try PostmanImporterTests.collection(PostmanImporterTests.file("petstore.postman_collection"))
-        return PostmanImporter.plan(collection, files: try files.map(PostmanImporterTests.file), collectionDirectory: nil)
+        return await PostmanImporterTests.plan(collection, files: try files.map(PostmanImporterTests.file))
     }
 
-    func testAnImportIsWrittenWithItsScriptsBesideItsFilesAndItsSecretsInTheKeychain() throws {
-        let result = try lifecycle.importProject(try petstore(files: ["staging.postman_environment", "workspace.postman_globals"]), named: "Petstore")
+    func testAnImportIsWrittenWithItsScriptsBesideItsFilesAndItsSecretsInTheKeychain() async throws {
+        let plan = try await petstore(files: ["staging.postman_environment", "workspace.postman_globals"])
+        let result = try lifecycle.importProject(plan, named: "Petstore")
         let id = result.project
         let document = try XCTUnwrap(fixture.library.document(id))
 
@@ -61,11 +62,9 @@ final class ProjectLifecycleProjectImportTests: XCTestCase {
         XCTAssertEqual(workspace.projectState(id).scriptTrust, .unknown, "someone else wrote its scripts")
     }
 
-    func testAnImportWithoutScriptsTrustsThemLikeANewProject() throws {
-        let plan = PostmanImporter.plan(
-            try PostmanImporterTests.collection(PostmanFile.read(Data(#"{"info": {"name": "Plain"}, "item": []}"#.utf8), named: "plain.json")),
-            files: [],
-            collectionDirectory: nil
+    func testAnImportWithoutScriptsTrustsThemLikeANewProject() async throws {
+        let plan = await PostmanImporterTests.plan(
+            try PostmanImporterTests.collection(PostmanFile.read(Data(#"{"info": {"name": "Plain"}, "item": []}"#.utf8), named: "plain.json"))
         )
 
         let id = try lifecycle.importProject(plan, named: "Plain").project
@@ -75,7 +74,7 @@ final class ProjectLifecycleProjectImportTests: XCTestCase {
 
     /// A file in the project's repository is shared by a relative path; one elsewhere is kept on this Mac only, chosen
     /// for the request's body.
-    func testBodyFilesArePointedAtAsTheyWouldBeIfChosen() throws {
+    func testBodyFilesArePointedAtAsTheyWouldBeIfChosen() async throws {
         let repository = fixture.directory.file("Repo")
         try FileManager.default.createDirectory(at: repository.appendingPathComponent(".git"), withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: repository.appendingPathComponent("files"), withIntermediateDirectories: true)
@@ -88,8 +87,10 @@ final class ProjectLifecycleProjectImportTests: XCTestCase {
           {"name": "Inside", "request": {"method": "PUT", "url": "https://x", "body": {"mode": "file", "file": {"src": "\(inside.path)"}}}},
           {"name": "Outside", "request": {"method": "PUT", "url": "https://x", "body": {"mode": "file", "file": {"src": "\(outside.path)"}}}}]}
         """
-        let plan = PostmanImporter.plan(try PostmanImporterTests.collection(PostmanFile.read(Data(json.utf8), named: "files.json")),
-                                        files: [], collectionDirectory: fixture.directory.url)
+        let plan = await PostmanImporterTests.plan(
+            try PostmanImporterTests.collection(PostmanFile.read(Data(json.utf8), named: "files.json")),
+            directory: fixture.directory.url
+        )
 
         let id = try lifecycle.importProject(plan, named: "Files", in: repository).project
 
@@ -123,8 +124,8 @@ final class ProjectLifecycleProjectImportTests: XCTestCase {
         XCTAssertEqual(document.items.map(\.name), ["store", "pets", "Download a file", "Who am I"])
     }
 
-    func testAFailedSaveLeavesNoProjectBehind() throws {
-        let plan = try petstore()
+    func testAFailedSaveLeavesNoProjectBehind() async throws {
+        let plan = try await petstore()
         fixture.secrets.isFailingReads = true
 
         XCTAssertThrowsError(try lifecycle.importProject(plan, named: "Petstore"))

@@ -57,26 +57,28 @@ enum MCPScripts {
     /// The problems in the scripts an agent just gave (syntax errors, and names that don't work where they run), so it
     /// can fix them; `nil` when it gave none, or they have none. `protocols` is `nil` for a folder's or the project's
     /// scripts, which run for every protocol.
-    static func problems(_ arguments: MCPArguments, in scripts: ScriptSet, protocols: ScriptProtocols?) async -> Value? {
+    static func problems(
+        _ arguments: MCPArguments,
+        in scripts: ScriptSet,
+        protocols: ScriptProtocols?,
+        runner: any ScriptRunning
+    ) async -> Value? {
         guard arguments.contains("scripts") else {
             return nil
         }
-        let found = await Task.detached { () -> [String: Value] in
-            var found: [String: Value] = [:]
-            for phase in ScriptPhase.allCases where !scripts[phase].isEmpty {
-                let items = problems(in: scripts[phase], context: ScriptAnalysisContext(phase: phase, protocols: protocols))
-                if !items.isEmpty {
-                    found[phase.rawValue] = .array(items)
-                }
-            }
-            return found
-        }.value
+        let phases = ScriptPhase.allCases.filter { !scripts[$0].isEmpty }
+        let problems = await ScriptProblem.find(
+            in: phases.map { (scripts[$0], ScriptAnalysisContext(phase: $0, protocols: protocols)) },
+            runner: runner
+        )
+        var found: [String: Value] = [:]
+        for (phase, problems) in zip(phases, problems) where !problems.isEmpty {
+            found[phase.rawValue] = .array(problems.map(describe))
+        }
         return found.isEmpty ? nil : .object(found)
     }
 
-    private static func problems(in source: String, context: ScriptAnalysisContext) -> [Value] {
-        ScriptProblem.find(in: source, context: context).map { problem in
-            ["line": .int(problem.line), "severity": problem.severity == .error ? "error" : "warning", "message": .string(problem.message)]
-        }
+    private static func describe(_ problem: ScriptProblem) -> Value {
+        ["line": .int(problem.line), "severity": problem.severity == .error ? "error" : "warning", "message": .string(problem.message)]
     }
 }

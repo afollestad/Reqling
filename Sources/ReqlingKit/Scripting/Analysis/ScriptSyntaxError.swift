@@ -1,7 +1,4 @@
 import Foundation
-import JavaScriptCore
-import ReqlingScriptProtocol
-import Synchronization
 
 /// A script's syntax error, where the runner would report it.
 public struct ScriptSyntaxError: Hashable, Sendable {
@@ -12,30 +9,9 @@ public struct ScriptSyntaxError: Hashable, Sendable {
     public let line: Int
 }
 
-/// Finds a script's syntax error as the runner would meet it, by parsing it inside `ScriptWrapper`, so top-level
-/// `await` and `return` parse as they run. It only parses: `JSCheckScriptSyntax` never evaluates, so this is the one
-/// JavaScriptCore use in this process (scripts run in the helper, which a time limit can kill). One context, behind a
-/// lock, serves every check; call it off the main actor.
-public final class ScriptSyntaxChecker: Sendable {
-    public static let shared = ScriptSyntaxChecker()
-
-    private let context = Mutex(JSContext())
-
-    public func error(in source: String) -> ScriptSyntaxError? {
-        context.withLock { context -> ScriptSyntaxError? in
-            guard let context else {
-                return nil
-            }
-            let script = JSStringCreateWithCFString(ScriptWrapper.wrap(source) as CFString)
-            defer { JSStringRelease(script) }
-            var exception: JSValueRef?
-            guard !JSCheckScriptSyntax(context.jsGlobalContextRef, script, nil, 1, &exception), let exception,
-                  let value = JSValue(jsValueRef: exception, in: context) else {
-                return nil
-            }
-            let line = Int(value.forProperty("line")?.toInt32() ?? 1)
-            return ScriptSyntaxError(message: value.toString() ?? "SyntaxError", range: Self.range(line: line, in: source as NSString), line: line)
-        }
+extension ScriptSyntaxError {
+    init(message: String, line: Int, in source: String) {
+        self.init(message: message, range: Self.range(line: line, in: source as NSString), line: line)
     }
 
     /// Line `line`'s text (from 1), without its indentation or line break; past the script's end, its last character,

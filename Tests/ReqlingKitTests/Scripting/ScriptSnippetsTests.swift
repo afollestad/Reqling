@@ -6,21 +6,35 @@ import XCTest
 /// What the snippet menu offers for each phase and kind, and that each snippet parses and draws no warning there.
 /// `ScriptRunnerTests+Snippets` runs them.
 final class ScriptSnippetsTests: XCTestCase {
-    func testEverySnippetParsesAndDrawsNoWarningWhereItIsOffered() {
+    func testEverySnippetParsesAndDrawsNoWarningWhereItIsOffered() async {
+        var offers: [Offer] = []
         for phase in ScriptPhase.allCases {
             for kind in RequestKind.Name.allCases.map(Optional.some) + [nil] {
                 let menu = ScriptSnippets.menu(for: phase, kind: kind)
                 let label = "\(phase.rawValue), \(kind?.rawValue ?? "folder")"
                 for snippet in menu.sections.flatMap(\.snippets) {
-                    assertClean(snippet, phase: phase, protocols: kind.map(ScriptAnalysisContext.protocols(for:)), label)
+                    let protocols = kind.map(ScriptAnalysisContext.protocols(for:))
+                    offers.append(Offer(snippet: snippet, context: ScriptAnalysisContext(phase: phase, protocols: protocols), menu: label))
                 }
                 for section in menu.byProtocol {
                     // A folder's script gets no protocol checks, so each is also checked as its guard's protocol.
                     for snippet in section.snippets {
-                        assertClean(snippet, phase: phase, protocols: nil, label)
-                        assertClean(snippet, phase: phase, protocols: ScriptAnalysisContext.protocols(for: section.kind), label)
+                        for protocols in [nil, ScriptAnalysisContext.protocols(for: section.kind)] {
+                            let context = ScriptAnalysisContext(phase: phase, protocols: protocols)
+                            offers.append(Offer(snippet: snippet, context: context, menu: label))
+                        }
                     }
                 }
+            }
+        }
+        let problems = await ScriptProblem.find(in: offers.map { ($0.snippet.code, $0.context) }, runner: ScriptFixtures.realRunner)
+        for (offer, problems) in zip(offers, problems) {
+            let label = "\(offer.menu): \(offer.snippet.title)"
+            XCTAssertEqual(problems.map(\.message), [], label)
+            XCTAssertFalse(offer.snippet.code.contains(ScriptSnippet.placeholderOpen), label)
+            if let placeholder = offer.snippet.placeholder {
+                let text = (offer.snippet.code as NSString).substring(with: placeholder)
+                XCTAssertFalse(text.isEmpty || text.contains("\n"), label)
             }
         }
     }
@@ -105,23 +119,11 @@ final class ScriptSnippetsTests: XCTestCase {
     private func placeholderText(_ snippet: ScriptSnippet) -> String? {
         snippet.placeholder.map { (snippet.code as NSString).substring(with: $0) }
     }
+}
 
-    private func assertClean(
-        _ snippet: ScriptSnippet,
-        phase: ScriptPhase,
-        protocols: ScriptProtocols?,
-        _ label: String,
-        file: StaticString = #filePath,
-        line: UInt = #line
-    ) {
-        let label = "\(label): \(snippet.title)"
-        XCTAssertNil(ScriptSyntaxChecker.shared.error(in: snippet.code)?.message, label, file: file, line: line)
-        let context = ScriptAnalysisContext(phase: phase, protocols: protocols)
-        XCTAssertEqual(ScriptAnalyzer(text: snippet.code, context: context).diagnostics().map(\.message), [], label, file: file, line: line)
-        XCTAssertFalse(snippet.code.contains(ScriptSnippet.placeholderOpen), label, file: file, line: line)
-        if let placeholder = snippet.placeholder {
-            let text = (snippet.code as NSString).substring(with: placeholder)
-            XCTAssertFalse(text.isEmpty || text.contains("\n"), label, file: file, line: line)
-        }
-    }
+/// A snippet where a menu offers it.
+private struct Offer {
+    let snippet: ScriptSnippet
+    let context: ScriptAnalysisContext
+    let menu: String
 }

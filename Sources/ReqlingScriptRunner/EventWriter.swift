@@ -24,7 +24,15 @@ final class EventWriter {
     }
 
     func write(_ event: ScriptRunnerEvent) {
-        guard let payload = try? encoder.encode(event) else {
+        send(event)
+    }
+
+    func write(_ result: ScriptSyntaxCheck.Result) {
+        send(result)
+    }
+
+    private func send(_ message: some Encodable) {
+        guard let payload = try? encoder.encode(message) else {
             return
         }
         let frame = ScriptFraming.frame(payload)

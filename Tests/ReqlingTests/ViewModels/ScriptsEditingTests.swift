@@ -18,7 +18,10 @@ final class ScriptsEditingTests: XCTestCase {
     override func setUp() async throws {
         let gate = SleepGate()
         self.gate = gate
-        fixture = AppFixture(sleep: { _ in await gate.sleep() })
+        // The real helper, which checks the scripts; none runs without its runtime.
+        let helper = Bundle(for: Self.self).bundleURL.deletingLastPathComponent().appendingPathComponent("ReqlingScriptRunner")
+        let runner = HelperScriptRunner(executable: helper, runtimeDirectory: nil)
+        fixture = AppFixture(scriptRunner: runner, sleep: { _ in await gate.sleep() })
         fixture.model.createProject(named: "Scripts")
         project = fixture.model.selection?.projectID
         try fixture.library.mutate(project) { [folder, request] document in

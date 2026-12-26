@@ -59,8 +59,8 @@ public final class RequestRunner {
     /// Waits out an event stream's reconnect delay and time limit, and times a WebSocket's handshake, keepalive, and
     /// close; tests inject one that needs no wall clock.
     @ObservationIgnored let sleep: @Sendable (Duration) async throws -> Void
-    /// Runs scripts out of process (`HelperScriptRunner`).
-    @ObservationIgnored let scripts: any ScriptRunning
+    /// Runs scripts, and checks their syntax, out of process (`HelperScriptRunner`).
+    @ObservationIgnored public let scripts: any ScriptRunning
     /// Each run's scripts, from its start until it is recorded; `recordLiveRuns` reports them for a run Reqling quits on.
     @ObservationIgnored var scriptSessions: [RunKey: ScriptSession] = [:]
     /// Each run's post-response phase while it runs. Not the run's own task, so Stop on an event stream, which cancels

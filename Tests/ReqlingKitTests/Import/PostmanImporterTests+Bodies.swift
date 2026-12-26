@@ -4,15 +4,15 @@ import XCTest
 
 /// Postman's body modes as Reqling's, with the files form parts and binary bodies name.
 extension PostmanImporterTests {
-    func testARawBodyIsSentAsTheTypeItsHeaderOrLanguageGives() throws {
-        let plan = try self.plan(items: """
+    func testARawBodyIsSentAsTheTypeItsHeaderOrLanguageGives() async throws {
+        let plan = try await self.plan(items: """
         [{"name": "XML", "request": {"method": "POST", "url": "https://x",
           "body": {"mode": "raw", "raw": "<a/>", "options": {"raw": {"language": "xml"}}}}},
          {"name": "Plain", "request": {"method": "POST", "url": "https://x", "body": {"mode": "raw", "raw": "hi"}}},
          {"name": "Templated", "request": {"method": "POST", "url": "https://x", "header": [{"key": "Content-Type", "value": "{{type}}"}],
           "body": {"mode": "raw", "raw": "{}", "options": {"raw": {"language": "json"}}}}}]
         """)
-        let login = try spec(try petstore(), "Auth", "Login")
+        let login = try await spec(petstore(), "Auth", "Login")
 
         XCTAssertEqual(login.body.mode, .raw)
         XCTAssertEqual(login.body.raw, RawBody(text: "{\n  \"user\": \"{{user}}\"\n}", contentType: "application/json"))
@@ -24,8 +24,8 @@ extension PostmanImporterTests {
         XCTAssertEqual(templated.body.raw.contentType, "application/json")
     }
 
-    func testFormBodiesKeepTheirRowsAndAGraphQLBodyItsQuery() throws {
-        let plan = try petstore()
+    func testFormBodiesKeepTheirRowsAndAGraphQLBodyItsQuery() async throws {
+        let plan = try await petstore()
 
         let update = try spec(plan, "Pets", "Update pet").body
         XCTAssertEqual(update.mode, .urlEncoded)
@@ -46,12 +46,12 @@ extension PostmanImporterTests {
     }
 
     /// A file is found beside the collection, and each file a part's `src` lists gets a part of its own.
-    func testFilesFoundOnThisMacAreKeptForTheProjectToPointAt() throws {
+    func testFilesFoundOnThisMacAreKeptForTheProjectToPointAt() async throws {
         let directory = try TemporaryDirectory()
         defer { directory.remove() }
         try Data("a".utf8).write(to: directory.file("a.png"))
         try Data("b".utf8).write(to: directory.file("b.png"))
-        let plan = try self.plan(items: """
+        let plan = try await self.plan(items: """
         [{"name": "Upload", "request": {"method": "POST", "url": "https://x", "body": {"mode": "formdata",
           "formdata": [{"key": "photos", "type": "file", "src": ["a.png", "b.png"]}, {"key": "none", "type": "file", "src": null}]}}},
          {"name": "Binary", "request": {"method": "PUT", "url": "https://x", "header": [{"key": "Content-Type", "value": "image/png"}],
@@ -68,7 +68,7 @@ extension PostmanImporterTests {
         XCTAssertEqual(messages(plan, "Upload"), ["Choose the file for “none”, which Postman didn't name."])
     }
 
-    func testOnlyFilesInTheCollectionsFolderAreTaken() throws {
+    func testOnlyFilesInTheCollectionsFolderAreTaken() async throws {
         let directory = try TemporaryDirectory()
         defer { directory.remove() }
         let folder = directory.file("Collection")
@@ -79,26 +79,29 @@ extension PostmanImporterTests {
         try Data("secret".utf8).write(to: secret)
         try Data("a".utf8).write(to: photo)
         try FileManager.default.createSymbolicLink(at: folder.appendingPathComponent("link.png"), withDestinationURL: secret)
-        func upload(_ source: String, from folder: URL?) throws -> ProjectImport {
-            try plan(items: """
+        func upload(_ source: String, from folder: URL?) async throws -> ProjectImport {
+            try await plan(items: """
             [{"name": "Binary", "request": {"method": "PUT", "url": "https://x", "body": {"mode": "file", "file": {"src": "\(source)"}}}}]
             """, directory: folder)
         }
 
-        XCTAssertEqual(try upload("files/a.png", from: folder).files.map(\.url), [photo.standardizedFileURL])
-        XCTAssertEqual(try upload(photo.path, from: folder).files.map(\.url), [photo.standardizedFileURL])
+        for source in ["files/a.png", photo.path] {
+            let plan = try await upload(source, from: folder)
+            XCTAssertEqual(plan.files.map(\.url), [photo.standardizedFileURL], source)
+        }
         for source in [secret.path, "../Collection-private/id_rsa", "link.png"] {
-            let plan = try upload(source, from: folder)
+            let plan = try await upload(source, from: folder)
             XCTAssertEqual(plan.files.map(\.url), [], source)
             XCTAssertEqual(messages(plan, "Binary"), [
                 "Choose its body's file, which Postman had at “\(source)”; it isn't in the collection's folder."
             ])
         }
-        XCTAssertEqual(try upload(photo.path, from: nil).files.map(\.url), [], "A collection from a URL has no folder")
+        let downloaded = try await upload(photo.path, from: nil)
+        XCTAssertEqual(downloaded.files.map(\.url), [], "A collection from a URL has no folder")
     }
 
-    func testATurnedOffBodyKeepsItsContentAndAGETBodyIsNoted() throws {
-        let plan = try self.plan(items: """
+    func testATurnedOffBodyKeepsItsContentAndAGETBodyIsNoted() async throws {
+        let plan = try await self.plan(items: """
         [{"name": "Off", "request": {"method": "POST", "url": "https://x", "body": {"mode": "raw", "raw": "kept", "disabled": true}}},
          {"name": "Get", "protocolProfileBehavior": {"disableBodyPruning": true},
           "request": {"method": "GET", "url": "https://x", "body": {"mode": "raw", "raw": "{}"}}}]

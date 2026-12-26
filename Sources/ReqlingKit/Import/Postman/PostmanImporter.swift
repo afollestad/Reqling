@@ -6,10 +6,16 @@ import ReqlingScriptProtocol
 /// becomes a note for the person, never a silent loss. It only reads, so it runs off the main actor; writing is
 /// `ProjectLifecycle.importProject`'s.
 public enum PostmanImporter {
-    /// `collectionDirectory` is where the collection file is, the only folder a body's files are taken from.
-    public static func plan(_ collection: PostmanCollection, files: [PostmanFile], collectionDirectory: URL?) -> ProjectImport {
+    /// `collectionDirectory` is where the collection file is, the only folder a body's files are taken from. `runner`
+    /// only checks the scripts' syntax.
+    public static func plan(
+        _ collection: PostmanCollection,
+        files: [PostmanFile],
+        collectionDirectory: URL?,
+        runner: any ScriptRunning
+    ) async -> ProjectImport {
         var planner = PostmanPlanner(root: collection.root, collectionDirectory: collectionDirectory)
-        return planner.plan(name: collection.name, files: files)
+        return await planner.plan(name: collection.name, files: files, runner: runner)
     }
 }
 
@@ -22,6 +28,8 @@ struct PostmanPlanner {
     var files: [ImportFileSlot] = []
     var credentials = ImportCredentials(reserved: [])
     var hasScripts = false
+    /// The scripts found, in order, checked together once the walk is done.
+    var scriptsToCheck: [PostmanScriptCheck] = []
     /// The globals each enclosing folder's and the project's scripts define without declaring, outermost first, while
     /// the walk is inside them (`PostmanImporter+Scripts.swift`).
     var enclosingGlobals: [(owner: ImportNote.Owner, shared: [ScriptPhase: Set<String>])] = []
@@ -33,7 +41,7 @@ struct PostmanPlanner {
         self.collectionDirectory = collectionDirectory
     }
 
-    mutating func plan(name: String, files chosen: [PostmanFile]) -> ProjectImport {
+    mutating func plan(name: String, files chosen: [PostmanFile], runner: any ScriptRunning) async -> ProjectImport {
         let collectionVariables = Self.variables(root["variable"])
         var targets = PostmanEnvironmentMerge.Targets(
             global: .global(),
@@ -53,6 +61,7 @@ struct PostmanPlanner {
         let items = nodes(root["item"], path: [], profile: Self.profile(root["protocolProfileBehavior"], over: [:]))
         noteSharedGlobalUses()
         noteUnknownDynamicVariables(in: targets)
+        await noteScriptProblems(runner: runner)
 
         var defaultEnvironment = targets.defaultEnvironment
         defaultEnvironment.variables += credentials.variables

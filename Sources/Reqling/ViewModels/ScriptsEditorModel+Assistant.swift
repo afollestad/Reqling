@@ -3,7 +3,7 @@ import ReqlingKit
 import ReqlingScriptProtocol
 
 /// Completion, hover, parameter hints, and problems for the shown script, from `ScriptAnalyzer` and
-/// `ScriptSyntaxChecker`: the only place their results become the editor's `Code*` types. Checking waits for typing
+/// `ScriptProblem`: the only place their results become the editor's `Code*` types. Checking waits for typing
 /// to pause and runs off the main actor; each result is stamped with the text it checked, which the editor shows only
 /// while that is still its text.
 extension ScriptsEditorModel: CodeEditorSignatureAssistant {
@@ -92,6 +92,7 @@ extension ScriptsEditorModel: CodeEditorSignatureAssistant {
         let source = source
         let context = analysisContext
         let sleep = app.sleep
+        let runner = app.runner.scripts
         validationTask = Task { [weak self] in
             if let delay {
                 try? await sleep(delay)
@@ -99,7 +100,7 @@ extension ScriptsEditorModel: CodeEditorSignatureAssistant {
             guard !Task.isCancelled else {
                 return
             }
-            let items = await Task.detached { Self.problems(in: source, context: context) }.value
+            let items = await Self.problems(in: source, context: context, runner: runner)
             guard let self, generation == validationGeneration else {
                 return
             }
@@ -192,8 +193,12 @@ extension ScriptsEditorModel: CodeEditorSignatureAssistant {
         return app.library.document(projectID)?.request(id)?.kind.name
     }
 
-    private nonisolated static func problems(in source: String, context: ScriptAnalysisContext) -> [CodeDiagnostic] {
-        ScriptProblem.find(in: source, context: context).map { problem in
+    private nonisolated static func problems(
+        in source: String,
+        context: ScriptAnalysisContext,
+        runner: any ScriptRunning
+    ) async -> [CodeDiagnostic] {
+        await ScriptProblem.find(in: source, context: context, runner: runner).map { problem in
             CodeDiagnostic(range: problem.range, message: problem.message, severity: problem.severity == .error ? .error : .warning)
         }
     }

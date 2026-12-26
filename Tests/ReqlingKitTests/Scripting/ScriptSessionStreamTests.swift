@@ -229,6 +229,10 @@ private final class ScriptedStreamRunner: ScriptRunning {
         .failed("Only stream phases run here.")
     }
 
+    func syntaxErrors(in sources: [String]) async -> [ScriptSyntaxError?] {
+        sources.map { _ in nil }
+    }
+
     func stream(_ input: ScriptRunnerInput, timeLimit: Duration) -> ScriptStreamExecution {
         ScriptStreamExecution(
             events: stream.stream,

@@ -4,8 +4,8 @@ import XCTest
 
 /// Postman's auth at every level, with literal credentials moved into secret variables.
 extension PostmanImporterTests {
-    func testAuthMapsWhereReqlingHasItsTypeAndCredentialsMoveToSecrets() throws {
-        let plan = try petstore()
+    func testAuthMapsWhereReqlingHasItsTypeAndCredentialsMoveToSecrets() async throws {
+        let plan = try await petstore()
         guard case .folder(let auth)? = node(plan, "Auth") else {
             return XCTFail("Auth is a folder")
         }
@@ -22,8 +22,8 @@ extension PostmanImporterTests {
     }
 
     /// An auth type Reqling lacks becomes none, not inherited, so a parent's other auth isn't sent in its place.
-    func testAnAuthTypeReqlingLacksBecomesNoneWithANote() throws {
-        let plan = try petstore()
+    func testAnAuthTypeReqlingLacksBecomesNoneWithANote() async throws {
+        let plan = try await petstore()
 
         XCTAssertEqual(try spec(plan, "Pets", "Update pet").auth, .none)
         XCTAssertEqual(messages(plan, "Pets", "Update pet"), [
@@ -31,11 +31,11 @@ extension PostmanImporterTests {
         ])
     }
 
-    func testEqualCredentialsShareAVariableAndNamesInUseAreSkipped() throws {
+    func testEqualCredentialsShareAVariableAndNamesInUseAreSkipped() async throws {
         func bearer(_ name: String, _ token: String) -> String {
             #"{"name": "\#(name)", "request": {"url": "https://x", "auth": {"type": "bearer", "bearer": [{"key": "token", "value": "\#(token)"}]}}}"#
         }
-        let plan = try self.plan(
+        let plan = try await self.plan(
             items: "[\(bearer("A", "one")), \(bearer("B", "one")), \(bearer("C", "two")), \(bearer("D", "{{token}}")), \(bearer("E", ""))]",
             extra: #""variable": [{"key": "bearerToken", "value": "taken"}]"#
         )
@@ -48,8 +48,8 @@ extension PostmanImporterTests {
     }
 
     /// Collection v2.0 writes a type's attributes as one object rather than a list.
-    func testVersion2AuthReadsTheSame() throws {
-        let plan = try self.plan(items: """
+    func testVersion2AuthReadsTheSame() async throws {
+        let plan = try await self.plan(items: """
         [{"name": "Old", "request": {"url": "https://x", "auth": {"type": "apikey", "apikey": {"key": "token", "value": "{{key}}", "in": "query"}}}}]
         """)
 

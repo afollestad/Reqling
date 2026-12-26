@@ -4,8 +4,8 @@ import XCTest
 
 /// The collection's variables, its environments and globals, and the built-ins Reqling doesn't generate.
 extension PostmanImporterTests {
-    func testCollectionVariablesGoToDefaultAndEnvironmentsComeAlong() throws {
-        let plan = try petstore(files: [try Self.file("staging.postman_environment"), try Self.file("workspace.postman_globals")])
+    func testCollectionVariablesGoToDefaultAndEnvironmentsComeAlong() async throws {
+        let plan = try await petstore(files: [try Self.file("staging.postman_environment"), try Self.file("workspace.postman_globals")])
 
         XCTAssertEqual(plan.defaultVariables.filter { !$0.isSecret }.map(\.key), ["baseUrl", "user"])
         XCTAssertEqual(plan.environments.map(\.name), ["Staging"])
@@ -21,8 +21,8 @@ extension PostmanImporterTests {
         ])
     }
 
-    func testAVariableThatIsntTextTakesItsValueAsWritten() throws {
-        let plan = try self.plan(items: "[]", extra: """
+    func testAVariableThatIsntTextTakesItsValueAsWritten() async throws {
+        let plan = try await self.plan(items: "[]", extra: """
         "variable": [{"key": "id", "value": 9007199254740993}, {"key": "price", "value": 1.10}, {"key": "on", "value": true}, \
         {"key": "none", "value": null}, {"key": "body", "value": {"b": [1.0, "a/b"], "a": {}}}]
         """)
@@ -31,19 +31,19 @@ extension PostmanImporterTests {
     }
 
     /// Postman's "Default" is Reqling's Default, and "Global" names the environment every project shares.
-    func testEnvironmentsNamedLikeReqlingsOwnLandWhereTheyFit() throws {
+    func testEnvironmentsNamedLikeReqlingsOwnLandWhereTheyFit() async throws {
         let files = try ["Default", "global"].map { name in
             try PostmanFile.read(Data(#"{"name": "\#(name)", "values": [{"key": "host", "value": "\#(name)"}]}"#.utf8), named: "\(name).json")
         }
-        let plan = try self.plan(items: "[]", extra: #""variable": [{"key": "host", "value": "collection"}]"#, files: files)
+        let plan = try await self.plan(items: "[]", extra: #""variable": [{"key": "host", "value": "collection"}]"#, files: files)
 
         XCTAssertEqual(plan.defaultVariables.map(\.value), ["Default"], "the environment's value wins over the collection's")
         XCTAssertEqual(plan.environments.map(\.name), ["Global (Postman)"])
         XCTAssertEqual(plan.notes.map(\.message), ["“global” is the name of the environment every project shares, so it's “Global (Postman)” here."])
     }
 
-    func testBuiltInsReqlingDoesntGenerateAndItemVariablesAreNoted() throws {
-        let plan = try self.plan(items: """
+    func testBuiltInsReqlingDoesntGenerateAndItemVariablesAreNoted() async throws {
+        let plan = try await self.plan(items: """
         [{"name": "R", "variable": [{"key": "local", "value": "1"}],
           "request": {"url": "https://x/{{$randomEmail}}?n={{$randomBankAccount}}&c={{$randomCatchPhrase}}"}}]
         """)
@@ -52,7 +52,8 @@ extension PostmanImporterTests {
             "Its variables “local” aren't imported, since Reqling keeps variables in environments; add them to one.",
             "It uses {{$randomBankAccount}} and {{$randomCatchPhrase}}, which Reqling doesn't generate."
         ])
-        XCTAssertTrue(try petstore().notes.contains(ImportNote(
+        let petstore = try await petstore()
+        XCTAssertTrue(petstore.notes.contains(ImportNote(
             owner: .node(["Pets", "Get pet"]), topic: .variable, message: "It uses {{$randomBankAccount}}, which Reqling doesn't generate."
         )), "a turned-off row's value counts too")
     }

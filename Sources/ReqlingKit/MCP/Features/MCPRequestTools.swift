@@ -116,7 +116,8 @@ struct MCPRequestTools {
             result["scriptProblems"] = await MCPScripts.problems(
                 arguments,
                 in: request.scripts,
-                protocols: ScriptAnalysisContext.protocols(for: request.kind.name)
+                protocols: ScriptAnalysisContext.protocols(for: request.kind.name),
+                runner: context.runner.scripts
             )
             return .object(result)
         }
@@ -162,7 +163,8 @@ struct MCPRequestTools {
             result["scriptProblems"] = await MCPScripts.problems(
                 arguments,
                 in: saved.scripts,
-                protocols: ScriptAnalysisContext.protocols(for: saved.kind.name)
+                protocols: ScriptAnalysisContext.protocols(for: saved.kind.name),
+                runner: context.runner.scripts
             )
             return .object(result)
         }

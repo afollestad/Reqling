@@ -369,4 +369,8 @@ final class CountingScriptRunner: ScriptRunning {
         streamCount.withLock { $0 += 1 }
         return base.stream(input, timeLimit: timeLimit)
     }
+
+    func syntaxErrors(in sources: [String]) async -> [ScriptSyntaxError?] {
+        await base.syntaxErrors(in: sources)
+    }
 }

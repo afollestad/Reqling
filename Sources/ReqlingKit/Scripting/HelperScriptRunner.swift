@@ -2,13 +2,16 @@ import Foundation
 import ReqlingScriptProtocol
 import Synchronization
 
-/// Runs one phase of a request's scripts. A protocol, like `PKCS12ImportProbe`, so tests choose whether a real
-/// process runs.
+/// Runs one phase of a request's scripts, or checks scripts' syntax. A protocol, like `PKCS12ImportProbe`, so tests
+/// choose whether a real process runs.
 public protocol ScriptRunning: Sendable {
     func run(_ input: ScriptRunnerInput, blobs: [Data], timeLimit: Duration) -> ScriptExecution
     /// Starts a stream phase (`ScriptPhase.stream`): its top level runs at once, then each item `deliver` hands it
     /// reaches the handlers in turn. `timeLimit` bounds the top level, and each call on its own.
     func stream(_ input: ScriptRunnerInput, timeLimit: Duration) -> ScriptStreamExecution
+    /// Each script's syntax error, in order, as a phase would meet it; `nil` where there is none. It runs nothing, and
+    /// stops when its task is cancelled. Read it through `ScriptProblem.find`.
+    func syntaxErrors(in sources: [String]) async -> [ScriptSyntaxError?]
 }
 
 /// One launched phase: its events as they arrive, a way to answer the requests its scripts send, how it ended, and a
@@ -148,9 +151,10 @@ struct ScriptLaunch: Sendable {
     private let exit: AsyncStream<Void>
     private let reading: (stream: AsyncStream<Void>, continuation: AsyncStream<Void>.Continuation)
 
-    init(executable: URL) throws {
+    init(executable: URL, arguments: [String] = []) throws {
         let process = Process()
         process.executableURL = executable
+        process.arguments = arguments
         process.environment = [:]
         let standardInput = Pipe()
         let standardOutput = Pipe()
@@ -172,12 +176,25 @@ struct ScriptLaunch: Sendable {
         reading = AsyncStream<Void>.makeStream()
     }
 
-    /// Decodes events until the helper closes its output; a frame that can't be read ends the stream. `observe` sees
-    /// each event first, on the reading thread, so a stream phase acts on a finished call without waiting on any actor.
+    /// A phase's events. `observe` sees each first, on the reading thread, so a stream phase acts on a finished call
+    /// without waiting on any actor.
     func readEvents(observe: (@Sendable (ScriptRunnerEvent) -> Void)? = nil) -> AsyncStream<ScriptRunnerEvent> {
-        let events = AsyncStream<ScriptRunnerEvent>.makeStream()
-        let output = output
         let process = process
+        return read(ScriptRunnerEvent.self) { event in
+            if event == .done {
+                process.markDone()
+            }
+            observe?(event)
+        }
+    }
+
+    /// Decodes messages until the helper closes its output; a frame that can't be read ends the stream.
+    func read<Message: Decodable & Sendable>(
+        _ type: Message.Type,
+        observe: @escaping @Sendable (Message) -> Void = { _ in }
+    ) -> AsyncStream<Message> {
+        let messages = AsyncStream<Message>.makeStream()
+        let output = output
         let reading = reading.continuation
         DispatchQueue.global(qos: .userInitiated).async {
             var frames = ScriptFraming.Reader()
@@ -188,26 +205,26 @@ struct ScriptLaunch: Sendable {
                     break reading
                 }
                 for frame in complete {
-                    guard let event = try? decoder.decode(ScriptRunnerEvent.self, from: frame) else {
+                    guard let message = try? decoder.decode(type, from: frame) else {
                         continue
                     }
-                    if event == .done {
-                        process.markDone()
-                    }
-                    observe?(event)
-                    events.continuation.yield(event)
+                    observe(message)
+                    messages.continuation.yield(message)
                 }
             }
-            events.continuation.finish()
+            messages.continuation.finish()
             reading.finish()
         }
-        return events.stream
+        return messages.stream
     }
 
-    /// Returns once the process has exited and its output has been read to the end.
+    /// Returns once the process has exited and its output has been read to the end. It waits in a task of its own, since
+    /// a cancelled one waits for no stream.
     func finished() async {
-        for await _ in exit {}
-        for await _ in reading.stream {}
+        await Task {
+            for await _ in exit {}
+            for await _ in reading.stream {}
+        }.value
     }
 }
 

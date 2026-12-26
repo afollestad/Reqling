@@ -20,18 +20,21 @@ final class PostmanImporterTests: XCTestCase {
         return try XCTUnwrap(nil, "not a collection")
     }
 
-    func petstore(files: [PostmanFile] = []) throws -> ProjectImport {
-        PostmanImporter.plan(try Self.collection(Self.file("petstore.postman_collection")), files: files, collectionDirectory: nil)
+    static func plan(_ collection: PostmanCollection, files: [PostmanFile] = [], directory: URL? = nil) async -> ProjectImport {
+        await PostmanImporter.plan(collection, files: files, collectionDirectory: directory, runner: ScriptFixtures.realRunner)
+    }
+
+    func petstore(files: [PostmanFile] = []) async throws -> ProjectImport {
+        await Self.plan(try Self.collection(Self.file("petstore.postman_collection")), files: files)
     }
 
     /// A v2.1 collection holding `items`, with any other top-level fields `extra` writes.
-    func plan(items: String, extra: String = "", files: [PostmanFile] = [], directory: URL? = nil) throws -> ProjectImport {
+    func plan(items: String, extra: String = "", files: [PostmanFile] = [], directory: URL? = nil) async throws -> ProjectImport {
         let json = """
         {"info": {"name": "Test", "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"}, \
         \(extra.isEmpty ? "" : extra + ",") "item": \(items)}
         """
-        return PostmanImporter.plan(try Self.collection(PostmanFile.read(Data(json.utf8), named: "test.json")), files: files,
-                                    collectionDirectory: directory)
+        return await Self.plan(try Self.collection(PostmanFile.read(Data(json.utf8), named: "test.json")), files: files, directory: directory)
     }
 
     /// The node at the names of its folders and its own.
@@ -96,8 +99,8 @@ final class PostmanImporterTests: XCTestCase {
 
     // MARK: - Tree
 
-    func testFoldersAndRequestsKeepTheirStructureAndOrder() throws {
-        let plan = try petstore()
+    func testFoldersAndRequestsKeepTheirStructureAndOrder() async throws {
+        let plan = try await petstore()
 
         XCTAssertEqual(plan.name, "Petstore")
         XCTAssertEqual(plan.items.map(\.name), ["Auth", "Pets"])
@@ -113,8 +116,8 @@ final class PostmanImporterTests: XCTestCase {
         XCTAssertEqual(try spec(plan, "Pets", "Health").method, .get, "a request given as its URL alone is a GET")
     }
 
-    func testANamelessItemAndACustomMethodKeepWhatTheyCan() throws {
-        let plan = try self.plan(items: #"[{"name": "  ", "request": {"method": "PURGE", "url": "https://x/cache"}}]"#)
+    func testANamelessItemAndACustomMethodKeepWhatTheyCan() async throws {
+        let plan = try await self.plan(items: #"[{"name": "  ", "request": {"method": "PURGE", "url": "https://x/cache"}}]"#)
 
         XCTAssertEqual(plan.items.map(\.name), ["Untitled"])
         XCTAssertEqual(try spec(plan, "Untitled").method.rawValue, "PURGE")
@@ -122,8 +125,8 @@ final class PostmanImporterTests: XCTestCase {
 
     // MARK: - URLs and headers
 
-    func testTheQueryKeepsTurnedOffRowsAndPathVariablesKeepTheirValues() throws {
-        let plan = try petstore()
+    func testTheQueryKeepsTurnedOffRowsAndPathVariablesKeepTheirValues() async throws {
+        let plan = try await petstore()
         let getPet = try spec(plan, "Pets", "Get pet")
 
         XCTAssertEqual(getPet.url, "{{baseUrl}}/pets/:petId")
@@ -133,8 +136,8 @@ final class PostmanImporterTests: XCTestCase {
         XCTAssertEqual(try spec(plan, "Pets", "Health").url, "https://api.example.com/health")
     }
 
-    func testAURLWithoutAQueryListOrRawIsSplitOrRebuilt() throws {
-        let plan = try self.plan(items: """
+    func testAURLWithoutAQueryListOrRawIsSplitOrRebuilt() async throws {
+        let plan = try await self.plan(items: """
         [{"name": "Raw", "request": {"url": {"raw": "http://localhost:8080/a/:id?x=1#top"}}},
          {"name": "Parts", "request": {"url": {"protocol": "https", "host": ["api", "example", "com"], "port": "8443", "path": ["v1", "users"]}}}]
         """)
@@ -147,15 +150,16 @@ final class PostmanImporterTests: XCTestCase {
         XCTAssertEqual(try spec(plan, "Parts").url, "https://api.example.com:8443/v1/users")
     }
 
-    func testHeadersKeepTurnedOffRowsAndReadFromText() throws {
-        let plan = try self.plan(items: #"[{"name": "Text", "request": {"url": "https://x", "header": "Accept: text/html\nX-Id: 1"}}]"#)
+    func testHeadersKeepTurnedOffRowsAndReadFromText() async throws {
+        let plan = try await self.plan(items: #"[{"name": "Text", "request": {"url": "https://x", "header": "Accept: text/html\nX-Id: 1"}}]"#)
 
-        XCTAssertEqual(try spec(try petstore(), "Pets", "Get pet").headers.map(\.isEnabled), [true, false])
+        let petstore = try await petstore()
+        XCTAssertEqual(try spec(petstore, "Pets", "Get pet").headers.map(\.isEnabled), [true, false])
         XCTAssertEqual(try spec(plan, "Text").headers.map { "\($0.key)=\($0.value)" }, ["Accept=text/html", "X-Id=1"])
     }
 
-    func testSettingsCarryDownToTheRequestsThatDontSetThem() throws {
-        let plan = try petstore()
+    func testSettingsCarryDownToTheRequestsThatDontSetThem() async throws {
+        let plan = try await petstore()
 
         XCTAssertEqual(try spec(plan, "Pets", "Health").options.followRedirects, false, "the collection's")
         XCTAssertEqual(try spec(plan, "Pets", "Get pet").disabledAutoHeaders, ["user-agent"], "Connection isn't one Reqling can turn off")

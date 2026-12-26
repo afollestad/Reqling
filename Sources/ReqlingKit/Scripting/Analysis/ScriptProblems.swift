@@ -9,12 +9,21 @@ public struct ScriptProblem: Hashable, Sendable {
     public let message: String
     public let severity: ScriptDiagnostic.Severity
 
-    /// The syntax error first, if any, then the analyzer's warnings in order. Call it off the main actor: the syntax
-    /// check parses with JavaScriptCore.
-    public static func find(in source: String, context: ScriptAnalysisContext) -> [ScriptProblem] {
+    /// The syntax error first, if any, then the analyzer's warnings in order.
+    public static func find(in source: String, context: ScriptAnalysisContext, runner: any ScriptRunning) async -> [ScriptProblem] {
+        await find(in: [(source, context)], runner: runner).first ?? []
+    }
+
+    /// The same for each of many scripts, checked in one launch of the helper.
+    static func find(in scripts: [(source: String, context: ScriptAnalysisContext)], runner: any ScriptRunning) async -> [[ScriptProblem]] {
+        let errors = await runner.syntaxErrors(in: scripts.map(\.source))
+        return zip(scripts, errors).map { list(in: $0.source, context: $0.context, syntaxError: $1) }
+    }
+
+    private static func list(in source: String, context: ScriptAnalysisContext, syntaxError: ScriptSyntaxError?) -> [ScriptProblem] {
         let lines = LineStarts(source as NSString)
         var problems: [ScriptProblem] = []
-        if let error = ScriptSyntaxChecker.shared.error(in: source) {
+        if let error = syntaxError {
             problems.append(ScriptProblem(range: error.range, line: error.line, message: error.message, severity: .error))
         }
         for diagnostic in ScriptAnalyzer(text: source, context: context).diagnostics() {

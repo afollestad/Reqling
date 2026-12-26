@@ -28,7 +28,7 @@ extension MCPRequestTools {
             let index = try arguments.optionalInteger("index", in: 0...Int.max)
             try context.mutate(project.id) { try $0.insert(.folder(folder), into: parent, at: index) }
             var result: [String: Value] = ["folder": ["id": .string(folder.id.description), "name": .string(folder.name)]]
-            result["scriptProblems"] = await MCPScripts.problems(arguments, in: folder.scripts, protocols: nil)
+            result["scriptProblems"] = await MCPScripts.problems(arguments, in: folder.scripts, protocols: nil, runner: context.runner.scripts)
             return .object(result)
         }
     }
@@ -65,7 +65,7 @@ extension MCPRequestTools {
                 }
             }
             var result: [String: Value] = ["folder": ["id": .string(folder.id.description), "name": .string(name ?? folder.name)]]
-            result["scriptProblems"] = await MCPScripts.problems(arguments, in: scripts, protocols: nil)
+            result["scriptProblems"] = await MCPScripts.problems(arguments, in: scripts, protocols: nil, runner: context.runner.scripts)
             return .object(result)
         }
     }

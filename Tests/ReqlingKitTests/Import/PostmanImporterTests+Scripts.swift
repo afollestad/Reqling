@@ -5,8 +5,8 @@ import XCTest
 
 /// Postman's scripts as each level's own, with the problems a script has in Reqling noted where it is.
 extension PostmanImporterTests {
-    func testScriptsBelongToTheirLevelAndTheirProblemsAreNoted() throws {
-        let plan = try petstore()
+    func testScriptsBelongToTheirLevelAndTheirProblemsAreNoted() async throws {
+        let plan = try await petstore()
         guard case .request(let login)? = node(plan, "Auth", "Login") else {
             return XCTFail("Login is a request")
         }
@@ -22,8 +22,8 @@ extension PostmanImporterTests {
     }
 
     /// Postman's sandbox lets a collection's script define a global for the scripts below it; Reqling's doesn't.
-    func testAGlobalAnEnclosingScriptDefinesIsNotedOnce() throws {
-        let plan = try self.plan(items: """
+    func testAGlobalAnEnclosingScriptDefinesIsNotedOnce() async throws {
+        let plan = try await self.plan(items: """
         [{"name": "Folder", "event": [{"listen": "prerequest", "script": {"exec": "Object.prototype.sign = () => 1"}}],
           "item": [{"name": "A", "event": [{"listen": "prerequest", "script": {"exec": "utils.stamp()"}}], "request": "https://x"},
                    {"name": "B", "event": [{"listen": "test", "script": {"exec": ["const utils = {}", "utils.stamp()"]}}], "request": "https://x"},
@@ -40,8 +40,21 @@ extension PostmanImporterTests {
         ])
     }
 
-    func testTurnedOffAndSplitScriptsAreHandledAsPostmanRunsThem() throws {
-        let plan = try self.plan(items: """
+    func testAScriptsProblemsAreNotedAmongItsOwnersOtherNotes() async throws {
+        let plan = try await self.plan(items: """
+        [{"name": "Folder", "event": [{"listen": "prerequest", "script": {"exec": ["const = 1", "Object.prototype.sign = () => 1"]}},
+                                      {"listen": "test", "script": {"exec": "const = 2"}}],
+          "item": [{"name": "A", "event": [{"listen": "prerequest", "script": {"exec": "const = 3"}}], "request": "https://x"}]}]
+        """)
+
+        XCTAssertEqual(plan.notes.map(\.owner), [.node(["Folder"]), .node(["Folder"]), .node(["Folder"]), .node(["Folder", "A"])])
+        XCTAssertEqual(plan.notes.map(\.topic), [
+            .script(.preRequest, line: 1), .script(.preRequest, line: nil), .script(.postResponse, line: 1), .script(.preRequest, line: 1)
+        ])
+    }
+
+    func testTurnedOffAndSplitScriptsAreHandledAsPostmanRunsThem() async throws {
+        let plan = try await self.plan(items: """
         [{"name": "R", "request": "https://x", "event": [
           {"listen": "prerequest", "script": {"exec": ["const a = 1"]}},
           {"listen": "prerequest", "script": {"exec": ["const b = 2"]}},
@@ -55,6 +68,7 @@ extension PostmanImporterTests {
         XCTAssertEqual(request.scripts.preRequest, "const a = 1\n\nconst b = 2")
         XCTAssertEqual(request.scripts.postResponse, "")
         XCTAssertEqual(messages(plan, "R"), ["Its post-response script was turned off in Postman, so it isn't imported."])
-        XCTAssertFalse(try self.plan(items: #"[{"name": "Plain", "request": "https://x"}]"#).hasScripts)
+        let plain = try await self.plan(items: #"[{"name": "Plain", "request": "https://x"}]"#)
+        XCTAssertFalse(plain.hasScripts)
     }
 }

@@ -162,16 +162,4 @@ final class ScriptAnalyzerTests: XCTestCase {
             ScriptDeclaredVariable(name: "local", source: .all)
         ])
     }
-
-    func testTheSyntaxCheckerParsesAsTheRunnerWraps() throws {
-        let checker = ScriptSyntaxChecker.shared
-
-        XCTAssertNil(checker.error(in: "const a = await Promise.resolve(1)\nif (a) return"), "Top-level await and return parse")
-        let unclosed = try XCTUnwrap(checker.error(in: "rq.test(\"x\", () => {\n  rq.expect(1)\n"))
-        let misplaced = try XCTUnwrap(checker.error(in: "const a = 1\nconst = 2"))
-
-        XCTAssertTrue(unclosed.message.hasPrefix("SyntaxError"), unclosed.message)
-        XCTAssertEqual(misplaced.line, 2)
-        XCTAssertEqual(misplaced.range, NSRange(location: 12, length: 9), "Line 2 of the script, not of the wrapped text")
-    }
 }

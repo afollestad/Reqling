@@ -162,7 +162,7 @@ final class ImportModel {
         problem = nil
         // What the form says now, before the wait.
         let (name, location, files) = (trimmedName, self.location, variableFiles.map(\.file))
-        let plan = await Task.detached { Self.plan(source, files: files) }.value
+        let plan = await Self.plan(source, files: files, runner: app.runner.scripts)
         let title = isPostman ? "Couldn't Import the Collection" : "Couldn't Import the Document"
         guard let result = app.perform(title, { try app.lifecycle.importProject(plan, named: name, in: location) }) else {
             phase = .choosing
@@ -226,10 +226,15 @@ final class ImportModel {
         }
     }
 
-    private nonisolated static func plan(_ source: Source, files: [PostmanFile]) -> ProjectImport {
+    private nonisolated static func plan(_ source: Source, files: [PostmanFile], runner: any ScriptRunning) async -> ProjectImport {
         switch source {
         case .postman(let collection, let location):
-            PostmanImporter.plan(collection, files: files, collectionDirectory: location.isFileURL ? location.deletingLastPathComponent() : nil)
+            await PostmanImporter.plan(
+                collection,
+                files: files,
+                collectionDirectory: location.isFileURL ? location.deletingLastPathComponent() : nil,
+                runner: runner
+            )
         case .openAPI(let openAPI):
             OpenAPIImporter.plan(openAPI)
         }

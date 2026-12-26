@@ -28,9 +28,12 @@ extension PostmanPlanner {
         }
         for phase in [ScriptPhase.preRequest, .postResponse] where !scripts[phase].isEmpty {
             hasScripts = true
-            for problem in ScriptProblem.find(in: scripts[phase], context: ScriptAnalysisContext(phase: phase, protocols: protocols)) {
-                note(owner, .script(phase, line: problem.line), problem.message)
-            }
+            scriptsToCheck.append(PostmanScriptCheck(
+                owner: owner,
+                source: scripts[phase],
+                context: ScriptAnalysisContext(phase: phase, protocols: protocols),
+                noteIndex: notes.count
+            ))
             countGlobalsFromEnclosingScripts(used: scripts[phase])
             // Only a folder's or the project's script runs before others; a request's runs before none.
             if protocols == nil {
@@ -38,6 +41,17 @@ extension PostmanPlanner {
             }
         }
         return scripts
+    }
+
+    /// Notes each script's problems where the walk came to it, among its owner's other notes.
+    mutating func noteScriptProblems(runner: any ScriptRunning) async {
+        let found = await ScriptProblem.find(in: scriptsToCheck.map { ($0.source, $0.context) }, runner: runner)
+        // From the last, so the places before it still hold.
+        for (script, problems) in zip(scriptsToCheck, found).reversed() {
+            notes.insert(contentsOf: problems.map { problem in
+                ImportNote(owner: script.owner, topic: .script(script.context.phase, line: problem.line), message: problem.message)
+            }, at: script.noteIndex)
+        }
     }
 
     /// Postman's `listen` values: `prerequest` before the request, `test` after the response.
@@ -162,6 +176,14 @@ extension PostmanPlanner {
         let names = listed.count > 1 ? listed.dropLast().joined(separator: ", ") + " and " + (listed.last ?? "") : listed.joined()
         note(owner, .variable, "It uses \(names), which Reqling doesn't generate.")
     }
+}
+
+/// A script to check, and where among the notes its problems go.
+struct PostmanScriptCheck {
+    let owner: ImportNote.Owner
+    let source: String
+    let context: ScriptAnalysisContext
+    let noteIndex: Int
 }
 
 /// A global an enclosing level's script defines (`utils = { … }`), and how many scripts below it read it.

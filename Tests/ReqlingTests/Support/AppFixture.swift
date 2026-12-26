@@ -22,6 +22,7 @@ final class AppFixture {
     init(
         profile: AppStorageProfile = .test(),
         secretStore: (any SecretStore)? = nil,
+        scriptRunner: (any ScriptRunning)? = nil,
         protocLocator: StubProtocLocator = StubProtocLocator(),
         protocInstaller: StubProtocInstaller = StubProtocInstaller(),
         updates: AppUpdateManager? = nil,
@@ -29,7 +30,7 @@ final class AppFixture {
         sleep: @escaping @Sendable (Duration) async throws -> Void = { _ in }
     ) {
         self.profile = profile
-        component = AppDI.makeTestComponent(storageProfile: profile, secretStore: secretStore)
+        component = AppDI.makeTestComponent(storageProfile: profile, secretStore: secretStore, scriptRunner: scriptRunner)
         protoc = ProtocToolingFixture(locator: protocLocator, installer: protocInstaller, settings: component.settingsStore, system: system)
         model = AppModel(
             library: component.projectLibrary,
