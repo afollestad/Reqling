@@ -10,8 +10,9 @@ public enum YAML {
 
     /// One document's data; `null` for text with none. Throws when the text holds more than one document.
     ///
-    /// `maximumSize` bounds what aliases expand to, against an alias bomb whose text is tiny: each value counts as one,
-    /// and every 16 bytes of its text as one more. By default it's generous for any document written out in full.
+    /// `maximumSize` bounds what aliases, and keys within keys, expand to, against a bomb whose text is tiny: each value
+    /// counts as one, and every 16 bytes of its text as one more, a list's or mapping's when it's a key being its JSON.
+    /// By default it's generous for any document written out in full.
     public static func parse(_ text: String, maximumSize: Int? = nil) throws(YAMLError) -> YAMLValue {
         let documents = try parseAll(text, maximumSize: maximumSize)
         guard documents.count <= 1 else {
@@ -257,12 +258,20 @@ private struct YAMLReader {
     /// A key as JSON holds it: a scalar's text, or a list's or mapping's JSON.
     private mutating func text(of key: YAMLEvent) throws(YAMLError) -> String {
         if let alias = try alias(key) {
-            return if let text = alias.text { text } else { alias.value.jsonText() }
+            return if let text = alias.text { text } else { try json(of: alias.value) }
         }
         let value = try value(key)
         guard case .scalar(let text) = key.kind else {
-            return value.jsonText()
+            return try json(of: value)
         }
+        return text
+    }
+
+    /// Counted, since each level of keys within keys escapes the one inside it, doubling the text. An alias's text, shared
+    /// until then, is written out each time, so no more than the budget allows is.
+    private mutating func json(of value: YAMLValue) throws(YAMLError) -> String {
+        let text = value.jsonText(stoppingPast: (budget + 1) * 16)
+        try spend(text.utf8.count / 16)
         return text
     }
 

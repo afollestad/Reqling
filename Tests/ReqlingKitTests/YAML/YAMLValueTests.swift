@@ -233,6 +233,22 @@ final class YAMLValueTests: XCTestCase {
         }
     }
 
+    /// Each level escapes the quotes of the key inside it, so the text doubles.
+    func testNestedKeysCountTheirTextTowardTheBudget() {
+        func text(_ depth: Int) -> String {
+            String(repeating: "{", count: depth) + "a" + String(repeating: "}", count: depth)
+        }
+
+        XCTAssertNoThrow(try parse(text(12)))
+        XCTAssertThrowsError(try parse(text(24))) { error in
+            XCTAssertEqual(error as? YAMLError, .tooLarge)
+        }
+        // Fourteen values, and 82 bytes of text for the key.
+        let aliased = "- &a \"\\u0001\"\n- ? [*a, *a, *a, *a, *a, *a, *a, *a, *a]\n  : 1"
+        XCTAssertNoThrow(try YAML.parse(aliased, maximumSize: 19))
+        XCTAssertThrowsError(try YAML.parse(aliased, maximumSize: 18))
+    }
+
     func testErrorsSayWhere() {
         XCTAssertThrowsError(try parse("a: 1\nb: [2\nc: 3")) { error in
             let error = error as? YAMLError

@@ -12,12 +12,17 @@ extension YAMLValue {
 
     /// Compact JSON with members in order and non-ASCII characters as they are, never as `\u` escapes.
     public func jsonText() -> String {
+        jsonText(stoppingPast: .max)
+    }
+
+    /// The same, cut off once it passes `limit` bytes, for a caller that refuses a longer one.
+    func jsonText(stoppingPast limit: Int) -> String {
         var output = ""
-        writeJSON(to: &output)
+        writeJSON(to: &output, stoppingPast: limit)
         return output
     }
 
-    private func writeJSON(to output: inout String) {
+    private func writeJSON(to output: inout String, stoppingPast limit: Int) {
         switch self {
         case .null: output += "null"
         case .bool(let value): output += value ? "true" : "false"
@@ -26,21 +31,27 @@ extension YAMLValue {
         case .array(let values):
             output += "["
             for (index, value) in values.enumerated() {
+                guard output.utf8.count <= limit else {
+                    return
+                }
                 if index > 0 {
                     output += ","
                 }
-                value.writeJSON(to: &output)
+                value.writeJSON(to: &output, stoppingPast: limit)
             }
             output += "]"
         case .object(let members):
             output += "{"
             for (index, member) in members.enumerated() {
+                guard output.utf8.count <= limit else {
+                    return
+                }
                 if index > 0 {
                     output += ","
                 }
                 Self.writeJSONString(member.key, to: &output)
                 output += ":"
-                member.value.writeJSON(to: &output)
+                member.value.writeJSON(to: &output, stoppingPast: limit)
             }
             output += "}"
         }
@@ -55,7 +66,7 @@ extension YAMLValue {
             case "\n": output += "\\n"
             case "\r": output += "\\r"
             case "\t": output += "\\t"
-            case _ where scalar.value < 0x20: output += String(format: "\\u%04X", scalar.value)
+            case _ where scalar.value < 0x20: output += (scalar.value < 0x10 ? "\\u000" : "\\u00") + String(scalar.value, radix: 16, uppercase: true)
             default: output.unicodeScalars.append(scalar)
             }
         }

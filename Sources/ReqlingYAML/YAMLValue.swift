@@ -45,8 +45,8 @@ public struct YAMLError: Error, Hashable, Sendable, LocalizedError {
         self.column = column
     }
 
-    /// Aliases that would expand past the budget (`YAML.parse`'s `maximumSize`), as an alias bomb does.
-    public static let tooLarge = YAMLError(message: "Its aliases expand to too much data.")
+    /// Aliases, or keys within keys, that would expand past the budget (`YAML.parse`'s `maximumSize`).
+    public static let tooLarge = YAMLError(message: "It expands to too much data.")
 
     public var errorDescription: String? {
         guard let line else {
