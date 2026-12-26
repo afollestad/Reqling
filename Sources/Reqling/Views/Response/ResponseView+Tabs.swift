@@ -97,11 +97,10 @@ private struct ResponseBodyView: View {
             case .treeFailed(let message):
                 ResponseTreeFailure(message: message) { response.bodyMode = .raw }
             case .image(let image):
-                Image(nsImage: image)
+                Image(image, scale: 1, label: Text("Response image"))
                     .resizable()
                     .scaledToFit()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .accessibilityLabel("Response image")
             case .binary(let byteCount):
                 ContentUnavailableView(
                     "Binary Data",

@@ -25,7 +25,7 @@ HTTP requests, their responses, event streams, and run history. [GraphQL](graphq
 - **Status, timing per phase, headers, and the body.**
 - **Trees.** JSON, XML, and YAML open as collapsible trees, with any value, key, or path a right-click away. A YAML tree shows its data: aliases and `<<` merge keys expanded, and values typed as YAML 1.2 types them, so `on` and `yes` are strings. Copying a value from it copies YAML.
 - **Pretty** re-indents JSON without reordering keys, and lays YAML out again in block style, without its comments. **Raw** shows the body as sent.
-- **Any size.** Bodies stay highlighted and scroll smoothly, and images preview.
+- **Any size.** Bodies stay highlighted and scroll smoothly, and images of up to 100 million pixels preview. SVG shows as XML.
 
 ## Event streams
 

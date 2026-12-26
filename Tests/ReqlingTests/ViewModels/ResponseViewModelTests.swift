@@ -157,6 +157,41 @@ final class ResponseViewModelTests: XCTestCase {
         XCTAssertNil(response.body.pendingShape)
     }
 
+    func testAnImageDecodesOffTheMainActorHoweverSmall() async throws {
+        let png = try XCTUnwrap(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR42mNgAAAAAgAB5Sfe/AAAAABJRU5ErkJggg=="))
+        publish(png, contentType: "image/png", at: 1)
+        XCTAssertEqual(response.body.availableModes, [.preview])
+
+        response.startShaping(try XCTUnwrap(response.body.pendingShape))
+        _ = try await response.shapingTask?.value
+        await waitUntil("the image lands") { self.response.body.pendingShape == nil }
+        guard case .image = response.body.content else {
+            return XCTFail("\(response.body.content)")
+        }
+
+        publish(Data("Not found".utf8), contentType: "image/png", at: 2)
+        response.startShaping(try XCTUnwrap(response.body.pendingShape))
+        _ = try await response.shapingTask?.value
+        await waitUntil("the text lands") { self.text(self.response.body) == "Not found" }
+        XCTAssertEqual(response.body.availableModes, [.raw])
+    }
+
+    func testLargeTextSentAsAnImageShowsAsText() async throws {
+        let sent = String(repeating: "Not found\n", count: ResponseViewModel.inlineShapingLimit / 10 + 1)
+        publish(Data(sent.utf8), contentType: "image/png", at: 1)
+
+        let preview = try XCTUnwrap(response.body.pendingShape)
+        response.startShaping(preview)
+        _ = try await response.shapingTask?.value
+        await waitUntil("the text needs shaping") { self.response.body.pendingShape.map { $0 != preview } ?? false }
+        response.startShaping(try XCTUnwrap(response.body.pendingShape))
+        _ = try await response.shapingTask?.value
+        await waitUntil("the text lands") { self.response.body.pendingShape == nil }
+
+        XCTAssertEqual(text(response.body), sent)
+        XCTAssertEqual(response.body.availableModes, [.raw])
+    }
+
     /// Switching modes mid-shape supersedes the earlier shape; whichever finishes, only the mode shown lands.
     func testOnlyTheShapeStillWantedLands() async throws {
         response.bodyMode = .pretty

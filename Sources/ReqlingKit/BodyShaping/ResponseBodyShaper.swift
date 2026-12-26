@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 internal import ReqlingYAML
 
@@ -5,7 +6,7 @@ internal import ReqlingYAML
 /// the body itself is still being shaped.
 public enum BodyFormat: Hashable, Sendable {
     case empty
-    /// An `image/*` type; the app decodes it, and shapes it as plain text if that fails.
+    /// An `image/*` type but SVG, which is XML. Shaping may still find it isn't one it can show.
     case image
     case json(JSONSource)
     case xml
@@ -32,10 +33,11 @@ public enum ShapingMode: Hashable, Sendable {
     case raw
 }
 
-/// A body ready to show: its text indexed for the viewer, or why there is none.
+/// A body ready to show, or why there's nothing to show.
 public struct ShapedBody: Sendable {
     public enum Content: Sendable {
         case text(TextDocument)
+        case image(CGImage)
         case tree(BodyStructure)
         /// The body doesn't parse as its format, so there is no tree; the message says where it stops.
         case treeFailed(String)
@@ -59,10 +61,10 @@ public enum ResponseBodyShaper {
         guard !body.isEmpty else {
             return .empty
         }
-        if contentType?.lowercased().hasPrefix("image/") == true {
+        let mediaType = contentType?.split(separator: ";").first.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+        if let mediaType, mediaType.hasPrefix("image/"), !mediaType.hasSuffix("+xml") {
             return .image
         }
-        let mediaType = contentType?.split(separator: ";").first.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
         switch ContentTypeLanguage.language(forContentType: contentType) {
         case .json:
             return .json(mediaType == "application/x-ndjson" ? .lines : .declared)
@@ -95,6 +97,9 @@ public enum ResponseBodyShaper {
         case .empty:
             return ShapedBody(content: .empty, format: .empty)
         case .image:
+            if let image = ResponseImage.decode(body) {
+                return ShapedBody(content: .image(image), format: format)
+            }
             (resolved, language) = (.text(.plainText), .plainText)
         case .json(let source):
             let index = source == .sniffed || mode == .tree ? try jsonIndex(body, source: source, isTruncated: isTruncated) : nil

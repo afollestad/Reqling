@@ -1,4 +1,3 @@
-import AppKit
 import Foundation
 import ReqlingKit
 
@@ -8,11 +7,10 @@ struct ResponseShapeKey: Hashable, Sendable {
     let mode: ResponseBodyMode
 }
 
-/// An exchange's body format, and its image when it decodes as one; `ResponseViewModel` keeps the latest.
+/// An exchange's body format before it's shaped (`ResponseBodyShaper.classify`); `ResponseViewModel` keeps the latest.
 struct BodyClassification {
     let startedAt: Date
     let format: BodyFormat
-    let image: NSImage?
 }
 
 /// Shaped bodies for one exchange, by mode; storing one for another exchange drops the rest.
@@ -38,13 +36,13 @@ struct ShapedBodies {
     }
 }
 
-/// Shaping response bodies: small ones inline in `body`, larger ones in a background task the view starts.
+/// Shaping response bodies: small ones inline in `body`, larger ones and images in a background task the view starts.
 ///
 /// The task is the view model's, not the view's, so switching to the Headers tab and back doesn't restart it. A result
 /// lands only while its key is still the one wanted: a newer exchange or another mode cancels it instead.
 extension ResponseViewModel {
-    /// Bodies up to this size shape inline, faster than a frame even for pretty-printed JSON, so they never flash a
-    /// progress indicator.
+    /// Bodies up to this size, other than images, shape inline, faster than a frame even for pretty-printed JSON, so
+    /// they never flash a progress indicator.
     static let inlineShapingLimit = 256 * 1024
 
     func presentation(
@@ -54,22 +52,19 @@ extension ResponseViewModel {
         shaped: ShapedBodies
     ) -> ResponseBodyPresentation {
         let startedAt = exchange.startedAt
-        let (classified, image) = classify(response, startedAt: startedAt)
-        if let image {
-            return ResponseBodyPresentation(content: .image(image), availableModes: [.preview], mode: .preview, pendingShape: nil)
-        }
-        if classified == .empty {
+        let format = format(of: response, startedAt: startedAt, shaped: shaped)
+        if format == .empty {
             return .empty
         }
-        let format = shaped.format(for: startedAt) ?? inlineShapes.format(for: startedAt) ?? classified
         let modes = Self.modes(for: format)
         let mode = modes.contains(preference) ? preference : modes.first ?? .raw
         let key = ResponseShapeKey(startedAt: startedAt, mode: mode)
         if let done = shaped[key] ?? inlineShapes[key] {
             return Self.presentation(done, preference: preference)
         }
-        if response.body.count <= Self.inlineShapingLimit,
-           let done = try? ResponseBodyShaper.shape(response.body, as: classified, mode: mode.shapingMode, isTruncated: exchange.isBodyTruncated) {
+        // A small image can still take a while to decode.
+        if response.body.count <= Self.inlineShapingLimit, format != .image,
+           let done = try? ResponseBodyShaper.shape(response.body, as: format, mode: mode.shapingMode, isTruncated: exchange.isBodyTruncated) {
             inlineShapes.store(done, for: key)
             return Self.presentation(done, preference: preference)
         }
@@ -93,7 +88,7 @@ extension ResponseViewModel {
         shapingTask?.cancel()
         shapingKey = key
         let body = response.body
-        let (format, _) = classify(response, startedAt: key.startedAt)
+        let format = format(of: response, startedAt: key.startedAt, shaped: shapedBodies)
         let mode = key.mode.shapingMode
         let isTruncated = exchange.isBodyTruncated
         let task = Task.detached(priority: .userInitiated) {
@@ -113,14 +108,17 @@ extension ResponseViewModel {
         }
     }
 
-    private func classify(_ response: HTTPResponseRecord, startedAt: Date) -> (BodyFormat, NSImage?) {
+    /// The format a finished shape settled on, or what the content type says until there is one.
+    private func format(of response: HTTPResponseRecord, startedAt: Date, shaped: ShapedBodies) -> BodyFormat {
+        if let settled = shaped.format(for: startedAt) ?? inlineShapes.format(for: startedAt) {
+            return settled
+        }
         if let classification, classification.startedAt == startedAt {
-            return (classification.format, classification.image)
+            return classification.format
         }
         let format = ResponseBodyShaper.classify(response.body, contentType: response.header("Content-Type"))
-        let image = format == .image ? NSImage(data: response.body) : nil
-        classification = BodyClassification(startedAt: startedAt, format: format, image: image)
-        return (format, image)
+        classification = BodyClassification(startedAt: startedAt, format: format)
+        return format
     }
 
     private static func presentation(_ shaped: ShapedBody, preference: ResponseBodyMode) -> ResponseBodyPresentation {
@@ -129,6 +127,8 @@ extension ResponseViewModel {
         switch shaped.content {
         case .text(let document):
             return ResponseBodyPresentation(content: .text(document), availableModes: modes, mode: mode, pendingShape: nil)
+        case .image(let image):
+            return ResponseBodyPresentation(content: .image(image), availableModes: modes, mode: mode, pendingShape: nil)
         case .tree(let structure):
             return ResponseBodyPresentation(content: .tree(structure), availableModes: modes, mode: mode, pendingShape: nil)
         case .treeFailed(let message):
@@ -148,7 +148,9 @@ extension ResponseViewModel {
             [.tree, .pretty, .raw]
         case .xml:
             [.tree, .raw]
-        case .image, .text:
+        case .image:
+            [.preview]
+        case .text:
             [.raw]
         }
     }

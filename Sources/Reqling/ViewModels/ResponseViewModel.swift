@@ -1,4 +1,4 @@
-import AppKit
+import CoreGraphics
 import Foundation
 import Observation
 import ReqlingKit
@@ -33,7 +33,7 @@ struct ResponseBodyPresentation {
         case tree(BodyStructure)
         /// Tree mode on a body that doesn't parse: where it stops, for the person to see before switching to Raw.
         case treeFailed(String)
-        case image(NSImage)
+        case image(CGImage)
         case binary(byteCount: Int)
         case empty
         /// Still being shaped off the main actor; `pendingShape` names the work.
@@ -54,7 +54,7 @@ struct ResponseBodyPresentation {
 /// display.
 ///
 /// Shaping a body (decoding it, pretty-printing a large JSON payload) runs once per exchange and mode: small bodies
-/// inline, larger ones off the main actor through `ResponseViewModel+Shaping`, which the view starts from its
+/// inline, larger ones and images off the main actor through `ResponseViewModel+Shaping`, which the view starts from its
 /// `.task(id: pendingShape)`, never from a getter.
 @MainActor
 @Observable
