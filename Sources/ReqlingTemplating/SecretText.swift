@@ -24,11 +24,37 @@ public enum SecretText {
     /// combining mark after the value makes its last letter another one.
     public static let searches: [String.CompareOptions] = [.caseInsensitive, [.caseInsensitive, .literal]]
 
-    /// Whether `text` holds `value`, ignoring case. Through `NSString`, since `String`'s own search takes over ten times as
-    /// long, and a script may set megabytes.
+    /// Whether `text` holds `value`, ignoring case.
     public static func contains(_ text: String, _ value: String) -> Bool {
-        let text = text as NSString
-        return searches.contains { text.range(of: value, options: $0).location != NSNotFound }
+        let text = searchable(text)
+        return searches.contains { range(of: value, in: text, options: $0) != nil }
+    }
+
+    /// `text` with `mask` wherever a search finds `value`.
+    public static func replacing(_ value: String, in text: String, with mask: String) -> String {
+        searches.reduce(text) { text, options in
+            let source = searchable(text)
+            var (result, start) = ("", 0)
+            while let found = range(of: value, in: source, from: start, options: options) {
+                result += source.substring(with: NSRange(location: start, length: found.location - start)) + mask
+                start = found.upperBound
+            }
+            return start == 0 ? text : result + source.substring(from: start)
+        }
+    }
+
+    /// Copied, since searching a `String` takes over ten times as long, and one only bridged up to twice, where a script may
+    /// set megabytes.
+    private static func searchable(_ text: String) -> NSString {
+        let units = Array(text.utf16)
+        return NSString(characters: units, length: units.count)
+    }
+
+    /// The first place from `start` on where `text` holds `value`. Foundation reads the end of a text as a NUL, so it finds a
+    /// value ending in one a character past that end, where its own replacing crashes.
+    private static func range(of value: String, in text: NSString, from start: Int = 0, options: String.CompareOptions) -> NSRange? {
+        let found = text.range(of: value, options: options, range: NSRange(location: start, length: text.length - start))
+        return found.length > 0 && found.upperBound <= text.length ? found : nil
     }
 }
 

@@ -168,9 +168,7 @@ public struct SecretRedaction: Sendable {
         }
         return candidates(in: text).reduce(text) { text, index in
             guard index >= values.count else {
-                return SecretText.searches.reduce(text) {
-                    $0.replacingOccurrences(of: values[index], with: TemplateExpansion.mask, options: $1)
-                }
+                return SecretText.replacing(values[index], in: text, with: TemplateExpansion.mask)
             }
             return base64Cores[index - values.count].mask(in: text)
         }

@@ -138,6 +138,15 @@ final class SecretRedactionTests: XCTestCase {
         }
     }
 
+    /// Foundation finds such a secret at the end of a text that holds all but the NUL.
+    func testASecretEndingInANULIsMaskedOnlyWhereItsWhole() {
+        let redaction = SecretRedaction(secrets: ["abcdef\0"])
+
+        XCTAssertEqual(redaction.apply("\u{E9} abcdef"), "\u{E9} abcdef")
+        XCTAssertEqual(redaction.apply("\u{E9} abcdef\0 abcdef"), "\u{E9} \(TemplateResolver.mask) abcdef")
+        XCTAssertFalse(SecretText.contains("\u{E9} abcdef", "abcdef\0"))
+    }
+
     /// However long its escaped form is.
     func testATooShortSecretIsLeftAlone() {
         let redaction = SecretRedaction(secrets: ["\u{E9}\n", "/"], coveringBase64: true)
