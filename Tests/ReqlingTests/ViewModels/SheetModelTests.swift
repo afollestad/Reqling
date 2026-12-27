@@ -158,7 +158,7 @@ final class SheetModelTests: XCTestCase {
 
         XCTAssertEqual(editor.globalEnvironment.variables.map(\.value), ["global"])
         XCTAssertEqual(editor.defaultEnvironment.variables.map(\.value), ["project"])
-        XCTAssertNil(editor.globalEnvironmentIssue)
+        XCTAssertNil(editor.selectedIssue)
         XCTAssertEqual(relaunched.library.project(project)?.issues, [])
     }
 

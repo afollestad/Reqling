@@ -102,6 +102,7 @@ private struct EnvironmentList: View {
             .contextMenu {
                 if !editor.editsOnlySecretValues {
                     Button("Duplicate") { editor.duplicateEnvironment(environment.id) }
+                        .disabled(editor.hasUnreadSecrets(environment))
                 }
                 if editor.canRemove(environment.id) {
                     Button("Delete", role: .destructive) { editor.removeEnvironment(environment.id) }
@@ -135,11 +136,6 @@ private struct EnvironmentDetail: View {
                     caption: "Every request in every project sees these variables, kept apart from any project. Each project's "
                         + "environments override them by key."
                 )
-                if let issue = editor.globalEnvironmentIssue {
-                    Label(issue, systemImage: "exclamationmark.triangle")
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                }
             } else if editor.isDefaultSelected {
                 FixedEnvironmentHeader(
                     title: RequestEnvironment.defaultName,
@@ -157,6 +153,11 @@ private struct EnvironmentDetail: View {
                         .foregroundStyle(.orange)
                 }
             }
+            if let issue = editor.selectedIssue {
+                Label(issue, systemImage: "exclamationmark.triangle")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            }
             if !editor.duplicateKeys.isEmpty {
                 Label(
                     "Defined more than once: \(editor.duplicateKeys.joined(separator: ", ")). The last one wins.",
@@ -167,7 +168,11 @@ private struct EnvironmentDetail: View {
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    VariableTable(variables: $editor.selected.variables, onlySecretValues: editor.isSelectedLocked)
+                    VariableTable(
+                        variables: $editor.selected.variables,
+                        onlySecretValues: editor.isSelectedLocked,
+                        isUnread: editor.isUnread
+                    )
                     CurrentValuesSection(editor: editor)
                 }
             }
@@ -198,6 +203,8 @@ private struct VariableTable: View {
     @Binding var variables: [Variable]
     /// Whether only secret values may change, as in a project shared to view: no row is added, removed, or rekeyed.
     let onlySecretValues: Bool
+    /// Whether a variable is a secret the Keychain refused, which can't be made plain while nobody has seen its value.
+    let isUnread: (Variable) -> Bool
     /// The identity the draft row gives the variable its first edit creates, so the new row keeps the draft row's view
     /// identity, and with it the text field's focus.
     @State private var draftID = VariableID()
@@ -213,6 +220,7 @@ private struct VariableTable: View {
                     variable: variable,
                     isDraft: variable.id == draftID,
                     onlySecretValue: onlySecretValues,
+                    staysSecret: onlySecretValues || isUnread(variable),
                     onEdit: { edit(variable.id, $0) },
                     onToggle: { checkboxRange.click(\.isEnabled, to: $0, at: variable.id, in: $variables) },
                     onRemove: { variables.removeAll { $0.id == variable.id } }
@@ -242,6 +250,7 @@ private struct VariableRow: View {
     let isDraft: Bool
     /// Whether only a secret variable's value may change here.
     let onlySecretValue: Bool
+    let staysSecret: Bool
     /// Applies one field's change to the table's current copy of this variable, never to this render's `variable`,
     /// so a second edit before the next render cannot revert the first.
     let onEdit: @MainActor (_ change: (inout Variable) -> Void) -> Void
@@ -274,7 +283,7 @@ private struct VariableRow: View {
                 Image(systemName: variable.isSecret ? "lock.fill" : "lock.open")
             }
             .toggleStyle(IconToggleStyle())
-            .disabled(onlySecretValue)
+            .disabled(staysSecret)
             .help(variable.isSecret ? "Secret: stored in your Keychain and masked in previews" : "Mark as secret")
             .accessibilityLabel("Secret")
             Button(action: onRemove) {

@@ -29,6 +29,8 @@ final class EnvironmentEditorModel {
     @ObservationIgnored private(set) var baseGlobalEnvironment: RequestEnvironment
     @ObservationIgnored private(set) var baseDefaultEnvironment: RequestEnvironment
     @ObservationIgnored private(set) var baseEnvironments: [RequestEnvironment]
+    /// See `EnvironmentEditorModel+UnreadSecrets.swift`.
+    @ObservationIgnored let unreadSecrets: Set<VariableID>
 
     init(projectID: ProjectID, app: AppModel) {
         self.projectID = projectID
@@ -42,6 +44,7 @@ final class EnvironmentEditorModel {
         self.environments = environments
         baseDefaultEnvironment = defaultEnvironment
         baseEnvironments = environments
+        unreadSecrets = Self.unreadSecrets(in: app.library, project: projectID)
         selectedID = app.activeEnvironmentID(for: projectID) ?? defaultEnvironment.id
     }
 
@@ -97,11 +100,6 @@ final class EnvironmentEditorModel {
         return "\(Self.reservedNameWarning) Rename the environment using it."
     }
 
-    /// Why Global loaded incomplete, shown above its variables.
-    var globalEnvironmentIssue: String? {
-        app.library.globalEnvironmentIssue
-    }
-
     var selected: RequestEnvironment {
         get {
             allEnvironments.first { $0.id == selectedID } ?? defaultEnvironment
@@ -144,7 +142,7 @@ final class EnvironmentEditorModel {
     }
 
     func duplicateEnvironment(_ id: EnvironmentID) {
-        guard !editsOnlySecretValues, let source = allEnvironments.first(where: { $0.id == id }) else {
+        guard !editsOnlySecretValues, let source = allEnvironments.first(where: { $0.id == id }), !hasUnreadSecrets(source) else {
             return
         }
         let copy = RequestEnvironment(
@@ -157,9 +155,9 @@ final class EnvironmentEditorModel {
 
     /// Merges the draft into the stored environments, three-way against what the sheet loaded: environments per ID
     /// (Global and Default included), each one's name as a field and its variables per ID (`ListMerge`). Whatever the
-    /// sheet left alone takes the stored version, deletions included. Secret values need no bookkeeping here: they
-    /// travel with their variables, and the library's mutations store and delete them by comparing what the merge
-    /// produced with what was stored.
+    /// sheet left alone takes the stored version, deletions included. Secret values travel with their variables,
+    /// and the library's mutations store and delete them by comparing what the merge produced with what was stored, so a
+    /// blank for one nobody could read mustn't reach it (`keepingUnread`).
     ///
     /// Global saves first, in its own write: when the project's save then fails, Global's base already matches what
     /// was stored, so Done again merges only what is still unsaved.
@@ -204,12 +202,16 @@ final class EnvironmentEditorModel {
         if draftDefault == baseDefault, draftEnvironments == base, let document = app.library.document(projectID) {
             return (document.defaultEnvironment, document.environments)
         }
+        let unread = unreadSecrets
         return app.perform("Couldn't Save the Environments") {
             try app.library.mutate(projectID) { document in
-                document.defaultEnvironment = Self.merge(base: baseDefault, draft: draftDefault, stored: document.defaultEnvironment)
+                let keptDefault = Self.keepingUnread(unread, base: baseDefault, draft: draftDefault, stored: document.defaultEnvironment)
+                document.defaultEnvironment = Self.merge(base: baseDefault, draft: keptDefault, stored: document.defaultEnvironment)
                 document.environments = ListMerge.merge(
                     base: base,
-                    draft: draftEnvironments,
+                    draft: draftEnvironments.map { draft in
+                        Self.keepingUnread(unread, base: base.first { $0.id == draft.id }, draft: draft, stored: document.environment(draft.id))
+                    },
                     stored: document.environments,
                     mergeEdited: Self.merge(base:draft:stored:)
                 )
@@ -241,9 +243,10 @@ final class EnvironmentEditorModel {
     private func saveGlobalEnvironment() -> Bool {
         let draft = globalEnvironment
         let base = baseGlobalEnvironment
+        let unread = unreadSecrets
         let merged = app.perform("Couldn't Save the Environments") {
             try app.library.mutateGlobalEnvironment { stored in
-                stored = Self.merge(base: base, draft: draft, stored: stored)
+                stored = Self.merge(base: base, draft: Self.keepingUnread(unread, base: base, draft: draft, stored: stored), stored: stored)
             }
             return app.library.globalEnvironment
         }
