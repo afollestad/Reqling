@@ -32,6 +32,13 @@ final class SecretRedactionTests: XCTestCase {
         XCTAssertTrue(masked.hasSuffix("?key=\(TemplateResolver.mask)&page=2&q=a+b"))
     }
 
+    func testASecretEscapedWholeIsMasked() {
+        let redaction = SecretRedaction(secrets: ["a/b c&d!"])
+
+        XCTAssertEqual(redaction.apply("next=a%2Fb%20c%26d!&x"), "next=\(TemplateResolver.mask)&x", "encodeURIComponent")
+        XCTAssertEqual(redaction.apply("next=a%2fb%20c%26d%21&x"), "next=\(TemplateResolver.mask)&x", "RFC 3986")
+    }
+
     /// Masking scans for where a value may start rather than searching once per value; it must mask exactly what that
     /// search would, whatever the case, overlap, encoding, or characters.
     func testMaskingMatchesSearchingForEveryValue() {

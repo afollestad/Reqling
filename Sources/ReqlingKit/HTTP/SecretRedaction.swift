@@ -44,9 +44,7 @@ struct SecretRedaction: Sendable {
             values.formUnion(RequestURLText.escapings(of: value))
             values.insert(HTTPEncoding.queryComponent(value))
             values.insert(HTTPEncoding.formComponent(value))
-            if let encoded = value.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) {
-                values.insert(encoded)
-            }
+            values.formUnion([.urlPathAllowed, Self.keptByJavaScript, Self.unreserved].compactMap(value.addingPercentEncoding))
             if let host = Self.host(in: value) {
                 values.insert(host)
             }
@@ -72,6 +70,11 @@ struct SecretRedaction: Sendable {
         self.asciiStarts = asciiStarts
         self.otherValues = otherValues
     }
+
+    /// What `encodeURIComponent` leaves as it is.
+    private static let keptByJavaScript = unreserved.union(CharacterSet(charactersIn: "!'()*"))
+    /// What every encoder may leave as it is (RFC 3986).
+    private static let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
 
     /// `url` with every path segment and query value that decodes to text containing a secret masked whole (the whole
     /// query item when its name holds one), then the rest of `apply`. A redirecting server re-encodes values its own
