@@ -55,11 +55,15 @@ extension MCPExecutionTools {
         var described: [String: Value] = ["offsetMs": .int(Int((entry.offset * 1_000).rounded()))]
         switch entry.kind {
         case .message(let message):
-            let text = mask(message.text)
             described["direction"] = .string(message.direction.rawValue)
             described["format"] = .string(message.format.rawValue)
-            described[message.isBase64 ? "base64" : "text"] = .string(text)
             described["byteCount"] = .int(entry.byteCount)
+            if message.isBase64, let bytes = Data(base64Encoded: message.text), mask.finds(in: bytes) {
+                described["withheld"] = "This binary message seems to hold a secret value, which can't be masked, so it's left out."
+                return (described, 0)
+            }
+            let text = mask(message.text)
+            described[message.isBase64 ? "base64" : "text"] = .string(text)
             return (described, text.utf8.count)
         case .control(let direction, let text):
             described["direction"] = .string(direction.rawValue)

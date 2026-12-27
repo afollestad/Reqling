@@ -113,6 +113,23 @@ final class MCPWebSocketToolsTests: XCTestCase {
         XCTAssertTrue(error.contains("with a `format` must be"), error)
     }
 
+    func testABinaryMessageIsLeftOutWhenItHoldsASecret() async throws {
+        let utf16 = try XCTUnwrap("t0ken-secret".data(using: .utf16LittleEndian))
+        let base64 = Data([0xFF]) + Data(Data("t0ken-secret".utf8).base64EncodedString().utf8)
+        let messages: Value = .array([utf16, base64, Data([0xFF, 0x01])].map {
+            ["format": "binary", "text": .string($0.base64EncodedString())]
+        })
+
+        let result = try await fixture.success("execute_request", arguments.merging(["messages": messages, "streamEvents": 3]) { $1 })
+
+        let entries = result["connection"]?["entries"]?.arrayValue?.filter { $0["format"] == "binary" } ?? []
+        for direction in ["sent", "received"] {
+            let shown = entries.filter { $0["direction"] == .string(direction) }
+            XCTAssertEqual(shown.map { $0["withheld"] != nil }, [true, true, false], direction)
+            XCTAssertEqual(shown.map { $0["base64"] }, [nil, nil, "/wE="], direction)
+        }
+    }
+
     func testAnAdHocConnectionRunsWithoutBeingSavedOrShown() async throws {
         let result = try await fixture.success("execute_ad_hoc_request", [
             "project": .string(project.description),
