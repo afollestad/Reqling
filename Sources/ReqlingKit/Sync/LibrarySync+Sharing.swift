@@ -308,8 +308,9 @@ extension LibrarySync {
     }
 
     /// Deletes the personal zone of `id`, a shared project this account no longer has, with what it held of this person's.
+    /// One of their own with its ID, syncing still or only removed here, keeps the zone: its values are what it holds.
     func deletePersonalZone(of id: ProjectID) {
-        guard let store else {
+        guard let store, !store.hasBases(in: .project(id)) else {
             return
         }
         let zone = SyncZone.personal(id)

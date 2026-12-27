@@ -167,6 +167,18 @@ extension LibrarySyncTests {
         XCTAssertEqual(try holder.other.storage.secrets.secrets(for: id), try holder.mac.storage.secrets.secrets(for: id))
     }
 
+    func testLosingAProjectWithYourCopysIDLeavesTheCopysValuesInICloud() async throws {
+        let holder = try await makeCopyHolder()
+        defer { holder.cleanUp() }
+        _ = try await giveTheCopyValues(holder)
+
+        cloud.stopSharing(.project(holder.id))
+        await sync([holder.mac])
+
+        XCTAssertNotNil(holder.mac.library.project(holder.id))
+        XCTAssertTrue(holder.home.zones.contains(.personal(holder.id)))
+    }
+
     /// The other Mac removed its copy from Reqling, so it uses the shared project while the copy still syncs.
     func testAMacThatRemovedYourCopyTakesTheSharedProjectsValuesOnceItsGone() async throws {
         let holder = try await makeCopyHolder()
