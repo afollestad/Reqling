@@ -51,4 +51,26 @@ extension LibrarySync {
         case .environment(let project, let environment): library.document(project)?.environment(environment) != nil
         }
     }
+
+    /// `zone`'s current-values records, built from what scripts stored, without encoding any project.
+    func currentValuesRecords(in zone: SyncZone) -> [SyncRecordID: SyncRecord] {
+        var records: [SyncRecordID: SyncRecord] = [:]
+        for scope in library.currentValues.storedScopes {
+            switch (zone, scope) {
+            case (.library, .global):
+                break
+            case let (.personal(id), .environment(project, environment)) where project == id && library.document(id)?.environment(environment) != nil:
+                break
+            default:
+                continue
+            }
+            let values = library.currentValues.storedValues(in: scope)
+            let keychain = try? secretStore.secrets(for: scope.account)
+            if let record = try? LibraryRecordCoder.currentValuesRecord(scope, values: values, secrets: keychain) {
+                noteWithheld(record, expecting: Set(values.filter { $0.value == .secret }.keys))
+                records[record.id] = record
+            }
+        }
+        return records
+    }
 }

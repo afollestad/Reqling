@@ -91,7 +91,7 @@ final class SyncTestSharedTransport: SyncTransport {
             guard owner.shares[id.zone]?[account]?.permission == .readWrite else {
                 return .permissionDenied(id)
             }
-            return delegate?.record(for: id).map(owner.save)
+            return delegate?.record(for: id).map { owner.save($0, by: .account(account)) }
         case .delete(let id):
             guard owner.reachable(by: account).contains(id.zone) else {
                 return .deleted(id)

@@ -263,7 +263,9 @@ extension LibrarySync {
             for environment in document.allEnvironments {
                 let recordID = SyncRecordID(zone: zone, name: environment.id.description)
                 let held = keychain.map { ProjectRecordCoder.secretValues(of: environment, from: $0) }
-                noteWithheld(recordID, holding: held, expecting: secretVariableKeys(environment))
+                // What someone else saved there is cleared, not waited for (`mayClearSecrets`).
+                let isOthers = store?.base(recordID)?.isOthers == true
+                noteWithheld(recordID, holding: held, expecting: isOthers ? [] : secretVariableKeys(environment))
             }
             records = built
         case .personal:
@@ -276,28 +278,6 @@ extension LibrarySync {
             }
         }
         encoded[zone] = records
-        return records
-    }
-
-    /// `zone`'s current-values records, built from what scripts stored, without encoding any project.
-    func currentValuesRecords(in zone: SyncZone) -> [SyncRecordID: SyncRecord] {
-        var records: [SyncRecordID: SyncRecord] = [:]
-        for scope in library.currentValues.storedScopes {
-            switch (zone, scope) {
-            case (.library, .global):
-                break
-            case let (.personal(id), .environment(project, environment)) where project == id && library.document(id)?.environment(environment) != nil:
-                break
-            default:
-                continue
-            }
-            let values = library.currentValues.storedValues(in: scope)
-            let keychain = try? secretStore.secrets(for: scope.account)
-            if let record = try? LibraryRecordCoder.currentValuesRecord(scope, values: values, secrets: keychain) {
-                noteWithheld(record, expecting: Set(values.filter { $0.value == .secret }.keys))
-                records[record.id] = record
-            }
-        }
         return records
     }
 
@@ -329,10 +309,11 @@ extension LibrarySync {
         }
     }
 
-    /// `record` as it may be sent: without its secrets while some are withheld, or, for an environment's, until clearing
-    /// them loses none (`mayClearSecrets`), which leaves the server's as they are meanwhile.
+    /// `record` as it may be sent: without its secrets while some are withheld, or, for an environment's, until they may
+    /// be cleared (`mayClearSecrets`), which leaves the server's as they are meanwhile.
     func sendable(_ record: SyncRecord) -> SyncRecord {
-        guard withheld.contains(record.id) || (record.type == .environment && !mayClearSecrets(record.id)) else {
+        let isHeld = record.type == .environment ? !mayClearSecrets(record.id) : withheld.contains(record.id)
+        guard isHeld else {
             return record
         }
         var sendable = record

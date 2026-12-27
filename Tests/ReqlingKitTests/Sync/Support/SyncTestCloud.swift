@@ -32,7 +32,7 @@ final class SyncTestCloud {
         records[id]
     }
 
-    func save(_ record: SyncRecord) -> SyncSendResult {
+    func save(_ record: SyncRecord, by author: SyncRecord.Author? = .currentUser) -> SyncSendResult {
         saveAttempts[record.id, default: 0] += 1
         if let saveFailure {
             return .failed(record.id, saveFailure)
@@ -58,6 +58,7 @@ final class SyncTestCloud {
         }
         saved.systemFields = Data("tag-\(sequence)".utf8)
         saved.serverModifiedAt = clock
+        saved.savedBy = author
         records[record.id] = saved
         recordLog.append((sequence, record.id))
         return .saved(saved)

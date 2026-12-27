@@ -79,6 +79,11 @@ final class CloudKitRecordsTests: XCTestCase {
         XCTAssertEqual(readUnversioned.payload, .null, "Unreadable, so it fails to decode rather than reading as empty")
     }
 
+    func testARecordsAuthorIsTheCurrentUserOnlyUnderCloudKitsNameForThem() {
+        XCTAssertEqual(CloudKitRecords.author(CKRecord.ID(recordName: CKCurrentUserDefaultName)), .currentUser)
+        XCTAssertEqual(CloudKitRecords.author(CKRecord.ID(recordName: "_abc")), .account("_abc"))
+    }
+
     /// A shared zone holds CloudKit's share record beside the project's; read as one of them, its unknown type would
     /// hold the project back as from a newer version, on every Mac and for good.
     func testAShareRecordIsNotOneOfTheProjects() {

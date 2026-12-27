@@ -101,6 +101,12 @@ struct SyncRecordID: Hashable, Sendable, CustomStringConvertible {
 /// One record as sync reads and writes it, before the transport maps it onto a `CKRecord`, where every field below is
 /// an encrypted value.
 struct SyncRecord: Equatable, Sendable {
+    /// iCloud names the signed-in account either as the current user or by its record name.
+    enum Author: Equatable, Sendable {
+        case currentUser
+        case account(String)
+    }
+
     let id: SyncRecordID
     var type: SyncRecordType
     /// The item's own fields, as JSON, with no secret values.
@@ -116,6 +122,8 @@ struct SyncRecord: Equatable, Sendable {
     var systemFields: Data?
     /// When the server last saved it, which caps `editedAt`, so a Mac whose clock runs ahead can't win every field.
     var serverModifiedAt: Date?
+    /// Who saved this version; `nil` when iCloud doesn't say.
+    var savedBy: Author?
 
     init(
         id: SyncRecordID,
@@ -126,7 +134,8 @@ struct SyncRecord: Equatable, Sendable {
         schemaVersion: Int = ProjectRecordCoder.schemaVersion,
         editedAt: Date = .distantPast,
         systemFields: Data? = nil,
-        serverModifiedAt: Date? = nil
+        serverModifiedAt: Date? = nil,
+        savedBy: Author? = nil
     ) {
         self.id = id
         self.type = type
@@ -137,6 +146,7 @@ struct SyncRecord: Equatable, Sendable {
         self.editedAt = editedAt
         self.systemFields = systemFields
         self.serverModifiedAt = serverModifiedAt
+        self.savedBy = savedBy
     }
 
     /// When the edit happened, as far as a merge may trust it.

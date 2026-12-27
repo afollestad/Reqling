@@ -154,12 +154,16 @@ extension LibrarySync {
             deferProject(id, untilUpdate: true)
             return
         }
-        // Current values left in someone else's project are theirs: not taken, and so never deleted from here either.
-        var changed = fetched.changed.filter { isAcceptable($0, in: zone) && (role == .own || $0.type != .currentValues) }
+        let wasFenced = isFenced(id)
+        var changed = fetched.changed.filter { isAcceptable($0, in: zone) }.compactMap { withoutOthersValues($0, in: id) }
         if local != nil {
             changed = droppingEchoes(changed)
         }
         guard !changed.isEmpty || !fetched.deleted.isEmpty else {
+            // A lowered version is nothing to take, but an edit can wait for the header to raise it (`outgoingRecord`).
+            if role == .own, !isFenced(id) {
+                advanceBringingOver(id)
+            }
             return
         }
         guard var working = workingRecords(of: id, local: local, fetched: fetched) else {
@@ -183,7 +187,9 @@ extension LibrarySync {
         }
         settle(settling(changed), deleted: fetched.deleted, outcome: outcome)
         queue(outcome.resend, from: working)
-        if !legacy.isEmpty {
+        // Even when none of it was taken: a participant's edit can get in ahead of a clear, which settling then dropped.
+        // An edit can also wait for the header, whether this fetch lowered its version or raised it.
+        if role == .own, fetched.changed.contains(where: isLegacyPersonalData) || !wasFenced || !isFenced(id) {
             advanceBringingOver(id)
         }
     }

@@ -22,6 +22,8 @@ final class SyncBaseStore {
         var systemFields: Data?
         /// The record's `ProjectRecordCoder.schemaVersion`; `nil` for one kept before bases noted it, which was 1.
         var schemaVersion: Int?
+        /// `true` when someone else saved the server's version (`isOwn(_:)`); `nil` otherwise.
+        var isOthers: Bool?
     }
 
     /// An edit not yet confirmed saved: when it was made, and a digest of what it holds, so reconciling an unchanged
@@ -194,6 +196,11 @@ final class SyncBaseStore {
         }
     }
 
+    /// Whether this is the state of `account`, which the folder's name tells without the state naming it.
+    func belongs(to account: String) -> Bool {
+        directory.lastPathComponent == Self.folderName(for: account)
+    }
+
     /// The account's folder name: a hash of its identifier, so the folder doesn't name it. Unkeyed, so losing the digest
     /// key reads as the same account starting over (`State.keyCheck`) rather than as a different one.
     static func folderName(for account: String) -> String {
@@ -233,6 +240,17 @@ final class SyncBaseStore {
         state.pending[id.description]?.editedAt
     }
 
+    /// Whether this account saved `record`. One iCloud names no one for counts, unless it's in a project's own zone while
+    /// that's shared.
+    func isOwn(_ record: SyncRecord) -> Bool {
+        switch (record.savedBy, record.id.zone) {
+        case (.currentUser, _): true
+        case (.account(let name), _): belongs(to: name)
+        case (nil, .project(let project)): state.ownedShares[project] == nil
+        case (nil, _): true
+        }
+    }
+
     // MARK: - Writing
 
     /// Changes the state. Marked changed without comparing, since comparing the whole state on every record would make
@@ -255,7 +273,8 @@ final class SyncBaseStore {
             tree: OrderedJSONCodable(digester.tree(record.payload)),
             secrets: secrets,
             systemFields: record.systemFields ?? previous?.systemFields,
-            schemaVersion: record.schemaVersion
+            schemaVersion: record.schemaVersion,
+            isOthers: isOwn(record) ? nil : true
         )
         state.tooLarge[key] = nil
         isDirty = true

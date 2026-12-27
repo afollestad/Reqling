@@ -30,6 +30,11 @@ extension LibrarySync {
             record = sendable(local)
         }
         let base = store.base(id)
+        // Saved without its secrets, the ones someone else left there would go on under this account's name, and its
+        // Macs would take them. Its edit waits for the project's header to save (`advanceBringingOver`), which clears it.
+        if role == .own, record.type == .environment, record.secrets == nil, base?.isOthers == true {
+            return nil
+        }
         if let base, base.systemFields != nil, store.pending(id) == nil, !differs(record, from: base) {
             return nil
         }

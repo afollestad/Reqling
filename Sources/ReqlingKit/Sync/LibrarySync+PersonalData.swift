@@ -67,7 +67,9 @@ extension LibrarySync {
     /// Whether the environment record `id` may go up with its secrets cleared: the server's holds none, or the project is
     /// fenced and `personal` holds a value for each of its variables still secret here, with nothing of this Mac's still
     /// to send there, so clearing loses none. A value this Mac lacks waits for whichever Mac has it to bring it over.
-    /// Values left in someone else's project are its owner's, which only their Macs bring over and clear.
+    /// Values left in someone else's project are its owner's, which only their Macs bring over and clear. What someone
+    /// else saved in a project of this account's may be cleared at once: none of its Macs take those values
+    /// (`withoutOthersValues`), until a save here that left them would name this account for them.
     func mayClearSecrets(_ id: SyncRecordID) -> Bool {
         guard let store, case .project(let project) = id.zone, let base = store.base(id), !base.secrets.isEmpty else {
             return true
@@ -75,8 +77,11 @@ extension LibrarySync {
         guard role == .own, isFenced(project), let environment = EnvironmentID(string: id.name) else {
             return false
         }
+        if base.isOthers == true {
+            return true
+        }
         let personal = LibraryRecordCoder.secretsRecordID(project, environment)
-        guard !withheld.contains(personal), store.pending(personal) == nil else {
+        guard !withheld.contains(id), !withheld.contains(personal), store.pending(personal) == nil else {
             return false
         }
         let live = Set(secretVariableKeys(library.document(project)?.environment(environment)).map { store.digester.digest("secret-key:" + $0) })
@@ -152,6 +157,30 @@ extension LibrarySync {
     /// Whether `record`, fetched from a project's zone, holds this person's data where a Mac before `personal` writes it.
     func isLegacyPersonalData(_ record: SyncRecord) -> Bool {
         record.type == .currentValues || (record.type == .environment && record.secrets?.isEmpty == false)
+    }
+
+    /// `record`, fetched from `project`'s zone, without values that aren't this person's to bring over, or `nil` when
+    /// that's all it holds. In someone else's project they're the owner's, so none is taken, or deleted from here. In
+    /// one of this person's, anyone they share it with can write values where an older Mac would, which would then
+    /// replace theirs, so only what this account saved is taken.
+    func withoutOthersValues(_ record: SyncRecord, in project: ProjectID) -> SyncRecord? {
+        guard isLegacyPersonalData(record) else {
+            return record
+        }
+        if role == .shared {
+            // An environment's stay noted in the bases, which keep them from being cleared here (`mayClearSecrets`).
+            return record.type == .currentValues ? nil : record
+        }
+        guard store?.isOwn(record) != true else {
+            return record
+        }
+        guard record.type == .environment else {
+            return nil
+        }
+        // Left out rather than emptied, so the bases still note any this account left there, which are still to clear.
+        var record = record
+        record.secrets = nil
+        return record
     }
 
     /// `record` as the project's own, without the secret values an older Mac left in it, so the project merges as this
