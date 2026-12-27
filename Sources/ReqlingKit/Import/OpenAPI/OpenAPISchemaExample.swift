@@ -3,9 +3,9 @@ internal import ReqlingYAML
 
 /// A request example made from a JSON Schema: a value the schema gives (`const`, `examples`, `example`, `default`, its
 /// first `enum`), else one by type and format, objects with every property but `readOnly` ones and lists with one item.
-/// `allOf` merges, and `oneOf` and `anyOf` take their first non-null choice, its discriminator set. A schema that
-/// refers back to one it's inside stops there, and depth and size are capped, so a recursive or huge schema still makes
-/// an example, noted as cut short.
+/// `allOf` merges, and `oneOf` and `anyOf` merge their first non-null choice, its discriminator set, into what the
+/// schema says itself. A schema that refers back to one it's inside stops there, and depth and size are capped, so a
+/// recursive or huge schema still makes an example, noted as cut short.
 struct OpenAPISchemaExample {
     static let maximumDepth = 10
     static let maximumNodes = 5_000
@@ -16,13 +16,15 @@ struct OpenAPISchemaExample {
     private(set) var isCutShort = false
     private(set) var failures: [OpenAPIReferenceFailure] = []
     private var nodes = 0
+    /// How often what an object is made of led back to one it's inside.
+    private var returns = 0
 
     init(resolver: OpenAPIResolver, siblingsCombine: Bool) {
         self.resolver = resolver
         self.siblingsCombine = siblingsCombine
     }
 
-    mutating func example(_ schema: OpenAPINode, depth: Int = 0, references: Set<String> = []) -> YAMLValue? {
+    mutating func example(_ schema: OpenAPINode, depth: Int = 0, references: References = References()) -> YAMLValue? {
         nodes += 1
         guard nodes <= Self.maximumNodes else {
             isCutShort = true
@@ -48,10 +50,28 @@ struct OpenAPISchemaExample {
             let own = node.value.members?.filter { $0.key != "allOf" } ?? []
             return merged(parts + [OpenAPINode(value: .object(own), document: node.document)], depth: depth, references: references)
         }
-        if let choices = (node["oneOf"] ?? node["anyOf"])?.elements, !choices.isEmpty {
-            return choice(choices, of: node, depth: depth, references: references)
+        if let choice = Self.choices(of: node).first {
+            let returnsBefore = returns
+            let value = example(choice.chosen, depth: depth + 1, references: references)
+            if value == nil, returns > returnsBefore {
+                // Without what the choice adds, this would be a stub of an object it's already inside.
+                return nil
+            }
+            return adding(value, of: choice.keyword, to: node, depth: depth, references: references)
+                .map { Self.naming(choice.chosen, of: node, in: $0) }
         }
         return typed(node, depth: depth, references: references)
+    }
+
+    /// The references an example is inside, and those that were followed before the object being made.
+    struct References {
+        fileprivate var all: Set<String> = []
+        fileprivate var enclosing: Set<String> = []
+
+        /// For a member or item of the object being made.
+        fileprivate var nested: References {
+            References(all: all, enclosing: all)
+        }
     }
 
     private enum Target {
@@ -61,11 +81,12 @@ struct OpenAPISchemaExample {
 
     /// The schema a `$ref` leads to, combined with its siblings where they combine; `nil` for a reference the
     /// example is already inside, or one that can't be followed.
-    private mutating func target(of schema: OpenAPINode, depth: Int, references: inout Set<String>) -> Target? {
+    private mutating func target(of schema: OpenAPINode, depth: Int, references: inout References) -> Target? {
         guard let key = resolver.targetKey(of: schema) else {
             return .schema(schema)
         }
-        guard references.insert(key).inserted else {
+        guard references.all.insert(key).inserted else {
+            returns += references.enclosing.contains(key) ? 1 : 0
             return nil
         }
         switch resolver.resolveSchema(schema, siblingsCombine: siblingsCombine) {
@@ -84,33 +105,55 @@ struct OpenAPISchemaExample {
         return schema["enum"]?.value.array?.first
     }
 
-    /// `allOf`'s parts as one object, members in order, a later part's value winning; the first part's example when
-    /// they aren't objects.
-    private mutating func merged(_ parts: [OpenAPINode], depth: Int, references: Set<String>) -> YAMLValue? {
-        var members: [YAMLMember] = []
-        var first: YAMLValue?
-        for part in parts {
-            guard let value = example(part, depth: depth + 1, references: references) else {
-                continue
-            }
-            first = first ?? value
-            for member in value.members ?? [] {
-                if let index = members.firstIndex(where: { $0.key == member.key }) {
-                    members[index] = member
-                } else {
-                    members.append(member)
-                }
-            }
-        }
-        return members.isEmpty ? first : .object(members)
+    private mutating func merged(_ parts: [OpenAPINode], depth: Int, references: References) -> YAMLValue? {
+        Self.merged(parts.compactMap { example($0, depth: depth + 1, references: references) })
     }
 
-    /// The first choice that isn't just `null`, with the discriminating property set to name it.
-    private mutating func choice(_ choices: [OpenAPINode], of schema: OpenAPINode, depth: Int, references: Set<String>) -> YAMLValue? {
-        let chosen = choices.first { $0["type"]?.value.string != "null" } ?? choices[0]
-        guard let value = example(chosen, depth: depth + 1, references: references) else {
+    /// The parts' examples as one object, members in order, a later part's value winning; the first when they aren't
+    /// objects.
+    private static func merged(_ values: [YAMLValue]) -> YAMLValue? {
+        var members: [YAMLMember] = []
+        for member in values.flatMap({ $0.members ?? [] }) {
+            if let index = members.firstIndex(where: { $0.key == member.key }) {
+                members[index] = member
+            } else {
+                members.append(member)
+            }
+        }
+        return members.isEmpty ? values.first : .object(members)
+    }
+
+    /// The choice taken of each of a schema's `oneOf` and `anyOf`: the first that isn't just `null`.
+    static func choices(of schema: OpenAPINode) -> [(keyword: String, chosen: OpenAPINode)] {
+        ["oneOf", "anyOf"].compactMap { keyword in
+            let choices = schema[keyword]?.elements ?? []
+            return (choices.first { $0["type"]?.value.string != "null" } ?? choices.first).map { (keyword, $0) }
+        }
+    }
+
+    /// A choice's example with what `schema` says beside it, or as it is when it isn't an object. `nil` when neither
+    /// has anything to show, as where a choice leads back to a schema it's in.
+    private mutating func adding(
+        _ value: YAMLValue?, of keyword: String, to schema: OpenAPINode, depth: Int, references: References
+    ) -> YAMLValue? {
+        if let value, value.members == nil {
+            return value
+        }
+        // `additionalProperties` makes up a member only for an object that has none.
+        let taken = value?.members?.isEmpty == false ? [keyword, "additionalProperties"] : [keyword]
+        let own = OpenAPINode(value: .object(schema.value.members?.filter { !taken.contains($0.key) } ?? []), document: schema.document)
+        let returnsBefore = returns
+        let ownValue = example(own, depth: depth + 1, references: references)
+        if value == nil, ownValue?.members?.isEmpty == true {
+            // What its members led back to goes with them.
+            returns = returnsBefore
             return nil
         }
+        return Self.merged([ownValue, value].compactMap(\.self))
+    }
+
+    /// `schema`'s example with its discriminating property set to name the choice taken.
+    private static func naming(_ chosen: OpenAPINode, of schema: OpenAPINode, in value: YAMLValue) -> YAMLValue {
         guard let property = schema["discriminator"]?["propertyName"]?.value.string, case .object(var members) = value,
               let reference = chosen.value["$ref"]?.string else {
             return value
@@ -125,7 +168,7 @@ struct OpenAPISchemaExample {
         return .object(members)
     }
 
-    private mutating func typed(_ schema: OpenAPINode, depth: Int, references: Set<String>) -> YAMLValue? {
+    private mutating func typed(_ schema: OpenAPINode, depth: Int, references: References) -> YAMLValue? {
         switch Self.type(of: schema) {
         case "object": object(schema, depth: depth, references: references)
         case "array": array(schema, depth: depth, references: references)
@@ -150,28 +193,28 @@ struct OpenAPISchemaExample {
         return schema["items"] != nil || schema["prefixItems"] != nil ? "array" : nil
     }
 
-    private mutating func object(_ schema: OpenAPINode, depth: Int, references: Set<String>) -> YAMLValue {
+    private mutating func object(_ schema: OpenAPINode, depth: Int, references: References) -> YAMLValue {
         var members: [YAMLMember] = []
         for (name, property) in schema["properties"]?.members ?? [] {
             let resolved = resolver.resolveOrNil(property) ?? property
             guard property["readOnly"]?.value.bool != true, resolved["readOnly"]?.value.bool != true,
-                  let value = example(property, depth: depth + 1, references: references) else {
+                  let value = example(property, depth: depth + 1, references: references.nested) else {
                 continue
             }
             members.append(YAMLMember(key: name, value: value))
         }
         if members.isEmpty, let additional = schema["additionalProperties"], additional.value != .bool(false) {
-            let value = additional.value == .bool(true) ? nil : example(additional, depth: depth + 1, references: references)
+            let value = additional.value == .bool(true) ? nil : example(additional, depth: depth + 1, references: references.nested)
             members.append(YAMLMember(key: "additionalProp1", value: value ?? .object([])))
         }
         return .object(members)
     }
 
-    private mutating func array(_ schema: OpenAPINode, depth: Int, references: Set<String>) -> YAMLValue {
+    private mutating func array(_ schema: OpenAPINode, depth: Int, references: References) -> YAMLValue {
         if let prefix = schema["prefixItems"]?.elements {
-            return .array(prefix.compactMap { example($0, depth: depth + 1, references: references) })
+            return .array(prefix.compactMap { example($0, depth: depth + 1, references: references.nested) })
         }
-        guard let items = schema["items"], let item = example(items, depth: depth + 1, references: references) else {
+        guard let items = schema["items"], let item = example(items, depth: depth + 1, references: references.nested) else {
             return .array([])
         }
         return .array([item])
@@ -225,27 +268,32 @@ extension OpenAPIPlanner {
         return value
     }
 
-    /// The properties an object schema requires, its parts' included.
-    mutating func requiredProperties(_ schema: OpenAPINode?, owner: ImportNote.Owner) -> Set<String> {
-        Set(parts(of: schema, owner: owner).flatMap { $0["required"]?.value.array ?? [] }.compactMap(\.string))
+    /// The properties an object schema requires, its parts' included. `isExampleGiven` leaves out what its choices
+    /// require, since the document's own example can be of another one.
+    mutating func requiredProperties(_ schema: OpenAPINode?, isExampleGiven: Bool, owner: ImportNote.Owner) -> Set<String> {
+        let parts = parts(of: schema, isExampleGiven: isExampleGiven, owner: owner)
+        let required = Set(parts.flatMap { $0["required"]?.value.array ?? [] }.compactMap(\.string))
+        // Documents often leave out the property that names the choice. Where none is required, no field is optional.
+        return required.isEmpty ? [] : required.union(parts.compactMap { $0["discriminator"]?["propertyName"]?.value.string })
     }
 
     /// An object schema's properties in order, its parts' included, the first of each name.
     mutating func objectProperties(_ schema: OpenAPINode?, owner: ImportNote.Owner) -> [(name: String, schema: OpenAPINode)] {
         var names: Set<String> = []
-        return parts(of: schema, owner: owner).flatMap { $0["properties"]?.members ?? [] }
+        return parts(of: schema, isExampleGiven: false, owner: owner).flatMap { $0["properties"]?.members ?? [] }
             .filter { names.insert($0.key).inserted }
             .map { (name: $0.key, schema: $0.node) }
     }
 
-    /// A schema, with what's beside its reference where that combines, then its `allOf` parts, each followed by its own.
-    /// What a reference leads to counts once, since parts can lead back to a schema they're in, or name the same one at
-    /// every level. Not recursive, since a document can chain thousands.
-    private mutating func parts(of schema: OpenAPINode?, owner: ImportNote.Owner) -> [OpenAPINode] {
+    /// A schema, with what's beside its reference where that combines, then its `allOf` parts and, unless its example is
+    /// given, the choices taken of its `oneOf` and `anyOf`, each followed by its own. What a reference leads to counts
+    /// once, since parts can lead back to a schema they're in, or name the same one at every level. Not recursive, since
+    /// a document can chain thousands.
+    private mutating func parts(of schema: OpenAPINode?, isExampleGiven: Bool, owner: ImportNote.Owner) -> [OpenAPINode] {
         var parts: [OpenAPINode] = []
         var visited: Set<String> = []
-        var waiting = schema.map { [$0] } ?? []
-        while let next = waiting.popLast() {
+        var waiting = schema.map { [(node: $0, isGiven: isExampleGiven)] } ?? []
+        while let (next, isGivenAbove) = waiting.popLast() {
             var found: [OpenAPINode] = []
             if let key = resolver.targetKey(of: next), !visited.insert(key).inserted {
                 found = source.document.refSiblingsCombine ? [resolver.siblings(of: next)].compactMap(\.self) : []
@@ -256,7 +304,12 @@ extension OpenAPIPlanner {
                 }
             }
             parts += found
-            waiting += found.flatMap { $0["allOf"]?.elements ?? [] }.reversed()
+            let isGiven = isGivenAbove || found.contains { OpenAPISchemaExample.givenValue($0) != nil }
+            waiting += found.flatMap { part in
+                let choices = isGiven ? [] : OpenAPISchemaExample.choices(of: part).map(\.chosen)
+                return ((part["allOf"]?.elements ?? []) + choices).map { (node: $0, isGiven: isGiven) }
+            }
+            .reversed()
         }
         return parts
     }

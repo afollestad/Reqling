@@ -60,15 +60,17 @@ extension OpenAPIPlanner {
         }
     }
 
-    /// A media type's example: its own, then its first named one, then one made from its schema.
+    /// A media type's example: its given one, then one made from its schema.
     mutating func mediaExample(_ media: OpenAPINode, owner: ImportNote.Owner) -> YAMLValue? {
+        givenExample(media, owner: owner) ?? schemaExample(media["schema"] ?? media["itemSchema"], owner: owner)
+    }
+
+    /// The example a media type gives itself, or its first named one.
+    private mutating func givenExample(_ media: OpenAPINode, owner: ImportNote.Owner) -> YAMLValue? {
         if let example = media["example"] {
             return example.value
         }
-        if let first = media["examples"]?.members.first, let value = exampleValue(first.node, owner: owner) {
-            return value
-        }
-        return schemaExample(media["schema"] ?? media["itemSchema"], owner: owner)
+        return media["examples"]?.members.first.flatMap { exampleValue($0.node, owner: owner) }
     }
 
     /// An Example object's value: 3.2's `dataValue`, its `value`, its `serializedValue` as text, or the text its
@@ -99,8 +101,7 @@ extension OpenAPIPlanner {
 
     /// XML only from an example the document writes out; one made from a schema would guess at its elements.
     private mutating func xmlExample(_ media: OpenAPINode, owner: ImportNote.Owner) -> String {
-        let given = media["example"]?.value ?? media["examples"]?.members.first.flatMap { exampleValue($0.node, owner: owner) }
-        if case .string(let text)? = given {
+        if case .string(let text)? = givenExample(media, owner: owner) {
             return text
         }
         note(owner, .body, "Its XML body has no written-out example, so it's empty; write one.")
@@ -109,8 +110,8 @@ extension OpenAPIPlanner {
 
     /// A form's fields from its example, each on when the schema requires it, or when it requires none.
     private mutating func formRows(_ media: OpenAPINode, owner: ImportNote.Owner) -> [KeyValuePair] {
-        let required = requiredProperties(media["schema"], owner: owner)
-        return (mediaExample(media, owner: owner)?.members ?? []).map { member in
+        let (example, required) = formExample(media, owner: owner)
+        return example.map { member in
             KeyValuePair(key: member.key, value: member.value.fieldText, isEnabled: required.isEmpty || required.contains(member.key))
         }
     }
@@ -118,8 +119,7 @@ extension OpenAPIPlanner {
     /// Multipart parts: a file part, left to choose, for each binary property, and text for the rest, with the content
     /// types its `encoding` gives.
     private mutating func multipartFields(_ media: OpenAPINode, owner: ImportNote.Owner) -> [MultipartField] {
-        let required = requiredProperties(media["schema"], owner: owner)
-        let example = mediaExample(media, owner: owner)?.members ?? []
+        let (example, required) = formExample(media, owner: owner)
         let properties = objectProperties(media["schema"], owner: owner)
         return example.map { member in
             let contentType = media["encoding"]?[member.key]?["contentType"]?.value.string
@@ -130,6 +130,14 @@ extension OpenAPIPlanner {
             note(owner, .file, "Choose the file for “\(member.key)”.")
             return MultipartField(key: member.key, kind: .file, contentType: contentType, isEnabled: isEnabled)
         }
+    }
+
+    /// A form's example, and the names its schema requires.
+    private mutating func formExample(_ media: OpenAPINode, owner: ImportNote.Owner) -> (members: [YAMLMember], required: Set<String>) {
+        let given = givenExample(media, owner: owner)
+        let required = requiredProperties(media["schema"], isExampleGiven: given != nil, owner: owner)
+        let example = given ?? schemaExample(media["schema"] ?? media["itemSchema"], owner: owner)
+        return (example?.members ?? [], required)
     }
 
     private func isBinary(_ schema: OpenAPINode) -> Bool {

@@ -134,6 +134,121 @@ extension OpenAPIImporterTests {
         XCTAssertEqual(older, ["name text true", "bark text false"])
     }
 
+    private static let choiceSchemas = """
+    Dog: {type: object, required: [barks], properties: {barks: {type: boolean}, photo: {type: string, format: binary}}}
+    Cat: {type: object, properties: {lives: {type: integer}}}
+    Expression: {type: object, oneOf: [{$ref: '#/components/schemas/Not'}]}
+    Not: {type: object, properties: {operands: {type: array, items: {$ref: '#/components/schemas/Expression'}}}}
+    Email: {required: [address]}
+    Filter: {properties: {type: {type: string}}, discriminator: {propertyName: type}, oneOf: [{$ref: '#/components/schemas/And'}]}
+    And: {properties: {filters: {type: array, items: {$ref: '#/components/schemas/Filter'}}}}
+    Pet: {properties: {kind: {type: string}}, discriminator: {propertyName: kind}, oneOf: [{$ref: '#/components/schemas/Hamster'}]}
+    Hamster: {allOf: [{$ref: '#/components/schemas/Pet'}, {properties: {friends: {type: array, items: {$ref: '#/components/schemas/Pet'}}}}]}
+    Group: {type: object, properties: {op: {type: string}, rules: {type: array, items: {$ref: '#/components/schemas/Rule'}}}}
+    Rule: {type: object, properties: {id: {type: string}}, oneOf: [{$ref: '#/components/schemas/AnyGroup'}]}
+    AnyGroup: {anyOf: [{$ref: '#/components/schemas/Group'}, {$ref: '#/components/schemas/Cat'}]}
+    Owner: {properties: {pets: {type: array, items: {properties: {id: {type: string}}, oneOf: [{$ref: '#/components/schemas/Owned'}]}}}}
+    Owned: {properties: {owner: {$ref: '#/components/schemas/Owner'}}, anyOf: [{required: [id]}]}
+    """
+
+    func testAChoiceAddsToWhatItsSchemaSays() async throws {
+        for (schema, expected) in [
+            ("{properties: {a: {type: string}, b: {type: string}}, anyOf: [{required: [a]}, {required: [b]}]}", #"{"a":"string","b":"string"}"#),
+            (
+                "{properties: {kind: {type: string}, id: {type: integer}}, discriminator: {propertyName: kind}, "
+                    + "oneOf: [{$ref: '#/components/schemas/Dog'}, {$ref: '#/components/schemas/Cat'}]}",
+                #"{"kind":"Dog","id":0,"barks":true,"photo":""}"#
+            ),
+            (
+                "{properties: {kind: {type: string}, address: {type: string}}, oneOf: [{$ref: '#/components/schemas/Email'}], "
+                    + "discriminator: {propertyName: kind, mapping: {email: '#/components/schemas/Email'}}}",
+                #"{"kind":"email","address":"string"}"#
+            ),
+            ("{oneOf: [{$ref: '#/components/schemas/Cat'}], anyOf: [{properties: {a: {type: string}}}]}", #"{"a":"string","lives":0}"#),
+            ("{type: string, anyOf: [{enum: [small]}, {enum: [large]}]}", #""small""#),
+            ("{oneOf: [{type: 'null'}, {$ref: '#/components/schemas/Cat'}]}", #"{"lives":0}"#),
+            ("{additionalProperties: true, oneOf: [{$ref: '#/components/schemas/Cat'}]}", #"{"lives":0}"#),
+            ("{additionalProperties: true, anyOf: [{required: [a]}]}", #"{"additionalProp1":{}}"#),
+            ("{$ref: '#/components/schemas/Not'}", #"{"operands":[]}"#),
+            ("{$ref: '#/components/schemas/And'}", #"{"filters":[]}"#),
+            ("{$ref: '#/components/schemas/Hamster'}", #"{"kind":"Hamster","friends":[]}"#),
+            ("{$ref: '#/components/schemas/Group'}", #"{"op":"string","rules":[]}"#),
+            ("{$ref: '#/components/schemas/Owner'}", #"{"pets":[{"id":"string"}]}"#)
+        ] {
+            let plan = try await plan(Self.body("application/json", schema: schema, schemas: Self.choiceSchemas))
+            let text = try spec(plan, "Body").body.raw.text
+            XCTAssertEqual(text.filter { !$0.isWhitespace }, expected)
+        }
+
+        let form = try await plan(Self.body("multipart/form-data", schema: """
+        required: [name]
+        properties: {name: {type: string}, note: {type: string}}
+        oneOf: [{$ref: '#/components/schemas/Dog'}, {$ref: '#/components/schemas/Cat'}]
+        """, schemas: Self.choiceSchemas))
+        XCTAssertEqual(
+            try spec(form, "Body").body.formData.map { "\($0.key) \($0.kind) \($0.isEnabled)" },
+            ["name text true", "note text false", "barks text true", "photo file false"]
+        )
+    }
+
+    func testAFormSendsThePropertyThatNamesItsChoice() async throws {
+        let schema = "oneOf: [{$ref: '#/components/schemas/Dog'}]\ndiscriminator: {propertyName: kind, mapping: {dog: '#/components/schemas/Dog'}}"
+        for (required, expected) in [
+            ("required: [barks], ", ["kind text true", "barks text true", "note text false"]),
+            ("", ["kind text true", "barks text true", "note text true"])
+        ] {
+            let fields = try await formFields(Self.body("multipart/form-data", schema: schema, schemas: """
+            Dog: {type: object, \(required)properties: {kind: {const: dog}, barks: {type: string}, note: {type: string}}}
+            """))
+            XCTAssertEqual(fields, expected)
+        }
+    }
+
+    func testAGivenExampleIsntJudgedByAChoiceItMayNotShow() async throws {
+        let choices = """
+        oneOf:
+          - {required: [grant, code], properties: {grant: {type: string}, code: {type: string}}}
+          - {required: [grant, token], properties: {grant: {type: string}, token: {type: string}}}
+        """
+        let example = "example: {grant: refresh, token: abc}"
+        for schema in ["\(choices)\n\(example)", "\(example)\nallOf:\n  - \(choices.replacingOccurrences(of: "\n", with: "\n    "))"] {
+            let fields = try await formFields(Self.body("multipart/form-data", schema: schema))
+            XCTAssertEqual(fields, ["grant text true", "token text true"])
+        }
+        let named = Self.body("multipart/form-data", schema: "$ref: '#/components/schemas/Grant'\n\(example)", schemas: """
+        Grant:
+          \(choices.replacingOccurrences(of: "\n", with: "\n  "))
+        """)
+        let besideReference = try await formFields(named)
+        XCTAssertTrue(besideReference.contains("token text true"), "\(besideReference)")
+        func beside(_ media: String) -> String {
+            Self.body(media, schema: choices).replacingOccurrences(of: "\(media):\n", with: "\(media):\n            \(example)\n")
+        }
+        let fields = try await formFields(beside("multipart/form-data"))
+        XCTAssertEqual(fields, ["grant text true", "token text true"])
+        let urlEncoded = try spec(try await plan(beside("application/x-www-form-urlencoded")), "Body").body.urlEncoded
+        XCTAssertEqual(urlEncoded.map { "\($0.key) \($0.isEnabled)" }, ["grant true", "token true"])
+    }
+
+    func testAGivenExamplesFileIsLeftToChoose() async throws {
+        let document = Self.body("multipart/form-data", schema: """
+        oneOf: [{required: [photo], properties: {photo: {type: string, format: binary}}}, {properties: {url: {type: string}}}]
+        """)
+        let example = "multipart/form-data:\n            example: {name: Rex, photo: rex.png}\n"
+
+        let fields = try await formFields(document.replacingOccurrences(of: "multipart/form-data:\n", with: example))
+
+        XCTAssertEqual(fields, ["name text true", "photo file true"])
+    }
+
+    func testAFormDescribedByItsItemsHasTheirFields() async throws {
+        let document = Self.body("multipart/mixed", schema: "properties: {name: {type: string}, note: {type: string}}")
+
+        let fields = try await formFields(document.replacingOccurrences(of: " schema:", with: " itemSchema:"))
+
+        XCTAssertEqual(fields, ["name text true", "note text true"])
+    }
+
     func testAnIntegersExampleIsOnePastItsExclusiveMinimum() async throws {
         let plan = try await plan(Self.body(schema: """
         type: object
