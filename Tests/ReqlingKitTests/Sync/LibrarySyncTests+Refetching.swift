@@ -60,6 +60,21 @@ extension LibrarySyncTests {
         XCTAssertEqual(macB.library.document(id)?.name, "Renamed while removed")
     }
 
+    func testAWholeFetchThatEndedInTheBackgroundDoesntHoldUpTheNext() async throws {
+        _ = try await shareProject()
+        macB.sync.refetchAfterFailure()
+        macB.transport.whileFetching = { [macB] in await macB?.sync.setActive(false) }
+        await macB.sync.syncNow()
+        macB.transport.whileFetching = nil
+        await macB.sync.setActive(true)
+        let resets = macB.transport.resets
+
+        macB.sync.refetchAfterFailure()
+        await macB.sync.syncNow()
+
+        XCTAssertEqual(macB.transport.resets, resets + 1)
+    }
+
     /// A whole fetch that finds none of what synced, not even Global, saw the account's data deleted: sync stops, rather
     /// than detaching every project and sending Global back.
     func testAWholeFetchThatFindsNothingStopsSync() async throws {

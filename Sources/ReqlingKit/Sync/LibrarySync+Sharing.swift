@@ -248,6 +248,11 @@ extension LibrarySync {
         let id = document.id
         guard role == .shared else {
             try library.adoptSyncedProject(document, storingSecrets: secrets, reusing: keptFolder(of: id))
+            if sharedSync?.store?.state.folders[id] != nil {
+                // Values kept from a shared one give way to any iCloud holds for this one. One put back may have no others.
+                store?.forget(.personal(id))
+                reconcilePersonal(id, at: Self.undated, valuesAt: nil)
+            }
             if let project = library.project(id) {
                 sharedSync?.forgetFolder(project.url, of: id)
             }
@@ -261,7 +266,7 @@ extension LibrarySync {
     }
 
     /// Syncs once more after the sync running, or soon when none is, as when iCloud delivered a change by itself.
-    private func syncAgain() {
+    func syncAgain() {
         if isSyncing {
             syncAsked.asked = true
         } else {
@@ -269,9 +274,18 @@ extension LibrarySync {
         }
     }
 
+    /// Whether this person's database holds a project of their own with `id`, synced here or not: the values in `personal`
+    /// are that one's, so someone else's with its ID neither takes them nor adds its own. Until a whole fetch says, one
+    /// removed here counts as held.
+    func holdsOwn(_ id: ProjectID) -> Bool {
+        guard role == .own, let store else {
+            return false
+        }
+        return store.hasBases(in: .project(id)) || store.state.ownZones?.contains(id) ?? store.state.excluded.contains(id)
+    }
+
     /// Whether `id` stays kept out though it's listed, since the one listed isn't the one removed here: someone else's, or
-    /// what's left of it (`detached`), with the ID of this person's own, whose values their database still holds, or the
-    /// other way around.
+    /// what's left of it (`detached`), with the ID of this person's own, or the other way around.
     func isKeptOut(_ id: ProjectID) -> Bool {
         guard let store, store.state.excluded.contains(id) else {
             return false
@@ -281,7 +295,7 @@ extension LibrarySync {
         if store.state.detached.contains(id) {
             return true
         }
-        return role == .own ? isTheirs && store.hasBases(in: .project(id)) : !isTheirs
+        return role == .own ? isTheirs && holdsOwn(id) : !isTheirs
     }
 
     /// This person deleted `id`: their own goes from iCloud too, while someone else's is left, and their values for it go.
@@ -418,21 +432,6 @@ extension LibrarySync {
         library.setSharing(nil, for: id)
         owningSync?.store?.update { $0.detached.insert(id) }
         report("\(name(of: zone)) can't be reached in iCloud anymore, so it stays on this Mac as yours and no longer syncs.")
-    }
-
-    /// Deletes the personal zone of `id`, a shared project this account no longer has, with what it held of this person's.
-    /// One of their own with its ID, syncing still or only removed here, keeps the zone: its values are what it holds.
-    func deletePersonalZone(of id: ProjectID) {
-        guard let store, !store.hasBases(in: .project(id)) else {
-            return
-        }
-        let zone = SyncZone.personal(id)
-        transport.cancelPending(in: zone)
-        guard store.hasBases(in: zone) else {
-            return
-        }
-        store.forget(zone)
-        transport.enqueue([.deleteZone(zone)])
     }
 
     // MARK: - Refusals

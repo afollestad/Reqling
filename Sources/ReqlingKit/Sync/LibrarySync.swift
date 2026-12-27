@@ -54,6 +54,9 @@ public final class LibrarySync {
     @ObservationIgnored var heldZoneDeletions: [(SyncZone, SyncZoneDeletionReason)] = []
     /// The personal zones the fetch being applied delivered, applied once it finishes, after its project zones.
     @ObservationIgnored var personalAwaitingFetchEnd: [SyncFetchedZone] = []
+    /// The server's records that saves conflicted with and that a fetch must place first, with nothing else held up for
+    /// them. A quit forgets them, but not the edits, which then conflict again.
+    @ObservationIgnored var conflictsAwaitingFetch: [SyncRecordID: SyncRecord] = [:]
     /// What older Macs left that may fill in personal values once those zones are applied, each with the personal
     /// record it stands for (`mergeLegacy`).
     @ObservationIgnored var legacyAwaitingFetchEnd: [(original: SyncRecord, personal: SyncRecord)] = []
@@ -197,6 +200,7 @@ public final class LibrarySync {
         store?.save()
         store = nil
         personalAwaitingFetchEnd = []
+        conflictsAwaitingFetch = [:]
         legacyAwaitingFetchEnd = []
         if let sharedSync {
             sharedSync.dropConnection()
@@ -291,6 +295,7 @@ public final class LibrarySync {
         heldEvents = []
         heldZoneDeletions = []
         personalAwaitingFetchEnd = []
+        conflictsAwaitingFetch = [:]
         legacyAwaitingFetchEnd = []
         deliveredZones = []
         refetchRaised = false

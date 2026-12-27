@@ -1,5 +1,6 @@
 import Foundation
 @testable import ReqlingKit
+import ReqlingTemplating
 import XCTest
 
 /// What stays here of someone else's project once this person can't reach it, beside one of their own with its ID that they
@@ -158,6 +159,37 @@ extension LibrarySyncTests {
 
         XCTAssertTrue(other.sync.syncs(id))
         XCTAssertEqual(mac.library.document(id)?.name, "Edited")
+    }
+
+    /// Deleting it took its values from there and from iCloud, so the other Mac holds the last ones.
+    func testASharedProjectYouDeletedAndPutBackKeepsItsValuesOnYourOtherMac() async throws {
+        let (mac, home) = try await makeParticipant()
+        let other = try SyncTestMac(cloud: home, sharingFrom: cloud)
+        defer {
+            mac.cleanUp()
+            other.cleanUp()
+        }
+        await other.sync.start()
+        let id = try await share(with: mac)
+        await sync([other])
+        let key = try setSecret("mine", in: mac, id)
+        let scope = try setCurrentValue("session", in: mac, id)
+        await sync([mac, other])
+
+        try mac.lifecycle.deleteProject(id)
+        await sync([mac, other])
+        try mac.lifecycle.addProjectFolder(try takeAway(id, from: mac, isTrashed: true))
+        await sync([mac])
+        var asked = 0
+        other.sync.onLocalChange = { asked += 1 }
+        // As iCloud delivers it by itself.
+        await other.transport.fetchChanges()
+        XCTAssertEqual(asked, 1)
+        await sync([other])
+
+        XCTAssertTrue(other.sync.syncs(id))
+        XCTAssertEqual(try other.storage.secrets.secrets(for: id)[key], "mine")
+        XCTAssertEqual(other.library.currentValues.values(in: scope)["session"], .value(TemplateVariable(value: "session")))
     }
 
     /// No folder is noted for it, and none can be read.

@@ -88,6 +88,9 @@ final class SyncBaseStore {
         /// Each shared project's folder in Reqling's own (shared coordinator only), since a folder of one of this person's
         /// own with its ID may be kept beside it. Missing for one last listed before Reqling noted it.
         var folders: [ProjectID: NotedFolder] = [:]
+        /// The projects of this person's own that fetches found in their database, synced here or not (own coordinator only);
+        /// `nil` until a whole one says. `LibrarySync.holdsOwn(_:)` adds what this Mac sent.
+        var ownZones: Set<ProjectID>?
         /// The share of each project this account shares, as its last fetch said (own coordinator only).
         var ownedShares: [ProjectID: OwnedShare] = [:]
         /// The last base of what a project's zone held of this person's before it went to `personal`: an environment's
@@ -135,6 +138,7 @@ final class SyncBaseStore {
             leaving = field(.leaving, [])
             replacing = field(.replacing, [])
             folders = field(.folders, [:])
+            ownZones = field(.ownZones, nil)
             ownedShares = field(.ownedShares, [:])
             legacyBases = field(.legacyBases, [:])
             transportState = field(.transportState, nil)

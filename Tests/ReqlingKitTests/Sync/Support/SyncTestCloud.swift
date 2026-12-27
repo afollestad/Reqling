@@ -218,6 +218,8 @@ final class SyncTestTransport: SyncTransport {
     var foldsWhole = false
     /// Runs while a batch is out, after the server took it and before its results are reported.
     var whileSending: (() -> Void)?
+    /// Runs as a fetch starts.
+    var whileFetching: (() async -> Void)?
     /// A zone the next fetch fails to deliver, as when its fetch failed, which drops its changes.
     var dropsZoneOnce: SyncZone?
 
@@ -308,6 +310,7 @@ final class SyncTestTransport: SyncTransport {
 
     /// As `CKSyncEngine` does, a fetch from no state is whole: it returns what exists, and no deletion of a zone or record.
     func fetchChanges() async {
+        await whileFetching?()
         let isWhole = seen == 0
         if isWhole, fallsShort {
             delegate?.transportFetchFailed("Fell short", lostChanges: true)

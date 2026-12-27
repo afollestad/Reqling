@@ -76,6 +76,11 @@ extension LibrarySync {
                     store.setBase(from: server)
                     continue
                 }
+                guard !awaitsFetch(id.zone) else {
+                    conflictsAwaitingFetch[id] = server
+                    syncAgain()
+                    continue
+                }
                 conflicts[id.zone, default: []].append(server)
             case .zoneMissing(let id):
                 zoneMissing(for: id, in: store)
@@ -93,16 +98,49 @@ extension LibrarySync {
                 }
             }
         }
-        // Each zone's conflicts merge and write once, not once per record. An edit here that the merge didn't settle, as
-        // when the server's record was what this Mac last synced, goes out again on the server's version; but only once
-        // the merge took, since one that couldn't be written would conflict the same way again.
-        for (zone, records) in conflicts {
-            apply(SyncFetchedZone(zone: zone, changed: records, deleted: []), deferringPersonal: false)
-            let settled = records.filter { store.base($0.id)?.systemFields == $0.systemFields }
-            transport.enqueue(settled.filter { store.pending($0.id).map { !$0.isDeletion } == true }.map { .save($0.id) })
-        }
+        merge(conflicts, in: store)
         if role == .own {
             advanceBringingOver(after: results)
+        }
+    }
+
+    /// Each zone's conflicts merge and write once, not once per record. An edit here that the merge didn't settle, as
+    /// when the server's record was what this Mac last synced, goes out again on the server's version; but only once
+    /// the merge took, since one that couldn't be written would conflict the same way again.
+    private func merge(_ conflicts: [SyncZone: [SyncRecord]], in store: SyncBaseStore) {
+        for (zone, records) in conflicts {
+            apply(SyncFetchedZone(zone: zone, changed: records, deleted: []), deferringPersonal: false)
+            resendUnsettled(records, in: store)
+        }
+    }
+
+    private func resendUnsettled(_ records: [SyncRecord], in store: SyncBaseStore) {
+        let settled = records.filter { store.base($0.id)?.systemFields == $0.systemFields }
+        transport.enqueue(settled.filter { store.pending($0.id).map { !$0.isDeletion } == true }.map { .save($0.id) })
+    }
+
+    /// Whether a conflict in `zone` waits for the next fetch, as one over a value for someone else's project does: it may
+    /// be with one of this person's own with its ID, which only a fetch tells (`holdsOwn`).
+    private func awaitsFetch(_ zone: SyncZone) -> Bool {
+        guard case .personal(let project) = zone else {
+            return false
+        }
+        return library.project(project)?.sharing != nil
+    }
+
+    /// Merges the conflicts that waited for the fetch ending, before the newer values it may have brought for them. While
+    /// a whole fetch is due, they wait for that one, since `canApplyPersonal` would refuse them.
+    func mergeConflictsAwaitingFetch(in store: SyncBaseStore, wasWhole: Bool) {
+        guard wasWhole || !store.state.needsRefetch else {
+            return
+        }
+        let waiting = conflictsAwaitingFetch
+        conflictsAwaitingFetch = [:]
+        for (zone, records) in Dictionary(grouping: waiting.values, by: \.id.zone) {
+            if case .personal(let project) = zone {
+                applyPersonal(project, SyncFetchedZone(zone: zone, changed: records, deleted: [], isWhole: wasWhole))
+                resendUnsettled(records, in: store)
+            }
         }
     }
 
@@ -114,7 +152,10 @@ extension LibrarySync {
         case .personal(let project) where store.state.outgoingZoneDeletions.contains(project):
             transport.enqueue([.deleteZone(.project(project))])
         case .project(let project):
-            store.update { $0.outgoingZoneDeletions.remove(project) }
+            store.update { state in
+                state.outgoingZoneDeletions.remove(project)
+                state.ownZones?.remove(project)
+            }
             resendValuesIfShared(zone)
         case .personal, .library:
             break
@@ -177,6 +218,8 @@ extension LibrarySync {
             return
         }
         sentEdits[record.id] = nil
+        // One reported after a fetch that had settled it, or it would put the older value back.
+        conflictsAwaitingFetch[record.id] = nil
         if let server = record.serverModifiedAt {
             store.update { $0.clockSkew = self.now().timeIntervalSince(server) }
         }

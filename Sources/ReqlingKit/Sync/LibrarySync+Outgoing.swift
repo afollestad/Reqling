@@ -168,9 +168,9 @@ extension LibrarySync {
         }
         let id = project.id
         let state = store.state
-        if project.sharing != nil, state.outgoingTombstones.contains(id) || state.outgoingZoneDeletions.contains(id) {
-            // One of this person's own with its ID is still going from iCloud. Values saved now would keep it there, so
-            // they go once it has gone (`resendValuesIfShared`).
+        if project.sharing != nil, holdsOwn(id) || state.outgoingTombstones.contains(id) || state.outgoingZoneDeletions.contains(id) {
+            // Values saved now would pass for those of this person's own project with its ID, or keep one still going from
+            // iCloud there, so they go once it has gone (`resendValuesIfShared`).
             return false
         }
         return !state.excluded.contains(id) && !state.detached.contains(id) && !state.deferred.contains(id)
@@ -199,6 +199,9 @@ extension LibrarySync {
         }
         if role == .own, project.sharing != nil {
             // Someone else's project: only this person's values for it go up from here, to their own `personal` zone.
+            if store.state.ownZones == nil, !store.state.needsRefetch {
+                requestRefetch()
+            }
             if syncsValues(of: project), isReadFully(project) {
                 refetchIfUnread(id)
                 reconcilePersonal(id, at: editedAt ?? now(), valuesAt: valuesEditedAt)

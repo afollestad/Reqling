@@ -71,6 +71,21 @@ extension LibrarySync {
         reconcileProject(id, editedAt: Self.undated)
     }
 
+    /// Deletes the personal zone of `id`, a shared project this account no longer has, with what it held of this person's.
+    /// One of their own with its ID, syncing still or only removed here, keeps the zone: its values are what it holds.
+    func deletePersonalZone(of id: ProjectID) {
+        guard let store, !holdsOwn(id) else {
+            return
+        }
+        let zone = SyncZone.personal(id)
+        transport.cancelPending(in: zone)
+        guard store.hasBases(in: zone) else {
+            return
+        }
+        store.forget(zone)
+        transport.enqueue([.deleteZone(zone)])
+    }
+
     /// Whether `project`'s header went up at `personalSchemaVersion` or later, which an older Mac holds it back at.
     func isFenced(_ project: ProjectID) -> Bool {
         let header = SyncRecordID(zone: .project(project), name: SyncRecordID.projectName)
@@ -401,7 +416,8 @@ extension LibrarySync {
         }
         // One deleted elsewhere keeps no values here, as for a Mac that never had it. They may be for someone else's project
         // with its ID, though, which takes them once it can.
-        guard !isHeldBack(project), !isTombstoned(.personal(project)) else {
+        let isOwnOnes = library.project(project)?.sharing != nil && holdsOwn(project)
+        guard !isHeldBack(project), !isTombstoned(.personal(project)), !isOwnOnes else {
             // The versions this Mac agreed on are its own project's, but not ones saved since, even with the same values.
             if fetched.changed.contains(where: { $0.systemFields != store.base($0.id)?.systemFields }) {
                 skip(.personal(project), of: project)
@@ -410,6 +426,12 @@ extension LibrarySync {
         }
         guard let local = library.project(project) else {
             return true
+        }
+        if local.sharing != nil, store.state.ownZones == nil || !fetched.isWhole && store.state.needsRefetch {
+            // They may be for one of this person's own with its ID, whose zone hasn't arrived.
+            noteSkipped(.personal(project))
+            refetchAfterFailure()
+            return false
         }
         guard mayBeInScope(local) else {
             skip(.personal(project), of: project)

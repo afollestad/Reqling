@@ -28,6 +28,7 @@ extension LibrarySync {
                 applyLibrary(fetched)
             }
         case .project(let id):
+            store.update { $0.ownZones?.insert(id) }
             applyProject(id, fetched)
         case .personal(let id):
             guard role == .own else {
@@ -202,6 +203,12 @@ extension LibrarySync {
             return fetched.isWhole ? [:] : nil
         }
         guard local != nil else {
+            if role == .own, !fetched.isWhole, sharedSync?.store?.state.folders[id] != nil {
+                // An environment left for later would come with the value kept from a shared one, as if just set (`adopt`).
+                refetchAfterFailure()
+                syncAgain()
+                return nil
+            }
             return [:]
         }
         return localRecords(in: .project(id))

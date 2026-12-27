@@ -30,6 +30,10 @@ extension LibrarySync {
         guard let store else {
             return
         }
+        if let wholeDelivery {
+            noteOwnZones(among: wholeDelivery)
+        }
+        mergeConflictsAwaitingFetch(in: store, wasWhole: wholeDelivery != nil)
         applyPersonalAwaitingFetchEnd()
         fillLegacyAwaitingFetchEnd()
         lastFetchFinished = fetchedAt
@@ -73,6 +77,23 @@ extension LibrarySync {
         store.save()
     }
 
+    /// Takes the projects among a whole fetch's zones as all this person's database holds of their own. Someone else's
+    /// here whose values waited on one with its ID (`holdsOwn`) no longer do, and take what the fetch brought for them, so
+    /// this comes before its personal zones are applied.
+    private func noteOwnZones(among delivered: Set<SyncZone>) {
+        guard role == .own, let store else {
+            return
+        }
+        let waiting = library.projects.filter { $0.sharing != nil && holdsOwn($0.id) }.map(\.id)
+        store.update { state in
+            state.ownZones = Set(delivered.compactMap { if case .project(let id) = $0 { id } else { nil } })
+        }
+        for id in waiting where !holdsOwn(id) {
+            store.update { $0.unreadProjects.remove(id) }
+            resendValuesIfShared(.project(id))
+        }
+    }
+
     /// The zone deletions this fetch judges now: those it reported, but a deletion while a refetch is asked for, which
     /// waits for it, since the tombstone saying a zone went on purpose may be among what this fetch dropped (a reset of
     /// the account's data can't wait); and, for a whole fetch, the zones it no longer delivers, though none it did.
@@ -109,6 +130,8 @@ extension LibrarySync {
             wholeFetchFellShort = true
         } else {
             store.update { $0.needsRefetch = false }
+            // `fetch(into:attempt:)` sets it for one whose end waits in the background, too.
+            wholeFetchFellShort = false
         }
         // One that's gone holds nothing a deletion could erase.
         store.update { $0.skippedZones.formIntersection(delivered.map(\.name)) }
@@ -143,6 +166,7 @@ extension LibrarySync {
             store.forget(zone, keepingEdits: true)
             return nil
         }
+        store.update { $0.ownZones?.remove(id) }
         if store.state.outgoingZoneDeletions.contains(id) || store.state.outgoingTombstones.contains(id) {
             // Deleted here already.
             store.forget(zone)
