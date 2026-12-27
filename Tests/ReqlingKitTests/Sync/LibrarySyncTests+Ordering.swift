@@ -153,4 +153,23 @@ extension LibrarySyncTests {
 
         XCTAssertEqual(cloud.saveAttempts[environment], attempts + 1)
     }
+
+    func testAProjectConflictThatCantBeWrittenIsntResentEndlessly() async throws {
+        let id = try await shareProject()
+        let shared = try XCTUnwrap(request(in: macA, id))
+        let record = SyncRecordID(zone: .project(id), name: shared.id.description)
+        macB.tick()
+        try macB.library.mutate(id) { try $0.updateRequest(shared.id) { $0.name = "From B" } }
+        macA.tick(5)
+        try macA.library.mutate(id) { try $0.updateRequest(shared.id) { $0.kind = .http(HTTPRequestSpec(url: "https://a")) } }
+        await macA.sync.syncNow()
+        let attempts = cloud.saveAttempts[record] ?? 0
+        let folder = try XCTUnwrap(macB.library.project(id)).url.appendingPathComponent("requests/users").path
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder) }
+
+        await macB.transport.sendChanges()
+
+        XCTAssertEqual(cloud.saveAttempts[record], attempts + 1)
+    }
 }

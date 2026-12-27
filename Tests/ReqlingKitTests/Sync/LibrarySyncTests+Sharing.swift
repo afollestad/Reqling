@@ -216,6 +216,30 @@ extension LibrarySyncTests {
         XCTAssertTrue(participant.sync.issues.contains { $0.contains("can no longer change") }, participant.sync.issues.description)
     }
 
+    func testAnOutsideEditFoundWhileUndoingARefusedOneIsUndoneToo() async throws {
+        let (participant, _) = try await makeParticipant()
+        defer { participant.cleanUp() }
+        let id = try await share(with: participant)
+        let requestID = try XCTUnwrap(request(in: participant, id)).id
+        participant.tick()
+        try participant.library.mutate(id) {
+            try $0.updateRequest(requestID) { $0.kind = .http(HTTPRequestSpec(url: "https://late")) }
+        }
+        let file = try XCTUnwrap(participant.library.project(id)).url.appendingPathComponent("requests/users/list-users.json")
+        try String(contentsOf: file, encoding: .utf8).replacingOccurrences(of: "\"List users\"", with: "\"Outside\"")
+            .write(to: file, atomically: true, encoding: .utf8)
+        cloud.setPermission(.readOnly, for: Self.participantAccount, in: .project(id))
+
+        await participant.sync.syncNow()
+        await participant.sync.syncNow()
+
+        XCTAssertEqual(request(in: participant, id)?.name, "List users")
+        XCTAssertEqual(request(in: participant, id)?.kind.httpSpec?.url, "{{baseUrl}}/users")
+        guard case .upToDate = participant.sync.status else {
+            return XCTFail("\(participant.sync.status)")
+        }
+    }
+
     // MARK: - Losing access
 
     func testLosingAccessMovesTheCopyToTheTrash() async throws {

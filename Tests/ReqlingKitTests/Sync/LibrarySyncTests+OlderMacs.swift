@@ -51,6 +51,34 @@ extension LibrarySyncTests {
         XCTAssertEqual(cloud.record(legacy.personalSecrets)?.secrets?.values.sorted(), ["new-s3cret"])
     }
 
+    /// The environment lands, and then the save is refused a new request.
+    func testASecretFromAnOlderMacStillComesOverAfterASaveFailedPartWay() async throws {
+        let legacy = try seedLegacyProject()
+        await macB.sync.syncNow()
+        await macB.sync.syncNow()
+        var environment = try XCTUnwrap(cloud.record(legacy.environment))
+        environment.secrets = [legacy.token.description: "new-s3cret"]
+        environment.schemaVersion = 1
+        _ = cloud.save(environment)
+        var document = try XCTUnwrap(macB.library.document(legacy.id))
+        let request = RequestItem(name: "Ping", kind: .http(HTTPRequestSpec(url: "https://ping")))
+        document.items.append(.request(request))
+        let added = try ProjectRecordCoder.records(for: document).values.filter { $0.id.name == request.id.description }
+        XCTAssertEqual(added.count, 1)
+        added.forEach { _ = cloud.save($0) }
+        let requests = try XCTUnwrap(macB.library.project(legacy.id)).url.appendingPathComponent("requests").path
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: requests)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: requests) }
+
+        await macB.sync.syncNow()
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: requests)
+        await macB.sync.syncNow(retryingFailures: true)
+        await macB.sync.syncNow()
+
+        XCTAssertEqual(try macB.storage.secrets.secrets(for: .project(legacy.id))[legacy.secretKey], "new-s3cret")
+        XCTAssertEqual(cloud.record(legacy.personalSecrets)?.secrets?.values.sorted(), ["new-s3cret"])
+    }
+
     /// The values a Mac lacks stay where they are until one that has them brings them over.
     func testASecretThisMacCantStoreStaysInTheProjectsZone() async throws {
         let legacy = try seedLegacyProject()

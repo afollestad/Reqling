@@ -98,8 +98,10 @@ extension ProjectWriter {
         }
     }
 
-    /// Pre-order, so every folder is in its final place before its children are moved into it.
-    func placeNodes(_ nodes: [RequestNode], layout: ProjectSaveLayout, live: inout LivePaths) throws {
+    /// Pre-order, so every folder is in its final place before its children are moved into it. A new one gets its
+    /// file, one of `files`, at once: a save that then failed would leave a folder that states no ID, which sync takes for
+    /// another.
+    func placeNodes(_ nodes: [RequestNode], layout: ProjectSaveLayout, files: [String: Data], live: inout LivePaths) throws {
         for node in nodes {
             guard let desired = layout.nodePaths[node.id] else {
                 continue
@@ -111,10 +113,21 @@ extension ProjectWriter {
                 }
             } else if node.isFolder {
                 try createDirectory(desired)
+                let file = ProjectLayout.join(desired, ProjectLayout.folderFile)
+                if let data = files[file], !exists(file) {
+                    do {
+                        try data.write(to: url(file), options: .atomic)
+                    } catch {
+                        // Only if it's empty.
+                        rmdir(url(desired).path)
+                        throw error
+                    }
+                    live.writtenFolders.insert(file)
+                }
                 live.place(node.id, at: desired, in: folderID)
             }
             if case .folder(let folder) = node {
-                try placeNodes(folder.children, layout: layout, live: &live)
+                try placeNodes(folder.children, layout: layout, files: files, live: &live)
             }
         }
     }

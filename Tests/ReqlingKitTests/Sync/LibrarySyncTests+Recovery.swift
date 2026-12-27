@@ -258,6 +258,140 @@ extension LibrarySyncTests {
         XCTAssertEqual(request(in: macA, id)?.name, "List users")
     }
 
+    func testAnOutsideEditFoundWhileSavingAnotherMacsChangeIsKept() async throws {
+        let (participant, _) = try await makeParticipant()
+        defer { participant.cleanUp() }
+        for mac in [macB!, participant] {
+            let id = try await share(with: participant)
+            let ping = RequestItem(name: "Ping", kind: .http(HTTPRequestSpec(url: "https://ping")))
+            try macA.library.mutate(id) { $0.items.append(.request(ping)) }
+            await macA.sync.syncNow()
+            await mac.sync.syncNow()
+            let requests = try XCTUnwrap(mac.library.project(id)).url.appendingPathComponent("requests")
+            try edit(requests.appendingPathComponent("users/list-users.json"), replacing: "\"List users\"", with: "\"Outside\"")
+            try edit(requests.appendingPathComponent("ping.json"), replacing: "https://ping", with: "https://outside")
+            let shared = try XCTUnwrap(request(in: macA, id))
+            try macA.library.mutate(id) { try $0.updateRequest(shared.id) { $0.kind = .http(HTTPRequestSpec(url: "https://new")) } }
+            await macA.sync.syncNow()
+
+            await mac.sync.syncNow()
+            await macA.sync.syncNow()
+
+            for mac in [macA!, mac] {
+                let saved = try XCTUnwrap(mac.library.document(id)).allRequests.map(\.0)
+                XCTAssertEqual(saved.map(\.name), ["Outside", "Ping"])
+                XCTAssertEqual(saved.map(\.kind.httpSpec?.url), ["https://new", "https://outside"])
+            }
+        }
+    }
+
+    /// The folder of a request the other Mac changed can't be written; it also changed the one edited here, or didn't.
+    func testAnOutsideEditFoundWhenASaveIsRefusedIsKept() async throws {
+        for isChangedToo in [false, true] {
+            let id = try await shareProject()
+            let ping = RequestItem(name: "Ping", kind: .http(HTTPRequestSpec(url: "https://ping")))
+            try macA.library.mutate(id) { $0.items.append(.request(ping)) }
+            await macA.sync.syncNow()
+            await macB.sync.syncNow()
+            let requests = try XCTUnwrap(macB.library.project(id)).url.appendingPathComponent("requests")
+            let users = requests.appendingPathComponent("users").path
+            try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: users)
+            defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: users) }
+            try edit(requests.appendingPathComponent("ping.json"), replacing: "https://ping", with: "https://outside")
+            let shared = try XCTUnwrap(request(in: macA, id))
+            try macA.library.mutate(id) { document in
+                try document.updateRequest(shared.id) { $0.name = "From A" }
+                if isChangedToo {
+                    try document.updateRequest(ping.id) { $0.name = "Ping from A" }
+                }
+            }
+            await macA.sync.syncNow()
+
+            await macB.sync.syncNow()
+            XCTAssertTrue(macB.sync.issues.contains { $0.contains("couldn't be saved here") }, macB.sync.issues.description)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: users)
+            await macB.sync.syncNow(retryingFailures: true)
+
+            let saved = try XCTUnwrap(macB.library.document(id)).allRequests.map(\.0)
+            XCTAssertEqual(saved.map(\.name), ["From A", isChangedToo ? "Ping from A" : "Ping"])
+            XCTAssertEqual(saved.last?.kind.httpSpec?.url, "https://outside")
+        }
+    }
+
+    private func edit(_ file: URL, replacing text: String, with outside: String) throws {
+        try String(contentsOf: file, encoding: .utf8).replacingOccurrences(of: text, with: outside)
+            .write(to: file, atomically: true, encoding: .utf8)
+    }
+
+    /// The refused save reads the project again, without the folder, before the watcher has said anything of it.
+    func testADeletionIsntTakenToHaveLandedWhenItsFolderCouldntBeRead() async throws {
+        let id = try await shareProject()
+        let pong = RequestItem(name: "Pong", kind: .http(HTTPRequestSpec(url: "https://pong")))
+        let folder = try folderID(in: macA, id)
+        try macA.library.mutate(id) { try $0.insert(.request(pong), into: folder) }
+        await macA.sync.syncNow()
+        await macB.sync.syncNow()
+        let file = try XCTUnwrap(macB.library.project(id)).url.appendingPathComponent("requests/users/_folder.json")
+        let text = try String(contentsOf: file, encoding: .utf8)
+        macA.tick()
+        try macA.library.mutate(id) { _ = try $0.removeNode(pong.id) }
+        await macA.sync.syncNow()
+        try "<<<<<<< HEAD\n\(text)".write(to: file, atomically: true, encoding: .utf8)
+
+        await macB.sync.syncNow()
+        try text.write(to: file, atomically: true, encoding: .utf8)
+        macB.library.reload(id)
+        await macB.sync.syncNow(retryingFailures: true)
+        await macB.sync.syncNow()
+        await macA.sync.syncNow()
+
+        for mac in [macA!, macB!] {
+            XCTAssertEqual(mac.library.document(id)?.allRequests.map(\.0.name), ["List users"])
+        }
+    }
+
+    /// Without its digest key, the participant's copy has no bases, so nothing queues the outside edit.
+    func testAnOutsideEditFoundWhileASharedProjectStartsOverIsKept() async throws {
+        let (participant, _) = try await makeParticipant()
+        defer { participant.cleanUp() }
+        let id = try await share(with: participant)
+        participant.sync.stop()
+        try participant.storage.secrets.setSecrets([:], for: .sync)
+        let shared = try XCTUnwrap(request(in: macA, id))
+        try macA.library.mutate(id) { try $0.updateRequest(shared.id) { $0.kind = .http(HTTPRequestSpec(url: "https://new")) } }
+        await macA.sync.syncNow()
+        let file = try XCTUnwrap(participant.library.project(id)).url.appendingPathComponent("requests/users/list-users.json")
+        let header = #"{"id": "6F9619FF-8B86-4D01-B42D-00CF4FC964FF", "key": "X-Outside", "value": "1"}"#
+        try String(contentsOf: file, encoding: .utf8).replacingOccurrences(of: "\"headers\" : [", with: "\"headers\" : [\(header)")
+            .write(to: file, atomically: true, encoding: .utf8)
+
+        await participant.sync.start()
+        await participant.sync.syncNow()
+
+        let merged = try XCTUnwrap(request(in: participant, id)?.kind.httpSpec)
+        XCTAssertEqual(merged.url, "https://new")
+        XCTAssertEqual(merged.headers.map(\.key), ["X-Outside"])
+    }
+
+    func testAnOutsideDeletionFoundWhileSavingAnotherMacsEditGivesWayToIt() async throws {
+        let id = try await shareProject()
+        let file = try XCTUnwrap(macB.library.project(id)).url.appendingPathComponent("requests/users/list-users.json")
+        try FileManager.default.removeItem(at: file)
+        let shared = try XCTUnwrap(request(in: macA, id))
+        macA.tick(5)
+        try macA.library.mutate(id) { try $0.updateRequest(shared.id) { $0.name = "Edited" } }
+        await macA.sync.syncNow()
+
+        await macB.transport.fetchChanges()
+        await macB.transport.sendChanges()
+        await macB.sync.syncNow()
+        await macA.sync.syncNow()
+
+        for mac in [macA!, macB!] {
+            XCTAssertEqual(request(in: mac, id)?.name, "Edited")
+        }
+    }
+
     /// A project this Mac deleted and then put back from the Trash syncs again, rather than reading as deleted elsewhere.
     func testAProjectPutBackFromTheTrashSyncsAgain() async throws {
         let id = try await shareProject()

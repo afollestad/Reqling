@@ -47,14 +47,17 @@ struct ProjectWriter {
             try trashRemovedItems(layout: layout, previous: previous, live: &live)
             try createDirectory(ProjectLayout.requestsDirectory)
             try createDirectory(ProjectLayout.environmentsDirectory)
-            try placeNodes(document.items, layout: layout, live: &live)
+            let folderFiles = files.filter { $0.source == nil && Self.name(of: $0.path) == ProjectLayout.folderFile }
+            let newFolders = Dictionary(folderFiles.map { ($0.path, $0.data) }) { first, _ in first }
+            try placeNodes(document.items, layout: layout, files: newFolders, live: &live)
             try placeEnvironments(document: document, layout: layout, live: &live)
             try trashEmptiedScripts(scripts.removals, live: &live)
         } catch {
             restoreFromScratch(lifted, live: &live)
             throw error
         }
-        var next = try write(files, layout: layout, previous: previous, untracked: untracked)
+        var next = try write(files, layout: layout, previous: previous, skipping: live.writtenFolders)
+        next.untrackedPaths = untracked
         next.orders[ProjectLayout.requestsDirectory] = rootOrder
         for (folderID, order) in layout.childOrder {
             if let path = layout.nodePaths[folderID] {
@@ -200,14 +203,19 @@ struct ProjectWriter {
         _ files: [PlannedFile],
         layout: ProjectSaveLayout,
         previous: ProjectDiskIndex,
-        untracked: Set<String>
+        skipping written: Set<String>
     ) throws -> ProjectDiskIndex {
-        var next = ProjectDiskIndex(nodePaths: layout.nodePaths, environmentPaths: layout.environmentPaths, untrackedPaths: untracked)
-        for file in files {
+        var next = ProjectDiskIndex(nodePaths: layout.nodePaths, environmentPaths: layout.environmentPaths)
+        // Orders first: an item renamed by now would read as moved to the end, were the save to fail before its folder's.
+        for file in files.filter(\.holdsOrder) + files.filter({ !$0.holdsOrder }) {
             next.contents[file.path] = file.data
             let tracked = file.source.flatMap { previous.diskContents[$0] }
             if file.isUnchanged(in: previous) {
                 next.diskContents[file.path] = tracked
+                continue
+            }
+            if written.contains(file.path) {
+                next.diskContents[file.path] = file.data
                 continue
             }
             // Checked up front already; this catches only a file that appeared while the save was moving items.
@@ -257,6 +265,10 @@ struct PlannedFile {
     let data: Data
     let source: String?
 
+    var holdsOrder: Bool {
+        [ProjectLayout.projectFile, ProjectLayout.folderFile].contains(ProjectWriter.name(of: path))
+    }
+
     /// Whether the file's content matches what was read, so writing it would change nothing that Reqling models.
     func isUnchanged(in previous: ProjectDiskIndex) -> Bool {
         source.map { previous.contents[$0] == data } ?? false
@@ -277,6 +289,8 @@ struct LivePaths {
     var environments: [EnvironmentID: String]
     /// The phases whose script file sits beside each request's JSON, which move and go to the Trash with it.
     var scripts: [RequestNodeID: Set<ScriptPhase>]
+    /// The files of the folders this save made, already written.
+    var writtenFolders: Set<String> = []
 
     init(nodes: [RequestNodeID: String], environments: [EnvironmentID: String], scripts: [RequestNodeID: Set<ScriptPhase>]) {
         self.environments = environments

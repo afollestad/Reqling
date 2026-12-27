@@ -168,6 +168,32 @@ enum ProjectRecordCoder {
         return listed + ids.filter { !seen.contains($0) }.sorted { $0.description < $1.description }
     }
 
+    /// The keys under which a payload of `type` lists the IDs of what it holds, in order.
+    private static func orderKeys(of type: SyncRecordType) -> [String] {
+        switch type {
+        case .project: ["itemOrder", "environmentOrder"]
+        case .folder: ["order"]
+        default: []
+        }
+    }
+
+    /// `record`'s payload, listing only those of what it holds that `isIncluded` takes, by ID.
+    static func payload(of record: SyncRecord, listing isIncluded: (String) -> Bool) -> OrderedJSON {
+        let keys = orderKeys(of: record.type)
+        guard !keys.isEmpty, case .object(let members) = record.payload else {
+            return record.payload
+        }
+        return .object(members.map { member in
+            guard keys.contains(member.key), case .array(let items) = member.value else {
+                return member
+            }
+            let listed = items.filter { item in
+                if case .string(let id) = item { isIncluded(id) } else { true }
+            }
+            return OrderedJSONMember(key: member.key, value: .array(listed))
+        })
+    }
+
     // MARK: - JSON
 
     static func json(_ value: some Encodable) throws -> OrderedJSON {

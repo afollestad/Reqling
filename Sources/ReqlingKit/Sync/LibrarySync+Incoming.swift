@@ -125,6 +125,26 @@ extension LibrarySync {
     }
 
     private func applyProject(_ id: ProjectID, _ fetched: SyncFetchedZone) {
+        do {
+            try mergeProject(id, fetched)
+        } catch ProjectStorageError.changedOnDisk {
+            // An outside edit the library read again, telling no observer: once queued, it merges with what was fetched.
+            // A shared project without bases has nothing to queue, and would only refetch.
+            if role == .own || store?.hasBases(in: .project(id)) == true {
+                reconcileProject(id)
+            }
+            do {
+                try mergeProject(id, fetched)
+            } catch {
+                writeFailed(id, error)
+            }
+        } catch {
+            writeFailed(id, error)
+        }
+    }
+
+    /// Throws when the Keychain or the disk refused the merged project, or a file changed since the library read it.
+    private func mergeProject(_ id: ProjectID, _ fetched: SyncFetchedZone) throws {
         let local = library.project(id)
         guard canApply(to: id, local: local) else {
             return
@@ -153,7 +173,8 @@ extension LibrarySync {
         let own = changed.filter { $0.type != .currentValues }.map(withoutPersonalData)
         let outcome = merge(own, deleted: fetched.deleted, into: &working, hasLocal: local != nil)
         let fenced = isFenced(id) || changed.contains { $0.type == .project && $0.schemaVersion >= Self.personalSchemaVersion }
-        guard write(working, to: id, replacing: local?.document), mergeLegacy(legacy, of: id, fenced: fenced) else {
+        let merged = MergedProject(records: working, changed: changed, deleted: fetched.deleted, outcome: outcome)
+        guard try write(merged, to: id, replacing: local?.document), mergeLegacy(legacy, of: id, fenced: fenced) else {
             return
         }
         encoded[zone] = nil
@@ -178,43 +199,6 @@ extension LibrarySync {
             return [:]
         }
         return localRecords(in: .project(id))
-    }
-
-    /// `changed` as it's taken as agreed now. What waits to fill in (`fillLegacyAwaitingFetchEnd`) is taken only once
-    /// written there: an environment's own fields now, its secret values then, and current values whole then.
-    private func settling(_ changed: [SyncRecord]) -> [SyncRecord] {
-        let waiting = Set(legacyAwaitingFetchEnd.map(\.original.id))
-        return changed.compactMap { record in
-            guard waiting.contains(record.id) else {
-                return record
-            }
-            guard record.type == .environment else {
-                return nil
-            }
-            var fieldsOnly = record
-            fieldsOnly.secrets = nil
-            return fieldsOnly
-        }
-    }
-
-    /// Records what was written as agreed with the server. A merge with nothing left to send holds this Mac's edit, if
-    /// any, so its pending entry goes; so does one for a record deleted on both sides.
-    func settle(_ changed: [SyncRecord], deleted: [SyncRecordID], outcome: MergeOutcome) {
-        guard let store else {
-            return
-        }
-        for record in changed {
-            store.setBase(from: record)
-            if !outcome.resend.contains(.save(record.id)) {
-                store.clearPending(record.id)
-            }
-        }
-        for recordID in deleted {
-            store.removeBase(recordID)
-            if !outcome.kept.contains(recordID) {
-                store.clearPending(recordID)
-            }
-        }
     }
 
     /// `changed` without what this Mac already agrees with, such as its own saves coming back, whose only news, the
@@ -281,14 +265,14 @@ extension LibrarySync {
         return store.pending(held.id).map { !$0.isDeletion } == true && differs(held, from: base)
     }
 
-    /// Writes the merged project. Its records carry no values of this person's, so it stores none. `false` when nothing
-    /// could be written.
-    private func write(_ working: [SyncRecordID: SyncRecord], to id: ProjectID, replacing previous: ProjectDocument?) -> Bool {
+    /// Writes the merged project. Its records carry no values of this person's, so it stores none. `false` when its records
+    /// make no project yet; throws as `mergeProject` does.
+    private func write(_ merged: MergedProject, to id: ProjectID, replacing previous: ProjectDocument?) throws -> Bool {
         guard store != nil else {
             return false
         }
         do {
-            let decoded = try ProjectRecordCoder.document(id, from: Array(working.values), local: previous)
+            let decoded = try ProjectRecordCoder.document(id, from: Array(merged.records.values), local: previous)
             // Before another Mac's change lands, every file chosen here is settled where it was chosen, and every file
             // this Mac reads a client identity from is marked, so one the change moves elsewhere can't be read there.
             lifecycle.prepareForOutsideChange(to: id, from: previous)
@@ -316,11 +300,17 @@ extension LibrarySync {
             deferProject(id, untilUpdate: false)
             return false
         } catch {
-            // The Keychain or the disk refused: nothing changed here, so fetch it all again later.
-            refetchAfterFailure()
-            report("Changes to \(name(of: .project(id))) from another Mac couldn't be saved here: \(error.localizedDescription)")
-            return false
+            // The library may have read the project again, with any outside edit.
+            encoded[.project(id)] = nil
+            settleWritten(merged, in: id)
+            throw error
         }
+    }
+
+    /// Nothing refused is lost: it's all fetched again later.
+    private func writeFailed(_ id: ProjectID, _ error: any Error) {
+        refetchAfterFailure()
+        report("Changes to \(name(of: .project(id))) from another Mac couldn't be saved here: \(error.localizedDescription)")
     }
 
     /// Whether `record` is a kind this zone may hold, under a name Reqling writes for it; anything else is ignored.
@@ -337,26 +327,6 @@ extension LibrarySync {
         case .projectTombstone: return LibraryRecordCoder.tombstonedProject(record.id) != nil
         case .personalSecrets: return LibraryRecordCoder.secretsEnvironment(record.id) != nil
         }
-    }
-
-    /// Holds `id` back: `untilUpdate` for records from a newer version, which an update fetches again; otherwise, as for
-    /// a record that wouldn't decode, until the next launch (`SyncBaseStore.State.deferredAt`).
-    func deferProject(_ id: ProjectID, untilUpdate: Bool) {
-        store?.update { state in
-            Self.noteDeferral(untilUpdate: untilUpdate, in: &state)
-            state.deferred.insert(id)
-        }
-    }
-
-    /// `deferredAt` names the versions only while every deferral waits for an update; any other is judged each launch.
-    static func noteDeferral(untilUpdate: Bool, in state: inout SyncBaseStore.State) {
-        let wasDeferring = !state.deferred.isEmpty || state.libraryDeferred
-        let allWaitForUpdate = untilUpdate && (!wasDeferring || state.deferredAt != nil)
-        state.deferredAt = allWaitForUpdate ? SyncBaseStore.versions : nil
-    }
-
-    func isTooNew(_ record: SyncRecord) -> Bool {
-        record.formatVersion > ProjectDocument.currentFormatVersion || record.schemaVersion > ProjectRecordCoder.schemaVersion
     }
 
     /// `held` and `remote` merged field by field over `base`; a field both changed takes the later edit, both edits'
