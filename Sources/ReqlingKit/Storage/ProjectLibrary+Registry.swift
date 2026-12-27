@@ -12,6 +12,18 @@ extension ProjectLibrary {
             // The registry only lists folders; every project's data is already safe in its own folder.
         }
     }
+
+    static func isSameFolder(_ first: URL, _ second: URL) -> Bool {
+        first.standardizedFileURL.resolvingSymlinksInPath().path == second.standardizedFileURL.resolvingSymlinksInPath().path
+    }
+
+    /// Leaves a folder that now states another project's ID: it's no longer `project`'s, and may be listed as its own.
+    func trashFolder(of project: LibraryProject) throws {
+        guard FileManager.default.fileExists(atPath: project.url.path), (statedID(in: project.url) ?? project.id) == project.id else {
+            return
+        }
+        try configuration.trasher.trash(project.url)
+    }
 }
 
 struct Registry: Codable {

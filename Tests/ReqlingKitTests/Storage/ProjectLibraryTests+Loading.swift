@@ -270,6 +270,62 @@ extension ProjectLibraryTests {
         XCTAssertEqual(relaunched.document(id)?.environment(staging.id)?.variables.first?.value, "s3cr3t")
     }
 
+    /// A project's trust, values, and secrets are kept by its ID, so a folder that takes another's would get them all.
+    func testAFolderStatingAnotherListedProjectsIDNeverTakesItsPlace() throws {
+        let first = try fixture.library.createProject(named: "First")
+        let real = try fixture.library.createProject(named: "Real")
+        let last = try fixture.library.createProject(named: "Last")
+        for impostor in [first, last] {
+            let text = try fixture.contents("project.json", in: impostor)
+            try fixture.write(text.replacingOccurrences(of: impostor.description, with: real.description), to: "project.json", in: impostor)
+        }
+
+        for relaunched in [fixture.relaunched(), fixture.relaunched()] {
+            XCTAssertEqual(relaunched.projects.map(\.id), [first, real, last])
+            XCTAssertEqual(relaunched.projects.map { $0.document?.name }, [nil, "Real", nil])
+            XCTAssertEqual(relaunched.project(real)?.url.lastPathComponent, "Real.reqling")
+        }
+    }
+
+    func testAFolderWhoseIDChangedIsNotListedTwice() throws {
+        let id = try fixture.library.createProject(named: "Changed")
+        let text = try fixture.contents("project.json", in: id)
+        try fixture.write(text.replacingOccurrences(of: id.description, with: ProjectID().description), to: "project.json", in: id)
+        let relaunched = fixture.relaunched()
+        let folder = fixture.projectURL(id)
+
+        XCTAssertThrowsError(try relaunched.addProjectFolder(folder))
+        relaunched.removeProject(id)
+        XCTAssertNotEqual(try relaunched.addProjectFolder(folder), id)
+        XCTAssertEqual(relaunched.projects.count, 1)
+    }
+
+    func testDeletingAProjectLeavesAFolderThatIsNowAnothers() throws {
+        let stale = try fixture.library.createProject(named: "Same")
+        let url = fixture.projectURL(stale)
+        for deletes in [ProjectLibrary.deleteProject, ProjectLibrary.deleteSyncedProject] {
+            let other = try fixture.library.createProject(named: "Other")
+            try? FileManager.default.removeItem(at: url)
+            try FileManager.default.copyItem(at: fixture.projectURL(other), to: url)
+            let relaunched = fixture.relaunched()
+
+            try deletes(relaunched)(stale)
+
+            XCTAssertNil(relaunched.project(stale))
+            XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
+        }
+        XCTAssertEqual(fixture.trashedNames(), [])
+    }
+
+    func testANewProjectDoesNotTakeAMissingOnesFolder() throws {
+        let missing = try fixture.library.createProject(named: "API")
+        try FileManager.default.moveItem(at: fixture.projectURL(missing), to: fixture.directory.file("Away"))
+
+        let new = try fixture.library.createProject(named: "api")
+
+        XCTAssertEqual(fixture.projectURL(new).lastPathComponent, "api 2.reqling")
+    }
+
     func testAnUnreadableRegistryIsBackedUpBeforeBeingReplaced() throws {
         try fixture.library.createProject(named: "Listed")
         try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: fixture.registryURL.path)

@@ -97,7 +97,7 @@ public final class ProjectLibrary {
     public func createProject(named name: String, in directory: URL? = nil) throws -> ProjectID {
         let parent = directory ?? configuration.defaultProjectsDirectory
         try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
-        let folder = Self.availableFolderURL(for: name, in: parent)
+        let folder = availableFolderURL(for: name, in: parent)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
         let document = ProjectDocument(name: name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Untitled" : name)
         let index = try ProjectWriter(root: folder, trasher: configuration.trasher).save(document, previous: ProjectDiskIndex())
@@ -113,7 +113,8 @@ public final class ProjectLibrary {
     @discardableResult
     public func addProjectFolder(_ url: URL) throws -> ProjectID {
         let result = try ProjectReader(root: url).read()
-        guard project(result.document.id) == nil else {
+        // A folder whose ID changed is still listed under its old one.
+        guard !projects.contains(where: { $0.id == result.document.id || Self.isSameFolder($0.url, url) }) else {
             throw ProjectStorageError.alreadyInLibrary
         }
         register(result, at: url)
@@ -149,9 +150,7 @@ public final class ProjectLibrary {
             throw ProjectStorageError.projectNotFound
         }
         monitors.removeValue(forKey: id)?.stop()
-        if FileManager.default.fileExists(atPath: project.url.path) {
-            try configuration.trasher.trash(project.url)
-        }
+        try trashFolder(of: project)
         try? configuration.secretStore.setSecrets([:], for: id)
         currentValues.forget(id)
         unregister(id)
@@ -165,9 +164,7 @@ public final class ProjectLibrary {
             throw ProjectStorageError.projectNotFound
         }
         // Trashed before it stops being watched or listed, so a failure leaves the project exactly as it was.
-        if FileManager.default.fileExists(atPath: project.url.path) {
-            try configuration.trasher.trash(project.url)
-        }
+        try trashFolder(of: project)
         unregister(id)
     }
 
@@ -276,7 +273,7 @@ public final class ProjectLibrary {
             return
         }
         try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
-        let folder = Self.availableFolderURL(for: document.name, in: parent)
+        let folder = availableFolderURL(for: document.name, in: parent)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
         let index: ProjectDiskIndex
         do {
@@ -372,12 +369,17 @@ public final class ProjectLibrary {
             return
         }
         let url = projects[position].url
+        let wasUnavailable = projects[position].document == nil
+        if wasUnavailable {
+            // The folder, or the disk it's on, may not be the one being watched. Before the read, so no change made during
+            // it goes unseen.
+            startMonitoring(id, at: url)
+        }
         do {
             let result = try ProjectReader(root: url).read(previous: indexes[id])
             guard result.document.id == id else {
                 // Secrets and workspace state are keyed by the ID; silently adopting a new one would orphan them.
-                indexes[id] = nil
-                projects[position].status = .unavailable("The project's ID changed on disk. Remove it from Reqling and add the folder again.")
+                setUnavailable(position, "The project's ID changed on disk. Remove it from Reqling and add the folder again.")
                 return
             }
             var reloaded = makeLoadedProject(result, url: url)
@@ -392,8 +394,14 @@ public final class ProjectLibrary {
                 }
             }
         } catch {
-            indexes[id] = nil
-            projects[position].status = .unavailable(error.localizedDescription)
+            setUnavailable(position, error.localizedDescription)
+        }
+    }
+
+    private func setUnavailable(_ position: Int, _ reason: String) {
+        indexes[projects[position].id] = nil
+        if projects[position].status != .unavailable(reason) {
+            projects[position].status = .unavailable(reason)
         }
     }
 
@@ -402,28 +410,11 @@ public final class ProjectLibrary {
     private func loadRegistry() {
         let (registry, wasSetAside) = UndecodableFileBackup.decode(Registry.self, at: configuration.registryURL)
         registryWasSetAside = wasSetAside
-        var adoptedNewIDs = false
-        for entry in registry?.projects ?? [] where !projects.contains(where: { $0.id == entry.id }) {
+        for entry in registry?.projects ?? [] where project(entry.id) == nil {
             let url = URL(fileURLWithPath: entry.path, isDirectory: true)
-            do {
-                let result = try ProjectReader(root: url).read()
-                let id = result.document.id
-                guard !projects.contains(where: { $0.id == id }) else {
-                    continue
-                }
-                adoptedNewIDs = adoptedNewIDs || id != entry.id
-                var project = makeLoadedProject(result, url: url)
-                // A folder whose ID changed isn't the project that was shared.
-                project.sharing = id == entry.id ? entry.sharing : nil
-                projects.append(project)
-                indexes[id] = result.index
-                startMonitoring(id, at: url)
-            } catch {
-                projects.append(LibraryProject(id: entry.id, url: url, status: .unavailable(error.localizedDescription), sharing: entry.sharing))
-            }
-        }
-        if adoptedNewIDs {
-            saveRegistry()
+            projects.append(LibraryProject(id: entry.id, url: url, status: .unavailable("It hasn't loaded."), sharing: entry.sharing))
+            // As any later read, so a folder that now states another project's ID never takes that project's place.
+            reload(entry.id)
         }
     }
 

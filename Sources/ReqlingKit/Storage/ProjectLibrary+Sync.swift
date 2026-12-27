@@ -17,8 +17,9 @@ public enum LibraryChange: Hashable, Sendable {
 /// another Mac's changes live beside `mutate` in `ProjectLibrary.swift`, since only that file may write `projects`;
 /// these need only what it publishes.
 extension ProjectLibrary {
-    /// `<name>.reqling`, or `<name> 2.reqling` and so on when taken.
-    static func availableFolderURL(for name: String, in parent: URL) -> URL {
+    /// `<name>.reqling`, or `<name> 2.reqling` and so on when taken, if only by a listed project whose folder is missing,
+    /// which can come back.
+    func availableFolderURL(for name: String, in parent: URL) -> URL {
         let sanitized = name
             .replacingOccurrences(of: "/", with: "-")
             .replacingOccurrences(of: ":", with: "-")
@@ -26,7 +27,8 @@ extension ProjectLibrary {
         let base = sanitized.isEmpty || sanitized.hasPrefix(".") ? "Untitled" : sanitized
         var candidate = parent.appendingPathComponent("\(base).reqling", isDirectory: true)
         var suffix = 2
-        while FileManager.default.fileExists(atPath: candidate.path) {
+        let listed = Set(projects.map { $0.url.standardizedFileURL.path.lowercased() })
+        while FileManager.default.fileExists(atPath: candidate.path) || listed.contains(candidate.standardizedFileURL.path.lowercased()) {
             candidate = parent.appendingPathComponent("\(base) \(suffix).reqling", isDirectory: true)
             suffix += 1
         }
@@ -37,13 +39,14 @@ extension ProjectLibrary {
     func unlistedFolder(with id: ProjectID, in parent: URL) -> URL? {
         let listed = Set(projects.map { $0.url.standardizedFileURL.path })
         let children = (try? FileManager.default.contentsOfDirectory(at: parent, includingPropertiesForKeys: nil)) ?? []
-        return children.first { folder in
-            guard !listed.contains(folder.standardizedFileURL.path),
-                  case .data(let data) = ProjectReader(root: folder).readFile(ProjectLayout.projectFile),
-                  let file = try? ProjectJSON.decode(ProjectFile.self, from: data) else {
-                return false
-            }
-            return file.id == id
+        return children.first { !listed.contains($0.standardizedFileURL.path) && statedID(in: $0) == id }
+    }
+
+    /// `nil` when its `project.json` can't be read.
+    func statedID(in folder: URL) -> ProjectID? {
+        guard case .data(let data) = ProjectReader(root: folder).readFile(ProjectLayout.projectFile) else {
+            return nil
         }
+        return try? ProjectJSON.decode(ProjectFile.self, from: data).id
     }
 }
