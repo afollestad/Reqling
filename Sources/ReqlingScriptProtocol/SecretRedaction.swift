@@ -8,28 +8,43 @@ import ReqlingTemplating
 /// Matching ignores case, since URLs come back with their hosts lower-cased. Values shorter than
 /// `VariableLayers.minimumSecretLength` are left alone, as the scripts' leak guard leaves them.
 public struct SecretRedaction: Sendable {
-    /// Longest first, so a secret inside another is masked whole.
-    public let values: [String]
     /// The secrets as stored, as resolved, and as JSON holds both, for matching decoded URL components.
-    public let plainValues: [String]
-    /// Indexed after `values`; empty unless asked for.
-    private let base64Cores: [Base64Core]
-    /// Finds the ASCII ones among `values` in text lower-cased.
-    private let asciiScan: SecretScan
+    public private(set) var plainValues: Set<String> = []
+    private var secrets: Set<String> = []
+    private let coversBase64: Bool
+    /// Longest first, so a secret inside another is masked whole.
+    private var forms: [Form] = []
+    private var knownForms: Set<String> = []
+    /// Indexed after `forms`; empty unless asked for.
+    private var base64Cores: [Base64Core] = []
+    /// Finds the ASCII ones among `forms` in text lower-cased.
+    private var asciiScan = SecretScan([])
     /// Finds `base64Cores`, whose case counts.
-    private let coreScan: SecretScan
-    /// The values that aren't ASCII, which case folding can match in ways no ASCII scan sees: searched for in every text.
-    private let otherValues: [Int]
-    /// More UTF-16 units than any value takes in a text, where one can be spelled with more than it has here.
-    private let reach: Int
+    private var coreScan = SecretScan([])
+    /// The forms that aren't ASCII, which case folding can match in ways no ASCII scan sees: searched for in every text.
+    private var otherForms: [Int] = []
+    /// More UTF-16 units than any form takes in a text, where one can be spelled with more than it has here.
+    private var reach = 16
 
     /// Masks `secrets` as given, with their encodings and hosts. `coveringBase64` masks them inside base64 text too, as a
     /// server echoes a Basic `Authorization` header, whatever they were joined with.
     public init(secrets: some Sequence<String>, coveringBase64: Bool = false) {
-        let secrets = Set(secrets)
-        let plainValues = Set(secrets.flatMap(SecretText.forms))
-        var values = plainValues
-        for value in Set(secrets.flatMap(SecretText.plainForms)) where value.utf8.count <= Self.encodedLimit {
+        coversBase64 = coveringBase64
+        insert(secrets)
+    }
+
+    /// Masks `secrets` too, keeping what was worked out for the ones before: that takes up to milliseconds for each, and a
+    /// stream script can make one on every message.
+    public mutating func insert(_ secrets: some Sequence<String>) {
+        let added = Set(secrets).subtracting(self.secrets)
+        guard !added.isEmpty else {
+            return
+        }
+        self.secrets.formUnion(added)
+        let plain = Set(added.flatMap(SecretText.forms)).subtracting(plainValues)
+        plainValues.formUnion(plain)
+        var values = plain
+        for value in Set(added.flatMap(SecretText.plainForms)) where value.utf8.count <= Self.encodedLimit {
             values.formUnion(RequestURLText.escapings(of: value))
             values.insert(URLEncoding.queryComponent(value))
             values.insert(URLEncoding.formComponent(value))
@@ -38,15 +53,22 @@ public struct SecretRedaction: Sendable {
                 values.insert(host)
             }
         }
-        let sorted = values.filter { $0.count >= VariableLayers.minimumSecretLength }.sorted { $0.count > $1.count }
-        self.values = sorted
-        self.plainValues = plainValues.sorted { $0.count > $1.count }
-        base64Cores = coveringBase64 ? self.plainValues.filter { $0.utf8.count <= Self.encodedLimit }.flatMap(Base64Core.all(of:)) : []
-        coreScan = SecretScan(base64Cores.map { Array($0.text.utf8) })
-        let isASCII = sorted.map { $0.utf8.allSatisfy { $0 < 0x80 } }
-        asciiScan = SecretScan(zip(sorted, isASCII).map { $1 ? $0.utf8.map(Self.lowered) : [] })
-        otherValues = isASCII.indices.filter { !isASCII[$0] }
-        reach = 4 * ((sorted + base64Cores.map(\.text)).map(\.utf16.count).max() ?? 0) + 16
+        let new = values.subtracting(knownForms).map(Form.init).filter { $0.length >= VariableLayers.minimumSecretLength }
+        knownForms.formUnion(new.map(\.text))
+        forms = (forms + new).sorted { $0.length > $1.length }
+        asciiScan = SecretScan(forms.map(\.lowered))
+        otherForms = forms.indices.filter { forms[$0].lowered.isEmpty }
+        let cores = coversBase64 ? plain.filter { $0.utf8.count <= Self.encodedLimit }.flatMap(Base64Core.all(of:)) : []
+        if !cores.isEmpty {
+            base64Cores = (base64Cores + cores).sorted { $0.secretLength > $1.secretLength }
+            coreScan = SecretScan(base64Cores.map { Array($0.text.utf8) })
+        }
+        reach = max(reach, 4 * ((new.map(\.text) + cores.map(\.text)).map(\.utf16.count).max() ?? 0) + 16)
+    }
+
+    /// Every text masked for the secrets, but for base64.
+    public var values: [String] {
+        forms.map(\.text)
     }
 
     /// The longest secret, in bytes, looked for in URL encodings and base64 too. Writing all of those out takes seconds for
@@ -133,8 +155,8 @@ public struct SecretRedaction: Sendable {
 
     /// Those of `texts` that `text` holds, which must be ASCII.
     public func found(inASCII text: String) -> [String] {
-        let others = Set(otherValues)
-        return candidates(in: text).filter { !others.contains($0) }.map { $0 < values.count ? values[$0] : base64Cores[$0 - values.count].text }
+        let others = Set(otherForms)
+        return candidates(in: text).filter { !others.contains($0) }.map(text(at:))
     }
 
     /// Those of `texts` that `text` may end with the start of, having been cut there, and how many UTF-16 units of it the
@@ -143,18 +165,23 @@ public struct SecretRedaction: Sendable {
         let end = String(decoding: Array(text.utf16.suffix(reach)), as: UTF16.self)
         let folded = Array(Self.folded(end).utf8)
         var starts = asciiScan.starts(atEndOf: folded)
-        for (index, count) in SecretScan(otherValues.map { Array(Self.folded(values[$0]).utf8) }).starts(atEndOf: folded) {
-            starts[otherValues[index]] = count
+        for (index, count) in SecretScan(otherForms.map { Array(Self.folded(forms[$0].text).utf8) }).starts(atEndOf: folded) {
+            starts[otherForms[index]] = count
         }
         var lengths = starts.mapValues { count in
             // swiftlint:disable:next optional_data_string_conversion
             String(decoding: folded.suffix(count), as: UTF8.self).utf16.count
         }
         for (index, count) in coreScan.starts(atEndOf: Array(end.utf8)) {
-            lengths[values.count + index] = count
+            lengths[forms.count + index] = count
         }
         lengths = lengths.filter { $0.value >= 3 }
-        return (lengths.keys.map { $0 < values.count ? values[$0] : base64Cores[$0 - values.count].text }, lengths.values.max() ?? 0)
+        return (lengths.keys.map(text(at:)), lengths.values.max() ?? 0)
+    }
+
+    /// The text at `index` into `forms`, then `base64Cores`.
+    private func text(at index: Int) -> String {
+        index < forms.count ? forms[index].text : base64Cores[index - forms.count].text
     }
 
     /// `text` as `searches` compares it: whatever its case, and however its accented letters are spelled.
@@ -163,33 +190,33 @@ public struct SecretRedaction: Sendable {
     }
 
     public func apply(_ text: String) -> String {
-        guard !values.isEmpty else {
+        guard !forms.isEmpty else {
             return text
         }
         return candidates(in: text).reduce(text) { text, index in
-            guard index >= values.count else {
-                return SecretText.replacing(values[index], in: text, with: TemplateExpansion.mask)
+            guard index >= forms.count else {
+                return SecretText.replacing(forms[index].text, in: text, with: TemplateExpansion.mask)
             }
-            return base64Cores[index - values.count].mask(in: text)
+            return base64Cores[index - forms.count].mask(in: text)
         }
     }
 
-    /// The indices into `values`, then `base64Cores`, of those that may occur in `text`, in order: every value that isn't
+    /// The indices into `forms`, then `base64Cores`, of those that may occur in `text`, in order: every value that isn't
     /// ASCII, and the ASCII ones and the cores that are in it. In text that isn't ASCII, case folding can match an ASCII
     /// value too (the Kelvin sign is a `k`), so only searching for each settles it. Masking inserts no ASCII, so it never
     /// makes an ASCII value appear that `text` lacked.
     private func candidates(in text: String) -> [Int] {
-        var found = Set(values.indices)
+        var found = Set(forms.indices)
         if text.utf8.allSatisfy({ $0 < 0x80 }) {
-            found = asciiScan.found(in: text.utf8.map(Self.lowered)).union(otherValues)
+            found = asciiScan.found(in: text.utf8.map(Self.lowered)).union(otherForms)
         }
-        found.formUnion(coreScan.found(in: Array(text.utf8)).map { values.count + $0 })
+        found.formUnion(coreScan.found(in: Array(text.utf8)).map { forms.count + $0 })
         // Most values are escaped ones, and nothing outside ASCII matches the `\` or `%` they were escaped with.
         let missing = [UInt8(ascii: "\\"), UInt8(ascii: "%")].filter { !text.utf8.contains($0) }
-        return found.filter { $0 >= values.count || !values[$0].utf8.contains(where: missing.contains) }.sorted()
+        return found.filter { $0 >= forms.count || !forms[$0].text.utf8.contains(where: missing.contains) }.sorted()
     }
 
-    private static func lowered(_ byte: UInt8) -> UInt8 {
+    fileprivate static func lowered(_ byte: UInt8) -> UInt8 {
         (65...90).contains(byte) ? byte + 32 : byte
     }
 
@@ -211,10 +238,26 @@ public struct SecretRedaction: Sendable {
     }
 }
 
+/// One way a text can hold a secret.
+private struct Form: Sendable {
+    let text: String
+    /// Kept, since counting characters takes a while, as finding what to scan for does.
+    let length: Int
+    /// Its bytes lower-cased; empty when it isn't ASCII.
+    let lowered: [UInt8]
+
+    init(_ text: String) {
+        self.text = text
+        length = text.count
+        lowered = text.utf8.allSatisfy { $0 < 0x80 } ? text.utf8.map(SecretRedaction.lowered) : []
+    }
+}
+
 /// The characters that base64 text holding a secret always has, when the secret starts at one of the three bytes that
 /// four characters stand for.
 private struct Base64Core: Sendable {
     let text: String
+    let secretLength: Int
     /// Whether the character before, or after, also holds bits of the secret, beside bits of what it was joined with.
     let sharesStart: Bool
     let sharesEnd: Bool
@@ -232,12 +275,13 @@ private struct Base64Core: Sendable {
     static func all(of secret: String) -> [Base64Core] {
         let utf8 = Data(secret.utf8)
         let latin1 = secret.data(using: .isoLatin1).flatMap { $0 == utf8 ? nil : $0 }
+        let length = secret.count
         return ([utf8] + [latin1].compactMap(\.self)).flatMap { bytes in
             (0..<3).flatMap { offset in
                 let encoded = (Data(count: offset) + bytes).base64EncodedString()
                 let end = offset + bytes.count
                 let core = String(encoded.prefix(end * 8 / 6).dropFirst((offset * 8 + 5) / 6))
-                return forms(of: core).map { Base64Core(text: $0, sharesStart: offset > 0, sharesEnd: end % 3 > 0) }
+                return forms(of: core).map { Base64Core(text: $0, secretLength: length, sharesStart: offset > 0, sharesEnd: end % 3 > 0) }
             }
         }
     }

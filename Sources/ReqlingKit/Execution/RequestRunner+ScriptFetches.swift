@@ -51,7 +51,7 @@ extension RequestRunner {
                     request,
                     defaults: settings.settings.requestDefaults,
                     userAgent: userAgent,
-                    redaction: SecretRedaction(secrets: session.allSecretValues)
+                    redaction: session.redaction()
                 )
             } catch {
                 throw RunFailure(kind: .invalidRequest, message: error.localizedDescription)
@@ -73,7 +73,7 @@ extension RequestRunner {
                 item: item,
                 document: document,
                 resolver: resolver,
-                redaction: Self.redaction(scope: scope, resolver: resolver, carried: session.allSecretValues),
+                redaction: session.redaction(covering: resolver),
                 paths: paths,
                 environmentName: session.environmentName
             )

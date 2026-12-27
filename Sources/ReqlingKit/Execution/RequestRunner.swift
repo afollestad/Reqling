@@ -372,15 +372,12 @@ public final class RequestRunner {
             locals: step?.locals ?? [:]
         )
         let resolver = TemplateResolver(scope: scope, dynamic: dynamic)
-        var redaction = SecretRedaction(resolver: resolver)
-        // A secret an earlier step made and unset is in no scope any more, yet may still be what a server echoes.
-        let carried = session?.allSecretValues ?? step?.carriedSecrets ?? []
-        if session != nil || !carried.isEmpty {
-            if let session {
-                item.kind = session.kind
-            }
-            redaction = Self.redaction(scope: scope, resolver: resolver, carried: carried)
+        if let session {
+            item.kind = session.kind
         }
+        // A secret an earlier step made and unset is in no scope any more, yet may still be what a server echoes.
+        let redaction = session?.redaction(covering: resolver)
+            ?? SecretRedaction(secrets: SecretRedaction.secrets(of: resolver) + (step?.carriedSecrets ?? []))
         return RunContext(
             item: item,
             document: document,

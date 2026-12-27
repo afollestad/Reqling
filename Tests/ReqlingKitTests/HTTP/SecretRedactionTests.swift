@@ -106,6 +106,33 @@ final class SecretRedactionTests: XCTestCase {
         }
     }
 
+    func testSecretsAddedOneByOneAreMaskedAsTheyAreTogether() throws {
+        let secrets = [
+            "t0ken", "Bearer t0ken-long", "my-l0ng-token", "Bearer my-l0ng-token; admin", "p@ss word", "p%40ss%20word",
+            "ünïcode-key", "https://api.internal/x", "a/b\"c\nd", "Bearer t0ken", "t0ken", "xy"
+        ]
+        let texts = secrets.flatMap { secret in
+            ["<\(secret)>", "<\(secret.uppercased())>", Data("ann:\(secret)".utf8).base64EncodedString(), "cut \(secret.dropLast(2))"]
+        } + ["dial api.internal", "p%40ss%20word", #"a\/b\"c\nd"#, "p%40ss+word and T0KEN", "nothing"]
+        let url = try XCTUnwrap(URL(string: "https://api.test/p%40ss%20word?q=t0ken"))
+        for coveringBase64 in [false, true] {
+            let together = SecretRedaction(secrets: secrets, coveringBase64: coveringBase64)
+            var added = SecretRedaction(secrets: [], coveringBase64: coveringBase64)
+            for secret in secrets {
+                added.insert([secret])
+            }
+
+            XCTAssertEqual(added.plainValues, together.plainValues)
+            XCTAssertEqual(Set(added.texts), Set(together.texts))
+            XCTAssertEqual(added.texts.count, together.texts.count)
+            XCTAssertEqual(added.apply(to: url), together.apply(to: url))
+            for text in texts {
+                XCTAssertEqual(added.apply(text), together.apply(text), text)
+                XCTAssertEqual(added.split(atEndOf: text).length, together.split(atEndOf: text).length, text)
+            }
+        }
+    }
+
     /// Wherever the cut falls, and in each way the text can hold it.
     func testCuttingTextLeavesNoPartOfASecret() {
         let secret = "s3cret/\"k\"+y"

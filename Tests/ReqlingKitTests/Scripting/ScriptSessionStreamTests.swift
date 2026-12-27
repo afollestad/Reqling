@@ -65,6 +65,17 @@ final class ScriptSessionStreamTests: XCTestCase {
         [.callStarted(item: item)] + events + [.callFinished(item: item)]
     }
 
+    /// Or a stream would mask each message against every one before it.
+    func testWhatASecretResolvedToBeforeIsntKept() {
+        let session = session()
+        let texts = ["sig-1000", "sig-1001"].map { value in
+            let entry = VariableScope.Entry(value: value, source: .override, isSecret: true)
+            return session.redaction(covering: TemplateResolver(scope: VariableScope(entries: ["token": entry]))).texts
+        }
+
+        XCTAssertEqual(texts, [["sig-1000"], ["sig-1001"]])
+    }
+
     func testRunsOfATestAcrossCallsAddUpToOneRowPerLevelAndName() async throws {
         var events: [ScriptRunnerEvent] = [.test(level: 0, name: "set up", result: .passed, message: nil), .registered(handlers: 1)]
         for item in 1...500 {

@@ -63,6 +63,8 @@ final class ScriptSession {
     /// `shownReport` as last masked: an open stream's partial exchange reads it on every publish, and masking the whole
     /// report each time would grow with its console.
     private var shownCache: ScriptReport??
+    /// Grows with the run's secrets, so each is worked out once.
+    private var redaction = SecretRedaction(secrets: [])
     private var pendingWrites: [VariableWrite] = []
     /// What scripts set or removed in the jar that `commit` hasn't applied yet.
     private(set) var pendingCookieWrites: [ScriptCookieWrite] = []
@@ -125,6 +127,15 @@ final class ScriptSession {
     /// Every secret the run may have touched, for masking what it shows.
     var allSecretValues: Set<String> {
         layers.allSecretValues.union(secretValues)
+    }
+
+    /// Masks `allSecretValues`, and what each in `resolver`'s scope resolves to.
+    func redaction(covering resolver: TemplateResolver? = nil) -> SecretRedaction {
+        redaction.insert(allSecretValues)
+        // Not kept, since one holding a counter resolves anew on every message.
+        var covering = redaction
+        covering.insert(resolver.map(SecretRedaction.secrets) ?? [])
+        return covering
     }
 
     /// Notes that a phase's scripts didn't run, and why.
@@ -243,7 +254,7 @@ final class ScriptSession {
 
     /// The report with every secret the run touched masked in what scripts printed, named, or threw.
     func maskedReport() -> ScriptReport {
-        let redaction = SecretRedaction(secrets: allSecretValues)
+        let redaction = redaction()
         var masked = report
         for phase in masked.phases.indices {
             for entry in masked.phases[phase].console.indices {

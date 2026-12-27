@@ -65,14 +65,7 @@ extension RequestRunner {
     func liveResolution(for session: ScriptSession) -> (resolver: TemplateResolver, redaction: SecretRedaction) {
         let scope = session.scope
         let resolver = TemplateResolver(scope: scope, dynamic: dynamic)
-        return (resolver, Self.redaction(scope: scope, resolver: resolver, carried: session.allSecretValues))
-    }
-
-    /// Masks every secret `scope` holds, as written and as resolved, and `carried`: secrets a run's scripts made, which
-    /// may be in no scope any more yet still be what a server echoes.
-    static func redaction(scope: VariableScope, resolver: TemplateResolver, carried: Set<String>) -> SecretRedaction {
-        let scoped = scope.entries.values.filter(\.isSecret).flatMap { [$0.value, resolver.resolve($0.value).value] }
-        return SecretRedaction(secrets: carried.union(scoped))
+        return (resolver, session.redaction(covering: resolver))
     }
 }
 
