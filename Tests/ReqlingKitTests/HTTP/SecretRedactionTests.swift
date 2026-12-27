@@ -40,6 +40,22 @@ final class SecretRedactionTests: XCTestCase {
         XCTAssertEqual(redaction.apply("next=a%2fb%20c%26d%21&x"), "next=\(TemplateResolver.mask)&x", "RFC 3986")
     }
 
+    func testTheStartOfASecretIsFoundWhereATextWasCut() {
+        let redaction = SecretRedaction(secrets: ["t0ken-secret", "k\"ey\"\nvalue", "p@ss word", "ünïcode-key"], coveringBase64: true)
+        let basic = Data("ann:t0ken-secret".utf8).base64EncodedString()
+        let ends = [
+            "t0ken-secre", "T0K", #"k\"ey\"\nval"#, #"k\u0022ey"#, "p%40ss%20w", "ünïc", "u\u{308}NI\u{308}CODE",
+            String(basic.dropFirst(6).prefix(8))
+        ]
+
+        for end in ends {
+            XCTAssertEqual(redaction.split(atEndOf: "x " + end).length, end.decomposedStringWithCanonicalMapping.utf16.count, end)
+        }
+        for end in ["t0ken-secret", "t0", "secret", "t0ken-x", "ü", "", String(basic.dropFirst(6).prefix(8)).lowercased()] {
+            XCTAssertEqual(redaction.split(atEndOf: "x " + end).length, 0, end)
+        }
+    }
+
     /// Masking scans for where a value may start rather than searching once per value; it must mask exactly what that
     /// search would, whatever the case, overlap, encoding, or characters.
     func testMaskingMatchesSearchingForEveryValue() {

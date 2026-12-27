@@ -58,7 +58,8 @@ extension MCPExecutionTools {
             described["direction"] = .string(message.direction.rawValue)
             described["format"] = .string(message.format.rawValue)
             described["byteCount"] = .int(entry.byteCount)
-            if message.isBase64, let bytes = Data(base64Encoded: message.text), mask.finds(in: bytes) {
+            if message.isBase64, let bytes = Data(base64Encoded: message.text),
+               mask.finds(in: bytes, areCut: SecretMask.mayBeCut(message.text)) {
                 described["withheld"] = "This binary message seems to hold a secret value, which can't be masked, so it's left out."
                 return (described, 0)
             }

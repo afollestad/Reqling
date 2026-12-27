@@ -55,6 +55,21 @@ public struct SecretScan: Sendable {
         return found
     }
 
+    /// How many bytes of each secret's start `text` ends with, for those of which it has at least three, but not all.
+    public func starts(atEndOf text: [UInt8]) -> [Int: Int] {
+        var lengths: [Int: Int] = [:]
+        for (index, secret) in secrets.enumerated() where secret.count > Self.shortest {
+            var match = Match()
+            for byte in text.suffix(secret.count - 1) {
+                match.take(byte, of: secret)
+            }
+            if match.length >= Self.shortest {
+                lengths[index] = match.length
+            }
+        }
+        return lengths
+    }
+
     private static func key(_ first: UInt8, _ second: UInt8, _ third: UInt8) -> UInt32 {
         UInt32(first) << 16 | UInt32(second) << 8 | UInt32(third)
     }

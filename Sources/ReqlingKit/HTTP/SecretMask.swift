@@ -23,8 +23,27 @@ struct SecretMask: Sendable {
         bytesScan = SecretScan((decodedKeys + others).map { Array($1) })
     }
 
+    /// `text` masked, with what may be the start of a secret at its end when it may have been cut there (`mayBeCut`): that
+    /// matches no secret whole.
     func callAsFunction(_ text: String) -> String {
-        redaction.apply(text)
+        let masked = redaction.apply(text)
+        var left = Self.mayBeCut(text) ? redaction.split(atEndOf: text).length : 0
+        guard left > 0 else {
+            return masked
+        }
+        // Masking leaves no more of the split end than it had, so dropping that many units it left drops all of it.
+        var kept = masked.unicodeScalars[...]
+        while let last = kept.last, left > 0 || TemplateResolver.mask.unicodeScalars.contains(last) {
+            kept.removeLast()
+            left -= TemplateResolver.mask.unicodeScalars.contains(last) ? 0 : UTF16.width(last)
+        }
+        return String(kept) + TemplateResolver.mask
+    }
+
+    /// Whether `text` is as long as the run history, or a request's preview, leaves a longer one: up to three bytes short of
+    /// the limit, so as not to split a character.
+    static func mayBeCut(_ text: String) -> Bool {
+        [RunHistoryStore.messageLimit, ResolvedHTTPRequest.bodyPreviewLimit].contains { ($0 - 3...$0).contains(text.utf8.count) }
     }
 
     func callAsFunction(_ rows: [KeyValuePair]) -> [KeyValuePair] {
@@ -50,9 +69,10 @@ struct SecretMask: Sendable {
         more.isSubset(of: secrets) ? self : SecretMask(secrets: secrets.union(more))
     }
 
-    /// Whether `bytes` seem to hold a secret, in UTF-8, UTF-16, or Windows' Latin encoding.
-    func finds(in bytes: Data) -> Bool {
-        !found(in: bytes).isEmpty
+    /// Whether `bytes` seem to hold a secret, in UTF-8, UTF-16, or Windows' Latin encoding, or the start of one at their end
+    /// when they were cut there.
+    func finds(in bytes: Data, areCut: Bool = false) -> Bool {
+        !found(in: bytes, areCut: areCut).isEmpty
     }
 
     /// Everything `found(in:)` can name.
@@ -60,14 +80,20 @@ struct SecretMask: Sendable {
         Set(bytesNames + redaction.texts.map { Data($0.utf8) })
     }
 
-    /// The secrets that `bytes` seem to hold, each named by the text or bytes found.
-    func found(in bytes: Data) -> Set<Data> {
+    /// The secrets that `bytes` seem to hold, or to end with the start of when they were cut, each named by the text or
+    /// bytes it's found as.
+    func found(in bytes: Data, areCut: Bool = false) -> Set<Data> {
         // UTF-16 puts zeros beside ASCII. Everything else becomes a space, since a redaction searches ASCII in one pass,
         // and any other text once for every secret.
         let ascii = Data(bytes.lazy.filter { $0 != 0 }.map { $0 < 0x80 ? $0 : 0x20 })
         // swiftlint:disable:next optional_data_string_conversion
         let text = String(decoding: ascii, as: UTF8.self)
-        return Set(redaction.found(inASCII: text).map { Data($0.utf8) } + bytesScan.found(in: Array(bytes)).map { bytesNames[$0] })
+        var (texts, raw) = (redaction.found(inASCII: text), bytesScan.found(in: Array(bytes)))
+        if areCut {
+            texts += redaction.split(atEndOf: text).texts
+            raw.formUnion(bytesScan.starts(atEndOf: Array(bytes)).keys)
+        }
+        return Set(texts.map { Data($0.utf8) } + raw.map { bytesNames[$0] })
     }
 
     /// The bytes of a secret stored as base64, URL-safe or not, as keys often are: shown as base64, they spell it out.

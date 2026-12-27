@@ -116,4 +116,78 @@ extension MCPExecutionToolsTests {
             XCTAssertFalse(MCPJSON.text(.object(handshake)).contains("t0ken"))
         }
     }
+
+    /// A run as its history keeps it, with every text cut inside a secret, which was one when the run was recorded or has
+    /// been made one since.
+    func testTheStartOfASecretSplitByTheHistorysCutIsLeftOut() throws {
+        let limit = RunHistoryStore.messageLimit
+        let mask = SecretMask(secrets: ["ab-t0ken-secret", "t0ken-other"])
+        let text = String(repeating: "x", count: limit - 9) + "ab-t0ken-secret"
+        let bytes = Data(repeating: 0xFF, count: limit * 3 / 4 - 9) + Data("ab-t0ken-secret".utf8)
+        func webSocket(_ message: WebSocketMessageRecord) -> RequestExchange.Outcome {
+            .webSocket(WebSocketRecord(url: "wss://x", entries: [WebSocketEntry(sequence: 0, offset: 0, kind: .message(message))]))
+        }
+        let key = RunKey(RequestNodeID(), in: ProjectID())
+        let blank = HistoryFixtures.exchange(key, statusCode: 200, at: 1)
+        var streaming = try XCTUnwrap(blank.response)
+        streaming.eventStream = EventStreamRecord(
+            entries: [EventStreamEntry(sequence: 0, offset: 0, kind: .event(ServerSentEvent(type: text, id: text, data: text)))],
+            lastEventID: text,
+            end: .failed(message: text)
+        )
+        let call = GRPCCallRecord(target: "x", method: "a.B/C", kind: .unary, events: [
+            GRPCMessageEvent(direction: .received, offset: 0, json: text, byteCount: 0)
+        ])
+        let store = RunHistoryStore(directory: fixture.storage.directory.file("Cut"))
+        let outcomes: [RequestExchange.Outcome] = [
+            .response(streaming), .grpc(call),
+            webSocket(WebSocketMessageRecord(direction: .received, format: .text, text: text)),
+            webSocket(WebSocketMessageRecord(direction: .received, format: .binary, text: bytes.base64EncodedString()))
+        ]
+
+        for (index, outcome) in outcomes.enumerated() {
+            var exchange = blank
+            exchange.id = RunID()
+            exchange.outcome = outcome
+            exchange.request = ResolvedHTTPRequest(
+                method: "POST", url: "x", headers: [], bodyPreview: text.prefix(utf8Count: limit), bodyByteCount: text.utf8.count
+            )
+            store.insert(exchange, secrets: ["ab-t0ken-secret"])
+            let stored = try XCTUnwrap(store.load(exchange.id, for: key.requestID, in: key.projectID))
+            let described = MCPJSON.text(.object(MCPExecutionTools.describe(stored, mask: mask)))
+
+            XCTAssertFalse(described.contains("ab-"), "\(index)")
+            XCTAssertFalse(described.contains(Data("ab-t0ken-".utf8).base64EncodedString()), "\(index)")
+            XCTAssertEqual(described.contains("withheld"), index == 3)
+            XCTAssertTrue(described.contains("xxx\(TemplateResolver.mask)\""), "\(index)")
+            XCTAssertTrue(stored.isCovered(by: mask), "\(index)")
+            XCTAssertFalse(stored.isCovered(by: SecretMask(secrets: [])), "\(index)")
+        }
+    }
+
+    /// The cut keeps a character whole, so it can fall up to three bytes short of the limit.
+    func testATextUpToThreeBytesShortOfTheHistorysLimitMayEndInASecretsStart() {
+        let mask = SecretMask(secrets: ["t0ken-secret"])
+        for short in 0...4 {
+            let start = String(repeating: "x", count: RunHistoryStore.messageLimit - short - 5)
+
+            XCTAssertEqual(mask(start + "t0ken"), start + (short < 4 ? TemplateResolver.mask : "t0ken"), "\(short) short")
+        }
+        let start = String(repeating: "x", count: RunHistoryStore.messageLimit - 17)
+        XCTAssertEqual(mask(start + "t0ken-secrett0ken"), start + TemplateResolver.mask)
+    }
+
+    func testTheStartOfASecretIsFoundWhereBytesWereCut() {
+        let key = Data((0..<32).map { 255 - $0 * 7 })
+        for (secret, bytes) in [(key.base64EncodedString(), key), ("pässword12", Data("pässword12".utf8))] {
+            let mask = SecretMask(secrets: [secret])
+            for count in [3, bytes.count - 1] {
+                let cut = Data([0xFF]) + bytes.prefix(count)
+
+                XCTAssertTrue(mask.finds(in: cut, areCut: true), "\(count) bytes of \(secret)")
+                XCTAssertFalse(mask.finds(in: cut), "\(count) bytes of \(secret)")
+            }
+            XCTAssertFalse(mask.finds(in: Data([0xFF]) + bytes.prefix(2), areCut: true), secret)
+        }
+    }
 }

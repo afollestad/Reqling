@@ -19,17 +19,31 @@ final class SecretScanTests: XCTestCase {
         XCTAssertEqual(found(["", "ab", "abc"], in: "abc"), ["abc"])
     }
 
-    /// Every text of two letters is short enough to hold each way a start can overlap itself.
-    func testItFindsWhatSearchingForEachDoes() {
-        let texts = (3...6).flatMap { length in
-            (0..<(1 << length)).map { bits in String((0..<length).map { bits >> $0 & 1 == 0 ? "a" : "b" }) }
+    func testTheStartATextEndsWithIsTheLongest() {
+        let secrets = Self.texts(ofLengths: 3...6)
+        let scan = SecretScan(secrets.map { Array($0.utf8) })
+
+        for text in Self.texts(ofLengths: 7...7) {
+            let expected = secrets.map { secret in (3..<max(3, secret.count)).last { text.hasSuffix(secret.prefix($0)) } }
+            let starts = scan.starts(atEndOf: Array(text.utf8))
+            XCTAssertEqual(secrets.indices.map { starts[$0] }, expected, text)
         }
+    }
+
+    func testItFindsWhatSearchingForEachDoes() {
+        let texts = Self.texts(ofLengths: 3...6)
         let scan = SecretScan(texts.map { Array($0.utf8) })
 
-        for bits in 0..<(1 << 11) {
-            let text = String((0..<11).map { bits >> $0 & 1 == 0 ? "a" : "b" })
+        for text in Self.texts(ofLengths: 11...11) {
             let expected = texts.indices.filter { text.contains(texts[$0]) }
             XCTAssertEqual(scan.found(in: Array(text.utf8)).sorted(), expected, text)
+        }
+    }
+
+    /// Every text of two letters, which hold each way a start can overlap itself.
+    private static func texts(ofLengths lengths: ClosedRange<Int>) -> [String] {
+        lengths.flatMap { length in
+            (0..<(1 << length)).map { bits in String((0..<length).map { bits >> $0 & 1 == 0 ? "a" : "b" }) }
         }
     }
 }

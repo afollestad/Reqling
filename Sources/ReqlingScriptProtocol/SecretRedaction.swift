@@ -133,6 +133,31 @@ public struct SecretRedaction: Sendable {
         return candidates(in: text).filter { !others.contains($0) }.map { $0 < values.count ? values[$0] : base64Cores[$0 - values.count].text }
     }
 
+    /// Those of `texts` that `text` may end with the start of, having been cut there, and how many UTF-16 units of it the
+    /// longest start takes. One of a character or two doesn't count: nearly any text ends with the start of something.
+    public func split(atEndOf text: String) -> (texts: [String], length: Int) {
+        let end = String(decoding: Array(text.utf16.suffix(reach)), as: UTF16.self)
+        let folded = Array(Self.folded(end).utf8)
+        var starts = asciiScan.starts(atEndOf: folded)
+        for (index, count) in SecretScan(otherValues.map { Array(Self.folded(values[$0]).utf8) }).starts(atEndOf: folded) {
+            starts[otherValues[index]] = count
+        }
+        var lengths = starts.mapValues { count in
+            // swiftlint:disable:next optional_data_string_conversion
+            String(decoding: folded.suffix(count), as: UTF8.self).utf16.count
+        }
+        for (index, count) in coreScan.starts(atEndOf: Array(end.utf8)) {
+            lengths[values.count + index] = count
+        }
+        lengths = lengths.filter { $0.value >= 3 }
+        return (lengths.keys.map { $0 < values.count ? values[$0] : base64Cores[$0 - values.count].text }, lengths.values.max() ?? 0)
+    }
+
+    /// `text` as `searches` compares it: whatever its case, and however its accented letters are spelled.
+    private static func folded(_ text: String) -> String {
+        text.folding(options: .caseInsensitive, locale: nil).decomposedStringWithCanonicalMapping
+    }
+
     public func apply(_ text: String) -> String {
         guard !values.isEmpty else {
             return text
