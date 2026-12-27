@@ -40,8 +40,10 @@ extension LibrarySync {
             }
         }
         for recordID in deleted {
-            store.removeBase(recordID)
-            if !outcome.kept.contains(recordID) {
+            if outcome.kept.contains(recordID) {
+                store.noteLost(recordID)
+            } else {
+                store.removeBase(recordID)
                 store.clearPending(recordID)
             }
         }

@@ -110,6 +110,16 @@ enum ProjectRecordCoder {
         return Decoded(document: document, secrets: secrets)
     }
 
+    /// The two records a project can't be made without: its own, and its Default environment's. Reqling never deletes
+    /// either while the project stays, but anyone who can edit a shared one can.
+    static func essentialRecords(in zone: SyncZone, among records: [SyncRecordID: SyncRecord]) -> Set<SyncRecordID> {
+        let headerID = SyncRecordID(zone: zone, name: SyncRecordID.projectName)
+        guard let record = records[headerID], let header = try? decode(ProjectPayload.self, from: record) else {
+            return [headerID]
+        }
+        return [headerID, SyncRecordID(zone: zone, name: header.defaultEnvironmentID.description)]
+    }
+
     /// A zone's records decoded by kind.
     private struct Parts {
         var header: ProjectPayload

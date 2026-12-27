@@ -420,11 +420,12 @@ extension LibrarySync {
         return rank
     }
 
-    /// Whether `record` holds anything its base doesn't. A secret this Mac has no value for counts as unchanged, but an
-    /// environment's empty secrets clear what it held before they moved to `personal`. A project's header at a newer
-    /// schema than its base's counts as changed, so it goes up as the fence an older Mac holds the project back at.
+    /// Whether `record` holds anything its base doesn't, or the server lost it (`SyncBaseStore.noteLost`). A secret this
+    /// Mac has no value for counts as unchanged, but an environment's empty secrets clear what it held before they moved
+    /// to `personal`. A project's header at a newer schema than its base's counts as changed, so it goes up as the fence
+    /// an older Mac holds the project back at.
     func differs(_ record: SyncRecord, from base: SyncBaseStore.Base?) -> Bool {
-        guard let store, let base else {
+        guard let store, let base, base.systemFields != nil else {
             return true
         }
         if store.digester.fingerprint(record.payload) != base.fingerprint {

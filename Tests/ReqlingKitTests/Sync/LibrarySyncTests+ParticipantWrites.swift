@@ -28,6 +28,77 @@ extension LibrarySyncTests {
         }
     }
 
+    func testDeletingAProjectsOwnOrItsDefaultEnvironmentsRecordIsUndone() async throws {
+        for deletesDefault in [false, true] {
+            let id = try await shareProject()
+            cloud.share(.project(id), with: Self.participantAccount)
+            await macA.sync.syncNow()
+            let document = try XCTUnwrap(macA.library.document(id))
+            let name = deletesDefault ? document.defaultEnvironment.id.description : SyncRecordID.projectName
+            let recordID = SyncRecordID(zone: .project(id), name: name)
+            let saved = try XCTUnwrap(cloud.record(recordID))
+
+            _ = cloud.delete(recordID)
+            await macA.sync.syncNow()
+            await macB.sync.syncNow()
+
+            XCTAssertEqual(cloud.record(recordID)?.payload, saved.payload, name)
+            XCTAssertEqual(macA.library.document(id), document, name)
+            XCTAssertEqual(macB.library.document(id), document, name)
+
+            macA.tick()
+            try macA.library.mutate(id) { $0.name = "Renamed \(deletesDefault)" }
+            await macA.sync.syncNow()
+            await macB.sync.syncNow()
+            XCTAssertEqual(macB.library.document(id)?.name, "Renamed \(deletesDefault)", "It still syncs")
+        }
+    }
+
+    /// The other Mac restores the record while an edit to it waits here, in the background.
+    func testAnEditOutlivesAnotherMacsRestoreOfItsRecord() async throws {
+        for deletesDefault in [false, true] {
+            let id = try await shareProject()
+            let document = try XCTUnwrap(macA.library.document(id))
+            let name = deletesDefault ? document.defaultEnvironment.id.description : SyncRecordID.projectName
+            await macB.sync.setActive(false)
+            try macB.library.mutate(id) {
+                $0.name = "Edited on B"
+                $0.defaultEnvironment.variables[0].value = "https://b"
+            }
+
+            _ = cloud.delete(SyncRecordID(zone: .project(id), name: name))
+            await macB.sync.syncNow()
+            macA.tick()
+            await macA.sync.syncNow()
+            await macB.sync.syncNow()
+            await macB.sync.setActive(true)
+            await macB.sync.syncNow()
+            await macA.sync.syncNow()
+
+            for mac in [macA!, macB!] {
+                let document = mac.library.document(id)
+                XCTAssertEqual(document?.name, "Edited on B", name)
+                XCTAssertEqual(document?.defaultEnvironment.variables[0].value, "https://b", name)
+            }
+        }
+    }
+
+    /// A relaunch before the record goes out again still sends it.
+    func testARecordKeptJustBeforeAQuitIsStillRestored() async throws {
+        let id = try await shareProject()
+        let recordID = SyncRecordID(zone: .project(id), name: SyncRecordID.projectName)
+        _ = cloud.delete(recordID)
+        cloud.saveFailure = "The network is down."
+        await macA.sync.syncNow()
+        XCTAssertNil(cloud.record(recordID))
+        cloud.saveFailure = nil
+
+        await macA.restart()
+        await macA.sync.syncNow()
+
+        XCTAssertNotNil(cloud.record(recordID))
+    }
+
     /// What a participant last wrote can arrive only once the owner has stopped sharing.
     func testValuesAParticipantWroteArentTakenOnceSharingStops() async throws {
         let id = try await shareProject()

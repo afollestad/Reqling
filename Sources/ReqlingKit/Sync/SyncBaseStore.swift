@@ -18,7 +18,7 @@ final class SyncBaseStore {
         var tree: OrderedJSONCodable
         /// Each secret's digested key and value, as last synced.
         var secrets: [String: String]
-        /// The server's version, opaque.
+        /// The server's version, opaque; `nil` once the server lost the record, until it's saved again.
         var systemFields: Data?
         /// The record's `ProjectRecordCoder.schemaVersion`; `nil` for one kept before bases noted it, which was 1.
         var schemaVersion: Int?
@@ -333,6 +333,16 @@ final class SyncBaseStore {
             state.legacyBases[id.description] = previous
         }
         state.bases[id.description] = nil
+        isDirty = true
+    }
+
+    /// Notes that the server lost `id`, which this Mac sends again. What was agreed on stays, since another Mac may
+    /// restore the record first, and merging with no base would take its copy over an edit here.
+    func noteLost(_ id: SyncRecordID) {
+        let key = id.description
+        state.bases[key]?.systemFields = nil
+        state.bases[key]?.secrets = [:]
+        state.bases[key]?.isOthers = nil
         isDirty = true
     }
 

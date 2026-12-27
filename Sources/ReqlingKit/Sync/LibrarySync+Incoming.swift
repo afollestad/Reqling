@@ -249,8 +249,9 @@ extension LibrarySync {
                 }
             }
         }
+        let essential = deleted.first.map { ProjectRecordCoder.essentialRecords(in: $0.zone, among: working) } ?? []
         for recordID in deleted {
-            if let held = working[recordID], isEditedHere(held) {
+            if let held = working[recordID], essential.contains(recordID) || isEditedHere(held) {
                 outcome.kept.insert(recordID)
                 outcome.resend.append(.save(recordID))
             } else {
@@ -427,7 +428,7 @@ extension LibrarySync {
 struct MergeOutcome {
     /// Changes to send back: merged records the server lacks, and edits that beat a deletion.
     var resend: [SyncPendingChange] = []
-    /// Records deleted elsewhere that an edit here keeps.
+    /// Records deleted elsewhere that an edit here keeps, or that the project can't be made without.
     var kept: Set<SyncRecordID> = []
     /// Records deleted elsewhere that go here too: unchanged here since they last synced, or deleted here as well.
     var cleared: Set<SyncRecordID> = []

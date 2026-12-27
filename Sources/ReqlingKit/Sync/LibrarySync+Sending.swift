@@ -35,7 +35,7 @@ extension LibrarySync {
         if role == .own, record.type == .environment, record.secrets == nil, base?.isOthers == true {
             return nil
         }
-        if let base, base.systemFields != nil, store.pending(id) == nil, !differs(record, from: base) {
+        if store.pending(id) == nil, !differs(record, from: base) {
             return nil
         }
         let edited = store.pendingEdit(id) ?? now()
