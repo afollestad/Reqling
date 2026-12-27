@@ -5,14 +5,14 @@ import Synchronization
 /// Telling whether a past run can still be masked once Reqling no longer holds its secrets (`RunSecretMemory`), when one
 /// may have been changed, deleted, or left in the project its request moved from.
 extension RequestExchange {
-    /// Digests of what came back holds of `secrets`, salted with the run's ID. Beside a response that spells them out, they
-    /// give nothing away.
+    /// Digests of those of `secrets` this run holds, salted with its ID. Beside a run that spells them out, they give
+    /// nothing away.
     func digests(ofHeld secrets: Set<String>) throws -> Set<Data>? {
         guard !secrets.isEmpty else {
             return nil
         }
         let mask = SecretMask(secrets: secrets)
-        let found = try outcomeContents().reduce(into: Set<Data>()) { $0.formUnion(mask.found(in: $1)) }
+        let found = try contents().reduce(into: Set<Data>()) { $0.formUnion(mask.found(in: $1)) }
         return found.isEmpty ? nil : Set(found.map(digest))
     }
 
@@ -25,8 +25,8 @@ extension RequestExchange {
         Data(SHA256.hash(data: Data(id.description.utf8) + name))
     }
 
-    /// Every body and binary message of the outcome as it is, then all of its text.
-    private func outcomeContents() throws -> [Data] {
+    /// Every body and binary message that came back as it is, then all the text sent and received, and the template's.
+    private func contents() throws -> [Data] {
         let bytes = Mutex<[Data]>([])
         let encoder = JSONEncoder()
         encoder.dataEncodingStrategy = .custom { data, encoder in
@@ -34,7 +34,8 @@ extension RequestExchange {
             var container = encoder.singleValueContainer()
             try container.encodeNil()
         }
-        let text = Self.strings(in: try JSONSerialization.jsonObject(with: try encoder.encode(outcome))).joined(separator: "\n")
+        let encoded = try encoder.encode(Contents(spec: spec, request: request, outcome: outcome))
+        let text = Self.strings(in: try JSONSerialization.jsonObject(with: encoded)).joined(separator: "\n")
         let messages = (webSocket?.entries ?? []).compactMap { entry -> Data? in
             guard case .message(let message) = entry.kind, message.isBase64 else {
                 return nil
@@ -42,6 +43,12 @@ extension RequestExchange {
             return Data(base64Encoded: message.text)
         }
         return bytes.withLock { $0 } + messages + [Data(text.utf8)]
+    }
+
+    private struct Contents: Encodable {
+        let spec: RequestKind?
+        let request: ResolvedHTTPRequest?
+        let outcome: Outcome
     }
 
     private static func strings(in value: Any) -> [String] {

@@ -130,6 +130,14 @@ final class MCPWebSocketToolsTests: XCTestCase {
         }
     }
 
+    func testASubprotocolHoldingASecretIsMasked() {
+        let record = WebSocketRecord(url: server.url, subprotocol: "chat.t0ken-secret")
+
+        let described = MCPExecutionTools.webSocket(record, cachedCut: false, mask: fixture.runner.maskingSecrets(in: project))
+
+        XCTAssertEqual(described["subprotocol"], "chat.••••••")
+    }
+
     func testAnAdHocConnectionRunsWithoutBeingSavedOrShown() async throws {
         let result = try await fixture.success("execute_ad_hoc_request", [
             "project": .string(project.description),

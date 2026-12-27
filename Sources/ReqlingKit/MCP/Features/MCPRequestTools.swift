@@ -258,14 +258,18 @@ struct MCPRequestTools {
             let request = try context.request(try arguments.string("request"), in: document)
             var options = RunOptions(variableOverrides: try arguments.stringMap("variables") ?? [:], allowUnresolved: true)
             options.environmentID = try arguments.optionalString("environment").map { try context.environment($0, in: document).id }
+            let secrets = ScriptSecretSink()
+            options.scriptSecrets = secrets
+            let stored = context.runner.maskingSecrets(in: project.id, variableOverrides: options.variableOverrides)
             do {
-                let prepared = try await context.runner.prepare(request.id, in: project.id, options: options)
+                var prepared = try await context.runner.prepare(request.id, in: project.id, options: options)
+                prepared.summary = secrets.masking(stored)(prepared.summary)
                 return .object([
                     "command": .string(CurlCodec.export(prepared, masked: true)),
                     "unresolvedVariables": .array(prepared.unresolvedVariables.map(Value.string))
                 ])
             } catch let failure as RunFailure {
-                throw MCPToolError(failure.message)
+                throw MCPToolError(secrets.masking(stored)(failure.message))
             }
         }
     }

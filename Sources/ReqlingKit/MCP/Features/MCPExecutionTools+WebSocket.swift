@@ -19,7 +19,7 @@ extension MCPExecutionTools {
         }
         var description: [String: Value] = [
             "url": .string(mask(record.url)),
-            "subprotocol": record.subprotocol.map(Value.string) ?? .null,
+            "subprotocol": record.subprotocol.map { .string(mask($0)) } ?? .null,
             "sentCount": .int(record.sentCount),
             "receivedCount": .int(record.receivedCount),
             "entries": .array(kept.reversed()),
@@ -100,10 +100,10 @@ extension MCPExecutionTools {
     }
 
     /// What `resolve_request` returns for a WebSocket: its handshake, and the on-connect messages as they would go.
-    static func resolved(_ preview: WebSocketRequestPreview) throws -> [String: Value] {
+    static func resolved(_ preview: WebSocketRequestPreview, mask: SecretMask) throws -> [String: Value] {
         [
-            "request": try MCPJSON.encode(preview.request),
-            "messages": .array(preview.messages.map { ["format": .string($0.format.rawValue), "text": .string($0.text)] }),
+            "request": try MCPJSON.encode(mask(preview.request)),
+            "messages": .array(preview.messages.map { ["format": .string($0.format.rawValue), "text": .string(mask($0.text))] }),
             "unresolvedVariables": .array(preview.unresolvedVariables.map(Value.string)),
             "emptyPathVariables": .array(preview.emptyPathVariables.map(Value.string))
         ]

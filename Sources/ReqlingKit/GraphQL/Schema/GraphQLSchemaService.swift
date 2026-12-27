@@ -7,7 +7,7 @@ struct GraphQLEndpoint: Sendable {
     /// headers, so a token refresh does not refetch.
     let key: String
     /// The URL to show, with secrets masked.
-    let shownURL: String
+    var shownURL: String
     /// Sends one query to the endpoint, with the request's headers, auth, and certificates.
     let send: @MainActor (String) async throws(RunFailure) -> HTTPResponseRecord
     /// Masks the request's secrets in what the server says, since servers echo credentials back.

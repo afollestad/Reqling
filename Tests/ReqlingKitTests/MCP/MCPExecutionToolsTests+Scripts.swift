@@ -50,12 +50,22 @@ extension MCPExecutionToolsTests {
         rq.request.headers.upsert("Authorization", "Basic " + btoa("user:" + rq.variables.get("sig")))
         """)
 
+        let target: [String: Value] = ["project": .string(project.description), "request": .string(request)]
+        let masked = "Basic dXNlcj" + TemplateResolver.mask
+
         let result = try await execute()
-        let last = try await fixture.success("get_last_response", ["project": .string(project.description), "request": .string(request)])
+        let last = try await fixture.success("get_last_response", target)
+        let resolved = try await fixture.success("resolve_request", target)
+        let exported = try await fixture.success("export_curl", target)
 
         for body in [result, last].map({ $0["response"]?["body"]?.stringValue ?? "" }) {
-            XCTAssertTrue(body.hasSuffix("auth=Basic dXNlcj" + TemplateResolver.mask), body)
+            XCTAssertTrue(body.hasSuffix("auth=" + masked), body)
         }
+        for headers in [result, last, resolved].map({ $0["request"]?["headers"]?.arrayValue ?? [] }) {
+            XCTAssertEqual(headers.first { $0["key"] == "Authorization" }?["value"], .string(masked))
+        }
+        let command = try XCTUnwrap(exported["command"]?.stringValue)
+        XCTAssertTrue(command.contains("-H 'Authorization: \(masked)'"), command)
     }
 
     func testARunListsTheRequestsItsScriptsSentInItsConsoleMasked() async throws {
@@ -97,8 +107,8 @@ extension MCPExecutionToolsTests {
     }
 
     /// A past run is masked with what its scripts made secret too, while Reqling still holds those values; once it
-    /// doesn't (after a relaunch), the response is left out rather than shown unmasked.
-    func testAPastRunMasksItsScriptsSecretsOrWithholdsItsResponse() async throws {
+    /// doesn't (after a relaunch), the request and response are left out rather than shown unmasked.
+    func testAPastRunMasksItsScriptsSecretsOrWithholdsWhatItHolds() async throws {
         try await setScripts(preRequest: """
         rq.variables.set("sig", "s1gn-4ture", { secret: true })
         rq.request.headers.upsert("Authorization", "Sig " + rq.variables.get("sig"))
@@ -116,7 +126,8 @@ extension MCPExecutionToolsTests {
         let withheld = MCPExecutionTools.describeRecorded(
             try XCTUnwrap(exchange),
             mask: relaunched.maskingSecrets(in: project),
-            runner: relaunched
+            runner: relaunched,
+            includingSpec: true
         )
 
         for result in [last, past] {
@@ -128,7 +139,10 @@ extension MCPExecutionToolsTests {
         XCTAssertNil(withheld["response"]?["body"])
         XCTAssertNil(withheld["response"]?["headers"], "The server echoed it in a header too")
         XCTAssertEqual(withheld["response"]?["status"], 200)
+        XCTAssertEqual(withheld["request"]?.objectValue?.keys.sorted(), ["bodyByteCount", "method"])
         XCTAssertNotNil(withheld["withheld"])
+        XCTAssertNotNil(past["spec"])
+        XCTAssertNil(withheld["spec"])
     }
 }
 

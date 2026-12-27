@@ -172,29 +172,39 @@ extension MCPExecutionTools {
         }
     }
 
-    /// What of a withheld run's result stays: its status and sizes, and nothing a server or script could have echoed.
+    /// What of a withheld run stays: its status and sizes, and nothing a server or script could have put a secret in.
     private static let withheldKeeps: [String: Set<String>] = [
+        "request": ["method", "bodyByteCount"],
         "response": ["status", "durationMs", "byteCount", "protocol", "tlsVersion"],
         "call": ["rpc", "kind", "sentCount", "receivedCount", "durationMs", "status"],
-        "connection": ["subprotocol", "sentCount", "receivedCount", "durationMs", "end"],
+        "connection": ["sentCount", "receivedCount", "durationMs", "end"],
         "failure": ["kind"]
     ]
 
     /// A recorded run as `get_last_response` and `get_run` return it, masked with `mask` (the project's secrets) and
     /// the run's own, which Reqling keeps until it quits. One that holds a secret the project no longer has, whose scripts
     /// made run-local ones, or that held ones an earlier step of its folder or project run made, can't be masked after
-    /// that, so its response is withheld instead.
+    /// that, so what it sent and got back is withheld instead. `includingSpec` adds the template it sent, whose credentials
+    /// are as typed, and may have become a secret variable's value since.
     @MainActor
-    static func describeRecorded(_ exchange: RequestExchange, mask: SecretMask, runner: RequestRunner) -> [String: Value] {
-        if let secrets = runner.runSecrets.secrets(of: exchange.id) {
-            return describe(exchange, mask: mask.adding(secrets))
-        }
+    static func describeRecorded(
+        _ exchange: RequestExchange,
+        mask: SecretMask,
+        runner: RequestRunner,
+        includingSpec: Bool = false
+    ) -> [String: Value] {
+        let secrets = runner.runSecrets.secrets(of: exchange.id)
+        let mask = secrets.map(mask.adding) ?? mask
         var description = describe(exchange, mask: mask)
+        if includingSpec, let spec = exchange.spec, let encoded = try? MCPJSON.encode(spec) {
+            description["spec"] = mask(encoded)
+        }
         let made = exchange.scriptReport?.madeRunLocalSecrets == true
         let held = exchange.heldRunLocalSecrets == true
-        guard made || held || !exchange.isCovered(by: mask) else {
+        guard secrets == nil, made || held || !exchange.isCovered(by: mask) else {
             return description
         }
+        description["spec"] = nil
         for (key, kept) in withheldKeeps {
             guard case .object(var payload)? = description[key] else {
                 continue
@@ -211,9 +221,9 @@ extension MCPExecutionTools {
             : held
                 ? "This run used values an earlier request of its folder or project run made secret for that run only, which Reqling "
                     + "no longer holds"
-                : "This run's result holds a secret this project doesn't have now, such as one changed, deleted, or left in another "
-                    + "project since"
-        description["withheld"] = .string("\(cause), so its result can't be masked and is left out. Send the request again to read one.")
+                : "This run holds a secret this project doesn't have now, such as one changed, deleted, or left in another project since"
+        description["withheld"] = .string("\(cause), so what it sent and got back can't be masked and is left out. Send the request "
+            + "again to read it.")
         return description
     }
 }

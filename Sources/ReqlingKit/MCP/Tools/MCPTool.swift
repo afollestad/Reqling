@@ -102,6 +102,18 @@ public struct MCPToolError: Error, Equatable, LocalizedError {
     }
 }
 
+extension SecretMask {
+    /// `value` with every string in it masked, though no key.
+    func callAsFunction(_ value: Value) -> Value {
+        switch value {
+        case .string(let text): .string(self(text))
+        case .array(let items): .array(items.map { self($0) })
+        case .object(let members): .object(members.mapValues { self($0) })
+        default: value
+        }
+    }
+}
+
 /// Converts between `Value` and JSON text.
 enum MCPJSON {
     /// Sorted keys, so the text is stable from call to call.

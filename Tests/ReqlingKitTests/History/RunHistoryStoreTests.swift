@@ -53,9 +53,22 @@ final class RunHistoryStoreTests: XCTestCase {
             SecretMask(secrets: [secret])
         }
 
-        for (index, (outcome, holds)) in outcomes.enumerated() {
-            var exchange = HistoryFixtures.exchange(key, statusCode: 200, at: 1)
+        let sent = ResolvedHTTPRequest(
+            method: "GET", url: "https://x", headers: [KeyValuePair(key: "Authorization", value: secret)], bodyPreview: nil, bodyByteCount: 0
+        )
+        let blank = HistoryFixtures.exchange(key, statusCode: 200, at: 1)
+        var sending = blank
+        sending.request = sent
+        var typed = blank
+        typed.spec = .http(HTTPRequestSpec(url: "https://x/\(secret)"))
+        let received = outcomes.map { outcome, holds in
+            var exchange = blank
             exchange.outcome = outcome
+            return (exchange, holds)
+        }
+        for (index, (run, holds)) in (received + [(sending, true), (typed, true), (blank, false)]).enumerated() {
+            var exchange = run
+            exchange.id = RunID()
             store.insert(exchange, secrets: [secret, "unused-secret", "ungenützt"])
             let stored = try XCTUnwrap(store.load(exchange.id, for: key.requestID, in: key.projectID))
 

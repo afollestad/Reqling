@@ -123,24 +123,27 @@ struct MCPGraphQLTools {
     private func schema(_ arguments: MCPArguments, refresh: Bool) async throws -> (GraphQLSchemaSnapshot, SecretMask) {
         let (project, document) = try context.document(try arguments.string("project"))
         let request = try context.request(try arguments.string("request"), in: document)
-        let mask = context.runner.maskingSecrets(in: project.id)
+        let stored = context.runner.maskingSecrets(in: project.id)
+        let secrets = ScriptSecretSink()
+        var options = RunOptions(allowUnresolved: true)
+        options.scriptSecrets = secrets
         do {
             let snapshot = try await context.runner.graphQLSchema(
                 for: request.id,
                 in: project.id,
                 refresh: refresh,
-                options: RunOptions(allowUnresolved: true)
+                options: options
             )
-            return (snapshot, mask)
+            return (snapshot, secrets.masking(stored))
         } catch {
-            throw MCPToolError(mask(error.message))
+            throw MCPToolError(secrets.masking(stored)(error.message))
         }
     }
 
     private static func describe(_ snapshot: GraphQLSchemaSnapshot, mask: SecretMask) -> [String: Value] {
         let source: Value = switch snapshot.source {
         case .introspection(let url, let fetchedAt):
-            .object(["introspection": .string(url), "fetchedAt": .string(ISO8601DateFormatter().string(from: fetchedAt))])
+            .object(["introspection": .string(mask(url)), "fetchedAt": .string(ISO8601DateFormatter().string(from: fetchedAt))])
         case .file(let name):
             .object(["file": .string(name)])
         }

@@ -27,6 +27,23 @@ struct SecretMask: Sendable {
         redaction.apply(text)
     }
 
+    func callAsFunction(_ rows: [KeyValuePair]) -> [KeyValuePair] {
+        rows.map { row in
+            var row = row
+            row.value = self(row.value)
+            return row
+        }
+    }
+
+    /// A request is recorded with only the secrets its run saw masked, and only as they are.
+    func callAsFunction(_ request: ResolvedHTTPRequest) -> ResolvedHTTPRequest {
+        var request = request
+        request.url = self(request.url)
+        request.headers = self(request.headers)
+        request.bodyPreview = request.bodyPreview.map { self($0) }
+        return request
+    }
+
     /// This mask with `more` masked in the same pass. In two, a secret inside a longer one could be masked first, and leave
     /// the rest of that one showing.
     func adding(_ more: Set<String>) -> SecretMask {

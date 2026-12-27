@@ -273,7 +273,7 @@ struct TrustPrompt {
 
 /// The secrets each recorded run could use and those its scripts made, so masking a past run for an agent covers one that
 /// has since been changed, deleted, or left in another project. Kept in memory only, never written anywhere: an agent
-/// reading a run after Reqling relaunched gets its response withheld instead when it holds a secret the project no longer
+/// reading a run after Reqling relaunched gets its contents withheld instead when it holds a secret the project no longer
 /// has (`RequestExchange.isCovered(by:)`, `ScriptReport.madeRunLocalSecrets`).
 struct RunSecretMemory {
     /// How many runs' secrets are kept, the newest; older ones fall back to withholding.

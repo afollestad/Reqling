@@ -38,7 +38,7 @@ struct MCPHistoryTools {
             "get_run",
             title: "Get run",
             description: "One past run of a saved request, as execute_request returns it, plus `spec`: the template it sent, in "
-                + "get_request's form.",
+                + "get_request's form with secrets masked.",
             properties: [
                 "project": MCPSchema.project,
                 "request": MCPSchema.request,
@@ -58,11 +58,8 @@ struct MCPHistoryTools {
             guard let exchange = await context.runner.history.exchange(run, for: request.id, in: project.id) else {
                 throw MCPToolError("“\(request.name)” has no run \(reference) on this Mac.")
             }
-            var description = MCPExecutionTools.describeRecorded(exchange, mask: mask, runner: context.runner)
+            var description = MCPExecutionTools.describeRecorded(exchange, mask: mask, runner: context.runner, includingSpec: true)
             description["run"] = .string(run.description)
-            if let spec = exchange.spec {
-                description["spec"] = try MCPJSON.encode(spec)
-            }
             return .object(description)
         }
     }

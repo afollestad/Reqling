@@ -105,32 +105,38 @@ struct MCPExecutionTools {
             let request = try context.request(try arguments.string("request"), in: document)
             var options = try runOptions(arguments, in: document)
             options.allowUnresolved = true
-            let mask = context.runner.maskingSecrets(in: project.id, variableOverrides: options.variableOverrides)
+            let secrets = ScriptSecretSink()
+            options.scriptSecrets = secrets
+            let stored = context.runner.maskingSecrets(in: project.id, variableOverrides: options.variableOverrides)
             do {
                 var description: [String: Value]
                 let report: ScriptReport?
+                let mask: SecretMask
                 switch request.kind {
                 case .http:
                     let preview = try await context.runner.previewHTTP(request.id, in: project.id, options: options)
+                    mask = secrets.masking(stored)
                     description = [
-                        "request": try MCPJSON.encode(preview.prepared.summary),
+                        "request": try MCPJSON.encode(mask(preview.prepared.summary)),
                         "unresolvedVariables": .array(preview.prepared.unresolvedVariables.map(Value.string)),
                         "emptyPathVariables": .array(preview.prepared.emptyPathVariables.map(Value.string))
                     ]
                     report = preview.scriptReport
                 case .grpc:
                     let preview = try await context.runner.previewGRPC(request.id, in: project.id, options: options)
+                    mask = secrets.masking(stored)
                     description = [
-                        "target": .string(preview.target),
+                        "target": .string(mask(preview.target)),
                         "rpc": .string(preview.methodPath),
-                        "metadata": try MCPJSON.encode(preview.metadata),
-                        "messages": .array(preview.messages.map(Value.string)),
+                        "metadata": try MCPJSON.encode(mask(preview.metadata)),
+                        "messages": .array(preview.messages.map { .string(mask($0)) }),
                         "unresolvedVariables": .array(preview.unresolvedVariables.map(Value.string))
                     ]
                     report = preview.scriptReport
                 case .webSocket:
                     let preview = try await context.runner.previewWebSocket(request.id, in: project.id, options: options)
-                    description = try Self.resolved(preview)
+                    mask = secrets.masking(stored)
+                    description = try Self.resolved(preview, mask: mask)
                     report = preview.scriptReport
                 }
                 if let report {
@@ -138,7 +144,7 @@ struct MCPExecutionTools {
                 }
                 return .object(description)
             } catch let failure as RunFailure {
-                throw MCPToolError(mask(failure.message))
+                throw MCPToolError(secrets.masking(stored)(failure.message))
             }
         }
     }
@@ -267,7 +273,7 @@ struct MCPExecutionTools {
             "startedAt": .string(ISO8601DateFormatter().string(from: exchange.startedAt)),
             "unresolvedVariables": .array(exchange.unresolvedVariables.map(Value.string))
         ]
-        if let request = exchange.request, let encoded = try? MCPJSON.encode(request) {
+        if let request = exchange.request, let encoded = try? MCPJSON.encode(mask(request)) {
             description["request"] = encoded
         }
         switch exchange.outcome {

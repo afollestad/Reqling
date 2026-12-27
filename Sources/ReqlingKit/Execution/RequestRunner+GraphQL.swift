@@ -29,7 +29,10 @@ extension RequestRunner {
             let scripted = try session.map { session throws(RunFailure) in
                 try graphQLContext(request, in: project, options: options, session: session)
             } ?? found
-            let endpoint = try graphQLEndpoint(scripted, project: project, options: options, key: probe.key, reusing: probeTLS).endpoint
+            var endpoint = try graphQLEndpoint(scripted, project: project, options: options, key: probe.key, reusing: probeTLS).endpoint
+            // An agent can read the URL from the cache later, when nothing knows what secrets the scripts put in it.
+            endpoint.shownURL = SecretRedaction(secrets: scripted.context.redaction.plainValues, coveringBase64: true)
+                .apply(endpoint.shownURL)
             do throws(GraphQLSchemaLookupError) {
                 return try await found.service.introspected(endpoint, in: project, refresh: refresh)
             } catch {

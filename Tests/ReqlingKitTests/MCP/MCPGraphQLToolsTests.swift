@@ -107,4 +107,33 @@ final class MCPGraphQLToolsTests: XCTestCase {
         XCTAssertTrue(echoed.contains("500"), echoed)
         XCTAssertFalse(echoed.contains("t0ken-secret"), echoed)
     }
+
+    func testASchemasURLAndErrorsHideEverySecretFromAgents() async throws {
+        _ = try await fixture.success("create_variables", ["project": .string(project.description), "variables": [
+            ["key": "old", "value": "0ld-secret", "secret": true, "enabled": false]
+        ]])
+        _ = try await fixture.success("update_request", target.merging(["spec": ["url": "{{endpoint}}?key=0ld-secret"]]) { $1 })
+        let read = try await fixture.success("graphql_list_types", target)
+        _ = try await fixture.success("update_request", target.merging(["scripts": ["preRequest": """
+        rq.variables.set("sig", "s1gn-4ture", { secret: true })
+        rq.request.headers.upsert("X-Signed", "Basic " + btoa("user:" + rq.variables.get("sig")))
+        rq.request.query.upsert("signed", btoa("user:" + rq.variables.get("sig")))
+        """]]) { $1 })
+        let signed = try await fixture.success("graphql_list_types", target.merging(["refresh": true]) { $1 })
+        let cached = try await fixture.success("graphql_list_types", target)
+        try await server.shutdown()
+        server = try await GraphQLFixtureServer.start(.init(override: { request in
+            .text("rejected \(request.header("X-Signed") ?? "")", status: 500)
+        }))
+        _ = try await fixture.success("update_variables", ["project": .string(project.description), "variables": [
+            ["key": "endpoint", "value": .string(server.url.absoluteString)]
+        ]])
+        let refused = await fixture.failure("graphql_list_types", target.merging(["refresh": true]) { $1 })
+
+        XCTAssertEqual(read["source"]?["introspection"]?.stringValue?.hasSuffix("?key=••••••"), true)
+        for url in [signed, cached].map({ $0["source"]?["introspection"]?.stringValue ?? "" }) {
+            XCTAssertTrue(url.hasSuffix("&signed=dXNlcj••••••"), url)
+        }
+        XCTAssertTrue(refused.contains("rejected Basic dXNlcj" + TemplateResolver.mask), refused)
+    }
 }
