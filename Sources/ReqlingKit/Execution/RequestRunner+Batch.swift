@@ -30,17 +30,9 @@ final class BatchStepContext {
     }
 }
 
-/// Where a folder or project run's steps meet `run`: registering the step, so `cancel` can mark it, and handing back
-/// what its scripts left. A step without scripts keeps the values it was handed, for the steps after it.
+/// Where a folder or project run's steps meet `run`, which registers each so `cancel` can mark it: handing back what its
+/// scripts left. A step without scripts keeps the values it was handed, for the steps after it.
 extension RequestRunner {
-    func beginBatchStep(_ step: BatchStepContext?, key: RunKey, run: RunID, options: RunOptions) {
-        batchSteps[key] = step
-        // Before any exchange exists, so an open stream an agent reads is masked even when its request has no scripts.
-        if let step, options.unsaved == nil {
-            scriptSecrets.remember(step.carriedSecrets, for: run)
-        }
-    }
-
     /// Unregisters `step`, unless a newer run of the request has registered its own since.
     func endBatchStep(_ step: BatchStepContext?, key: RunKey) {
         if let step, batchSteps[key] === step {

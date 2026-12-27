@@ -61,6 +61,8 @@ extension RequestRunner {
         for (key, stamp) in liveStamps {
             var exchange: RequestExchange
             let report = quitReport(for: key)
+            // Detaching drops it.
+            let session = scriptSessions[key]
             if let pending = pendingPostExchanges[key] {
                 exchange = pending
                 detach(key)
@@ -76,6 +78,9 @@ extension RequestRunner {
                 detach(key, cancels: false)
             } else {
                 continue
+            }
+            if let session {
+                runSecrets.remember(session.allSecretValues, for: stamp.id)
             }
             exchange.scriptReport = report ?? exchange.scriptReport
             _ = record(stamp.applied(to: exchange))

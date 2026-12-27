@@ -323,7 +323,7 @@ extension RequestRunnerTests {
         await waitUntil("the event shows") { runner.latest[key]?.response?.eventStream?.events.count == 1 }
         let open = try XCTUnwrap(runner.latest[key])
 
-        XCTAssertEqual(runner.scriptSecrets.secrets(of: open.id), ["s1gn-4ture"])
+        XCTAssertEqual(runner.runSecrets.secrets(of: open.id), ["s1gn-4ture"])
         runner.cancel(project.profile.id, in: project.id)
         _ = await run.value
     }

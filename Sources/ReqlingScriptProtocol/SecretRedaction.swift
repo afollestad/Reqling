@@ -14,12 +14,10 @@ public struct SecretRedaction: Sendable {
     public let plainValues: [String]
     /// Indexed after `values`; empty unless asked for.
     private let base64Cores: [Base64Core]
-    /// Where each ASCII value in `values` may start, by its first three characters lower-cased (`startKey`): `apply`
-    /// scans a text once for them rather than searching it once per value, which thousands of values (a stream script
-    /// that makes a new one secret on every event) would make slow.
-    private let asciiStarts: [UInt64: [Int]]
-    /// The same for `base64Cores`, whose case counts.
-    private let coreStarts: [UInt64: [Int]]
+    /// Finds the ASCII ones among `values` in text lower-cased.
+    private let asciiScan: SecretScan
+    /// Finds `base64Cores`, whose case counts.
+    private let coreScan: SecretScan
     /// The values that aren't ASCII, which case folding can match in ways no ASCII scan sees: searched for in every text.
     private let otherValues: [Int]
     /// More UTF-16 units than any value takes in a text, where one can be spelled with more than it has here.
@@ -43,23 +41,11 @@ public struct SecretRedaction: Sendable {
         let sorted = values.filter { $0.count >= VariableLayers.minimumSecretLength }.sorted { $0.count > $1.count }
         self.values = sorted
         self.plainValues = plainValues.sorted { $0.count > $1.count }
-        var asciiStarts: [UInt64: [Int]] = [:]
-        var otherValues: [Int] = []
         base64Cores = coveringBase64 ? self.plainValues.flatMap(Base64Core.all(of:)) : []
-        coreStarts = Dictionary(grouping: base64Cores.indices) { [base64Cores] index in
-            let units = Array(base64Cores[index].text.utf16.prefix(3))
-            return Self.key(units[0], units[1], units[2])
-        }
-        for (index, value) in sorted.enumerated() {
-            let units = Array(value.utf16)
-            if units.count >= 3, units.allSatisfy({ $0 < 0x80 }) {
-                asciiStarts[Self.startKey(units[0], units[1], units[2]), default: []].append(index)
-            } else {
-                otherValues.append(index)
-            }
-        }
-        self.asciiStarts = asciiStarts
-        self.otherValues = otherValues
+        coreScan = SecretScan(base64Cores.map { Array($0.text.utf8) })
+        let isASCII = sorted.map { $0.utf8.allSatisfy { $0 < 0x80 } }
+        asciiScan = SecretScan(zip(sorted, isASCII).map { $1 ? $0.utf8.map(Self.lowered) : [] })
+        otherValues = isASCII.indices.filter { !isASCII[$0] }
         reach = 4 * ((sorted + base64Cores.map(\.text)).map(\.utf16.count).max() ?? 0) + 16
     }
 
@@ -136,6 +122,17 @@ public struct SecretRedaction: Sendable {
         return String(text.unicodeScalars[..<end])
     }
 
+    /// Every text it masks.
+    public var texts: [String] {
+        values + base64Cores.map(\.text)
+    }
+
+    /// Those of `texts` that `text` holds, which must be ASCII.
+    public func found(inASCII text: String) -> [String] {
+        let others = Set(otherValues)
+        return candidates(in: text).filter { !others.contains($0) }.map { $0 < values.count ? values[$0] : base64Cores[$0 - values.count].text }
+    }
+
     public func apply(_ text: String) -> String {
         guard !values.isEmpty else {
             return text
@@ -151,52 +148,22 @@ public struct SecretRedaction: Sendable {
     }
 
     /// The indices into `values`, then `base64Cores`, of those that may occur in `text`, in order: every value that isn't
-    /// ASCII, the ASCII ones starting somewhere in it, and the cores that are in it. In text that isn't ASCII, case
-    /// folding can match an ASCII value too (the Kelvin sign is a `k`), so only searching for each settles it. Masking
-    /// inserts no ASCII, so it never makes an ASCII value appear that `text` lacked.
+    /// ASCII, and the ASCII ones and the cores that are in it. In text that isn't ASCII, case folding can match an ASCII
+    /// value too (the Kelvin sign is a `k`), so only searching for each settles it. Masking inserts no ASCII, so it never
+    /// makes an ASCII value appear that `text` lacked.
     private func candidates(in text: String) -> [Int] {
-        var found = Set(otherValues)
-        var isASCII = true
-        // The two units before this one, so a body is read once and never copied.
-        var first: UInt16 = 0
-        var second: UInt16 = 0
-        var read = 0
-        for unit in text.utf16 {
-            if unit >= 0x80 {
-                isASCII = false
-                guard !base64Cores.isEmpty else {
-                    break
-                }
-            }
-            if read >= 2, let indices = asciiStarts[Self.startKey(first, second, unit)] {
-                found.formUnion(indices)
-            }
-            if read >= 2, let indices = coreStarts[Self.key(first, second, unit)] {
-                // Base64 text holds the start of nearly every core, so only whole ones count.
-                let rest = text.utf16.dropFirst(read - 2)
-                found.formUnion(indices.filter { rest.starts(with: base64Cores[$0].text.utf16) }.map { values.count + $0 })
-            }
-            (first, second) = (second, unit)
-            read += 1
+        var found = Set(values.indices)
+        if text.utf8.allSatisfy({ $0 < 0x80 }) {
+            found = asciiScan.found(in: text.utf8.map(Self.lowered)).union(otherValues)
         }
-        if !isASCII {
-            found.formUnion(values.indices)
-        }
+        found.formUnion(coreScan.found(in: Array(text.utf8)).map { values.count + $0 })
         // Most values are escaped ones, and nothing outside ASCII matches the `\` or `%` they were escaped with.
         let missing = [UInt8(ascii: "\\"), UInt8(ascii: "%")].filter { !text.utf8.contains($0) }
         return found.filter { $0 >= values.count || !values[$0].utf8.contains(where: missing.contains) }.sorted()
     }
 
-    /// Three ASCII characters as one key, lower-cased, so a value's start matches whatever its case in the text.
-    private static func startKey(_ first: UInt16, _ second: UInt16, _ third: UInt16) -> UInt64 {
-        func lowered(_ unit: UInt16) -> UInt64 {
-            UInt64((65...90).contains(unit) ? unit + 32 : unit)
-        }
-        return lowered(first) << 32 | lowered(second) << 16 | lowered(third)
-    }
-
-    private static func key(_ first: UInt16, _ second: UInt16, _ third: UInt16) -> UInt64 {
-        UInt64(first) << 32 | UInt64(second) << 16 | UInt64(third)
+    private static func lowered(_ byte: UInt8) -> UInt8 {
+        (65...90).contains(byte) ? byte + 32 : byte
     }
 
     /// The host of a URL (`https://api.internal/x`) or of a bare hostname (`api.internal:8443/v1`, `localhost`), and

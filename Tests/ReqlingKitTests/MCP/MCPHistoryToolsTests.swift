@@ -78,6 +78,132 @@ final class MCPHistoryToolsTests: XCTestCase {
         XCTAssertEqual(older["spec"]?["http"]?["auth"]?["token"], "{{token}}", "the template, never its resolved value")
     }
 
+    func testASecretChangedOrDeletedSinceStaysMaskedAndIsWithheldOnceForgotten() async throws {
+        let run = try await executedRun()
+        let plain = try await executedRun(["overrides": ["auth": ["type": "none"]]])
+        try await assertWithheldOnceForgotten(false, run, in: project)
+
+        _ = try await fixture.success("update_variables", ["project": .string(project.description), "variables": [
+            ["key": "token", "value": "r0tated"]
+        ]])
+        try await assertWithheldOnceForgotten(true, run, in: project)
+        try await assertWithheldOnceForgotten(false, plain, in: project)
+
+        _ = try await fixture.success("delete_variables", ["project": .string(project.description), "keys": ["token"]])
+        try await assertWithheldOnceForgotten(true, run, in: project)
+        try await assertWithheldOnceForgotten(false, plain, in: project)
+    }
+
+    func testARequestsRunsKeepTheSecretsOfTheProjectItLeft() async throws {
+        let run = try await executedRun()
+        let destination = try await fixture.makeProject("Other")
+
+        _ = try await fixture.success("move_request", [
+            "project": .string(project.description), "request": .string(request), "destinationProject": .string(destination.description)
+        ])
+
+        try await assertWithheldOnceForgotten(true, run, in: destination)
+    }
+
+    func testARunWithScriptsKeepsTheSecretsTheyDontSee() async throws {
+        let target: [String: Value] = ["project": .string(project.description)]
+        _ = try await fixture.success("create_variables", target.merging(["variables": [
+            ["key": "old", "value": "0ld-secret", "secret": true, "enabled": false]
+        ]]) { $1 })
+        _ = try await fixture.success("update_request", target.merging([
+            "request": .string(request), "scripts": ["preRequest": #"rq.variables.set("made", "run-l0cal", { secret: true })"#]
+        ]) { $1 })
+        let run = try await executedRun(["overrides": ["url": "{{baseUrl}}/0ld-secret/run-l0cal"]])
+
+        _ = try await fixture.success("delete_variables", target.merging(["keys": ["old"]]) { $1 })
+        let past = try await fixture.success("get_run", target.merging([
+            "request": .string(request), "run": .string(run.description)
+        ]) { $1 })
+
+        XCTAssertEqual(past["response"]?["url"]?.stringValue, "\(server.baseURL)/••••••/••••••")
+    }
+
+    func testASecretStoredSinceThatHoldsOneTheRunHadIsMaskedWhole() async throws {
+        let target: [String: Value] = ["project": .string(project.description), "request": .string(request)]
+        let run = try await executedRun(["overrides": ["url": "{{baseUrl}}/t0ken-secret.k3y-tail"]])
+
+        _ = try await fixture.success("create_variables", ["project": .string(project.description), "variables": [
+            ["key": "issued", "value": "t0ken-secret.k3y-tail", "secret": true]
+        ]])
+        let last = try await fixture.success("get_last_response", target)
+        let past = try await fixture.success("get_run", target.merging(["run": .string(run.description)]) { $1 })
+
+        for described in [last, past] {
+            XCTAssertEqual(described["response"]?["url"]?.stringValue, "\(server.baseURL)/••••••")
+            XCTAssertEqual(described["response"]?["body"]?.stringValue, "/•••••• auth=Bearer ••••••")
+        }
+    }
+
+    /// The history alone keeps digests, so a run still in memory must keep its secrets, as must one not over yet.
+    func testManyLaterRunsDontUnmaskAResponseStillInMemory() async throws {
+        let run = try await executedRun()
+        let live = RunStamp(id: RunID(), startedAt: .distantPast, spec: nil, environment: nil)
+        fixture.runner.liveStamps[RunKey(RequestNodeID(), in: project)] = live
+        fixture.runner.runSecrets.remember(["live"], for: live.id)
+        let later = (0..<RunSecretMemory.capacity).map { _ in RunID() }
+        later.forEach { fixture.runner.runSecrets.remember(["later"], for: $0) }
+        let other = try await fixture.success("create_request", [
+            "project": .string(project.description), "name": "Other", "http": ["url": "{{baseUrl}}/other"]
+        ])
+
+        _ = try await fixture.success("execute_request", [
+            "project": .string(project.description), "request": try XCTUnwrap(other["request"]?["id"])
+        ])
+
+        XCTAssertEqual(fixture.runner.runSecrets.secrets(of: run)?.contains("t0ken-secret"), true)
+        XCTAssertEqual(fixture.runner.runSecrets.secrets(of: live.id), ["live"])
+        XCTAssertEqual(later.prefix(4).map { fixture.runner.runSecrets.secrets(of: $0) }, [nil, nil, nil, ["later"]])
+    }
+
+    func testAWithheldRunsFailureKeepsOnlyItsKind() async throws {
+        _ = try await fixture.success("update_request", [
+            "project": .string(project.description), "request": .string(request),
+            "scripts": ["preRequest": #"throw new Error(btoa("user:" + rq.variables.get("token")))"#]
+        ])
+        let run = try await executedRun()
+        let known = try await describedAfterRelaunch(run, in: project)
+
+        _ = try await fixture.success("delete_variables", ["project": .string(project.description), "keys": ["token"]])
+        let forgotten = try await describedAfterRelaunch(run, in: project)
+
+        XCTAssertNotNil(known["failure"]?["message"])
+        XCTAssertEqual(forgotten["failure"], ["kind": "script"])
+        XCTAssertNotNil(forgotten["withheld"])
+    }
+
+    /// Reads `run` now, then as after a relaunch, when only its history can tell whether it holds a secret nothing keeps.
+    private func assertWithheldOnceForgotten(
+        _ isWithheld: Bool,
+        _ run: RunID,
+        in project: ProjectID,
+        line: UInt = #line
+    ) async throws {
+        let arguments: [String: Value] = ["project": .string(project.description), "request": .string(request), "run": .string(run.description)]
+        let past = try await fixture.success("get_run", arguments, line: line)
+        let later = try await describedAfterRelaunch(run, in: project, line: line)
+
+        XCTAssertFalse(MCPJSON.text(.object(past)).contains("t0ken-secret"), line: line)
+        XCTAssertFalse(MCPJSON.text(.object(later)).contains("t0ken-secret"), line: line)
+        XCTAssertNotNil(past["response"]?["body"], line: line)
+        XCTAssertEqual(later["response"]?["body"] == nil, isWithheld, line: line)
+        XCTAssertEqual(later["withheld"] != nil, isWithheld, line: line)
+    }
+
+    private func describedAfterRelaunch(_ run: RunID, in project: ProjectID, line: UInt = #line) async throws -> [String: Value] {
+        let relaunched = fixture.relaunchedRunner()
+        let stored = await relaunched.history.exchange(run, for: try XCTUnwrap(RequestNodeID(string: request)), in: project)
+        return MCPExecutionTools.describeRecorded(
+            try XCTUnwrap(stored, line: line),
+            mask: relaunched.maskingSecrets(in: project),
+            runner: relaunched
+        )
+    }
+
     func testClearingARequestOrAProjectEmptiesItsHistory() async throws {
         _ = try await execute()
 
@@ -109,6 +235,11 @@ final class MCPHistoryToolsTests: XCTestCase {
         XCTAssertEqual(changed["historySizeLimit"], "1GB")
         XCTAssertEqual(fixture.settings.settings.historyRetention, .week)
         XCTAssertTrue(refused.contains("day, week, month, quarter, forever"), refused)
+    }
+
+    private func executedRun(_ extra: [String: Value] = [:]) async throws -> RunID {
+        let executed = try await execute(extra)
+        return try XCTUnwrap(executed["run"]?.stringValue.flatMap(RunID.init(string:)))
     }
 
     private func execute(_ extra: [String: Value] = [:]) async throws -> [String: Value] {

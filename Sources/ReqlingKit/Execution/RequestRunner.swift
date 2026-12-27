@@ -70,8 +70,8 @@ public final class RequestRunner {
     /// post-response scripts finish, or before `run` takes it up, still records it (`recordLiveRuns`). Each transport
     /// sets it as it drops its live record, in the same turn, so no quit falls between them; `run` and `detach` clear it.
     @ObservationIgnored var pendingPostExchanges: [RunKey: RequestExchange] = [:]
-    /// What recorded runs' scripts made secret, kept in memory only (`RequestRunner+Scripts`).
-    @ObservationIgnored var scriptSecrets = ScriptSecretMemory()
+    /// The secrets each saved run could use or made, kept in memory only (`RequestRunner+Scripts`).
+    @ObservationIgnored var runSecrets = RunSecretMemory()
     /// One trust question per project at a time, which every run waiting on it shares.
     @ObservationIgnored var trustPrompts: [ProjectID: TrustPrompt] = [:]
     /// The folder or project run step each run belongs to, while it runs, so `cancel` can tell the step it was stopped.
@@ -172,7 +172,8 @@ public final class RequestRunner {
         let step = options.batchStep
         var stamp = RunStamp(id: RunID(), startedAt: Date(), spec: item?.kind, environment: environment)
         stamp.heldRunLocalSecrets = !(step?.carriedSecrets.isEmpty ?? true)
-        beginBatchStep(step, key: key, run: stamp.id, options: options)
+        rememberSecrets(of: stamp.id, in: project, options: options)
+        batchSteps[key] = step
         defer { endBatchStep(step, key: key) }
         // Taken now, so editing a script while the run waits on its response never changes what runs.
         let session = item.flatMap { scriptSession(for: $0, in: project, options: options, mode: .run) }
@@ -208,7 +209,7 @@ public final class RequestRunner {
                 return exchange
             }
             if options.unsaved == nil {
-                scriptSecrets.remember(session.secretValues, for: exchange.id)
+                runSecrets.remember(session.allSecretValues, for: exchange.id)
             }
         }
         finishBatchStep(step, session: session)
@@ -471,7 +472,8 @@ public final class RequestRunner {
         }
         step?.wasRecorded = true
         latest[RunKey(exchange.requestID, in: exchange.projectID)] = exchange
-        history.record(exchange)
+        runSecrets.trim(keeping: Set(latest.values.map(\.id)).union(liveStamps.values.map(\.id)))
+        history.record(exchange, secrets: runSecrets.secrets(of: exchange.id) ?? [])
         return exchange
     }
 }

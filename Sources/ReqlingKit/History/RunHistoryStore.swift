@@ -35,14 +35,17 @@ public struct RunHistoryStore: Sendable {
     }
 
     /// Writes the run, cut to the limits, as its request's newest; returns its entry, or `nil` when it could not be
-    /// written. A failed write loses only the history: the run itself is unaffected.
+    /// written. A failed write loses only the history: the run itself is unaffected. `secrets` are kept only as digests of
+    /// those the run holds.
     @discardableResult
-    func insert(_ exchange: RequestExchange) -> Entry? {
+    func insert(_ exchange: RequestExchange, secrets: Set<String> = []) -> Entry? {
         let folder = requestFolder(exchange.requestID, in: exchange.projectID)
         let url = runURL(exchange.id, in: folder)
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            let data = try JSONEncoder().encode(Self.fitted(exchange))
+            var stored = Self.fitted(exchange)
+            stored.secretDigests = try stored.digests(ofHeld: secrets)
+            let data = try JSONEncoder().encode(stored)
             try data.write(to: url, options: .atomic)
             let entry = Entry(summary: RunSummary(exchange), storedByteCount: data.count)
             var entries = entries(for: exchange.requestID, in: exchange.projectID)

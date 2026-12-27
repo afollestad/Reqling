@@ -1,7 +1,6 @@
 import Foundation
 import MCP
 @testable import ReqlingKit
-import ReqlingScriptProtocol
 import XCTest
 
 extension MCPExecutionToolsTests {
@@ -25,7 +24,7 @@ extension MCPExecutionToolsTests {
 
     func testABodyThatMaskingShortensIsStillMaskedWhereItIsCut() {
         let secret = String(repeating: "s", count: 1_000)
-        let mask = SecretMask([SecretRedaction(secrets: [secret])])
+        let mask = SecretMask(secrets: [secret])
         for count in [100, 1_000] {
             let body = Data(String(repeating: secret + ",", count: count).utf8)
 
@@ -47,9 +46,15 @@ extension MCPExecutionToolsTests {
         XCTAssertTrue(described.isCut)
     }
 
+    func testASecretInsideOneAddedLaterLeavesNoneOfItShowing() {
+        let mask = SecretMask(secrets: ["t0ken"]).adding(["t0ken-secret"])
+
+        XCTAssertEqual(mask("t0ken t0ken-secret"), "\(TemplateResolver.mask) \(TemplateResolver.mask)")
+    }
+
     func testASecretIsFoundInTheEncodingsServersUse() {
         let secrets = ["t0ken-secret", "pässword12", "p€ss–word’1", "пароль-секрет"]
-        let mask = SecretMask([SecretRedaction(secrets: secrets)])
+        let mask = SecretMask(secrets: Set(secrets))
         for secret in secrets {
             for encoding in [String.Encoding.utf8, .utf16, .utf16LittleEndian, .utf16BigEndian, .windowsCP1252] {
                 guard let bytes = "{\"a\":\"\(secret)\"}".data(using: encoding) else {
@@ -65,7 +70,7 @@ extension MCPExecutionToolsTests {
         // Its base64 holds a `+` and a `/`, which URL-safe base64 writes otherwise.
         let key = Data((0..<32).map { 255 - $0 * 7 }), encoded = key.base64EncodedString()
         for secret in [encoded, encoded.replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").filter { $0 != "=" }] {
-            let mask = SecretMask([SecretRedaction(secrets: [secret])])
+            let mask = SecretMask(secrets: [secret])
 
             XCTAssertTrue(mask.finds(in: Data([0xFF]) + key), secret)
             XCTAssertFalse(mask.finds(in: Data([0xFF]) + key.dropLast()), secret)
@@ -103,7 +108,7 @@ extension MCPExecutionToolsTests {
             let described = MCPExecutionTools.webSocket(
                 record,
                 cachedCut: false,
-                mask: SecretMask([SecretRedaction(secrets: ["t0ken-secret"])])
+                mask: SecretMask(secrets: ["t0ken-secret"])
             )
 
             let handshake = described["handshake"]?.objectValue ?? [:]

@@ -78,7 +78,8 @@ public final class RunHistory {
         writer.latest(for: request, in: project)
     }
 
-    func record(_ exchange: RequestExchange) {
+    /// `secrets` are those the run could use or made.
+    func record(_ exchange: RequestExchange, secrets: Set<String> = []) {
         let key = RunKey(exchange.requestID, in: exchange.projectID)
         // Loaded before the save is queued, which the read would otherwise wait out. A list not yet read needs nothing:
         // reading it waits for this save.
@@ -87,7 +88,7 @@ public final class RunHistory {
         lists[key]?.removeAll { $0.id == summary.id }
         lists[key]?.insert(summary, at: 0)
         outcomes[exchange.projectID]?[exchange.requestID] = summary.outcomeKind
-        writer.save(exchange, policy: policy, now: now(), onRemove: removalHandler)
+        writer.save(exchange, secrets: secrets, policy: policy, now: now(), onRemove: removalHandler)
         revision += 1
     }
 

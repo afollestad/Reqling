@@ -132,6 +132,15 @@ extension RequestRunner {
         return await valueUnlessCancelled(of: prompt)
     }
 
+    /// Notes the secrets a run could use before any exchange exists, so an agent reading a stream still open has it masked.
+    func rememberSecrets(of run: RunID, in project: ProjectID, options: RunOptions) {
+        guard options.unsaved == nil else {
+            return
+        }
+        let carried = options.batchStep?.carriedSecrets ?? []
+        runSecrets.remember(secretValues(in: project, variableOverrides: options.variableOverrides).union(carried), for: run)
+    }
+
     /// Runs the pre-request phase, when trusted; returns the failure that stops the run, if its scripts failed or were
     /// stopped. What they set is committed either way, except in a preview. `key` is the run's, for `scriptPhases`; a
     /// preview has none.
@@ -148,7 +157,7 @@ extension RequestRunner {
         }
         // Now, not when the run ends, so an agent reading a stream still open can have it masked.
         if let key, let run = liveStamps[key]?.id {
-            scriptSecrets.remember(session.secretValues, for: run)
+            runSecrets.remember(session.allSecretValues, for: run)
         }
         session.commit(to: library)
         switch outcome {
@@ -262,11 +271,12 @@ struct TrustPrompt {
     let task: Task<Bool?, Never>
 }
 
-/// The values each recorded run's scripts made secret, so masking a past run for an agent covers them too. Kept in
-/// memory only, never written anywhere: a run-local secret exists nowhere else once its run ends, and an agent reading
-/// a run after Reqling relaunched gets its response withheld instead (`ScriptReport.madeRunLocalSecrets`).
-struct ScriptSecretMemory {
-    /// The newest runs whose secrets are kept; older ones fall back to withholding.
+/// The secrets each recorded run could use and those its scripts made, so masking a past run for an agent covers one that
+/// has since been changed, deleted, or left in another project. Kept in memory only, never written anywhere: an agent
+/// reading a run after Reqling relaunched gets its response withheld instead when it holds a secret the project no longer
+/// has (`RequestExchange.isCovered(by:)`, `ScriptReport.madeRunLocalSecrets`).
+struct RunSecretMemory {
+    /// How many runs' secrets are kept, the newest; older ones fall back to withholding.
     static let capacity = 500
 
     private var secrets: [RunID: Set<String>] = [:]
@@ -276,12 +286,22 @@ struct ScriptSecretMemory {
         guard !values.isEmpty else {
             return
         }
-        if secrets.updateValue(values, forKey: run) == nil {
+        if secrets[run] == nil {
             order.append(run)
         }
-        if order.count > Self.capacity {
-            secrets[order.removeFirst()] = nil
+        secrets[run, default: []].formUnion(values)
+    }
+
+    /// Drops the oldest runs past the capacity, but none in `held`: the exchanges Reqling still has in memory, which only
+    /// the history's copies carry digests for.
+    mutating func trim(keeping held: @autoclosure () -> Set<RunID>) {
+        guard order.count > Self.capacity else {
+            return
         }
+        let held = held()
+        let dropped = Set(order.filter { !held.contains($0) }.prefix(order.count - Self.capacity))
+        order.removeAll(where: dropped.contains)
+        dropped.forEach { secrets[$0] = nil }
     }
 
     func secrets(of run: RunID) -> Set<String>? {

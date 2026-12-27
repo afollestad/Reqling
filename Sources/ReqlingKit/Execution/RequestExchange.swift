@@ -28,6 +28,9 @@ public struct RequestExchange: Hashable, Sendable, Codable {
     /// which nothing keeps once Reqling quits, so a later read of it can't mask them (`ScriptReport.madeRunLocalSecrets`
     /// says the same of values the run's own scripts made). `nil` otherwise, and for runs recorded before batches.
     public var heldRunLocalSecrets: Bool?
+    /// What came back holds of the secrets the run could use or made, as salted digests (`digests(ofHeld:)`), so a later read
+    /// can tell whether it can still be masked. Only the history sets it; `nil` when it holds none, and for older runs.
+    var secretDigests: Set<Data>?
 
     public enum Outcome: Hashable, Sendable, Codable {
         case response(HTTPResponseRecord)

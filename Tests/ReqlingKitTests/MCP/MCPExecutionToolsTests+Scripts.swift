@@ -109,17 +109,7 @@ extension MCPExecutionToolsTests {
 
         let last = try await fixture.success("get_last_response", arguments)
         let past = try await fixture.success("get_run", arguments.merging(["run": .string(run)]) { $1 })
-        fixture.runner.flushHistory()
-        let relaunched = RequestRunner(
-            library: fixture.library,
-            workspace: fixture.workspace,
-            settings: fixture.settings,
-            keychain: EmptyKeychain(),
-            pkcs12Probe: TLSFixtures.probe,
-            history: RunHistory(directory: fixture.storage.directory.file("Support/History"), settings: fixture.settings),
-            userAgent: "Reqling/1.0",
-            scripts: ScriptFixtures.realRunner
-        )
+        let relaunched = fixture.relaunchedRunner()
         let requestID = try XCTUnwrap(RequestNodeID(string: request))
         let runID = try XCTUnwrap(RunID(string: run))
         let exchange = await relaunched.history.exchange(runID, for: requestID, in: project)
@@ -164,7 +154,7 @@ extension MCPExecutionToolsTests {
             stream: ScriptStreamReport(itemKind: .event, handledCount: 4, skippedCount: 2, failedItem: 9, isInterrupted: true)
         )])
 
-        let described = MCPExecutionTools.scripts(report, mask: SecretMask([]))
+        let described = MCPExecutionTools.scripts(report, mask: SecretMask(secrets: []))
 
         let test = try XCTUnwrap(described["tests"]?.arrayValue?.first)
         XCTAssertEqual(test["counts"], ["passed": 3, "failed": 1, "skipped": 0] as Value)
@@ -175,7 +165,7 @@ extension MCPExecutionToolsTests {
         XCTAssertEqual(error["count"], 3)
         XCTAssertEqual(described["streamScripts"], ["items": .string("events"), "handled": 4, "skipped": 2, "stoppedAt": 9] as Value)
         XCTAssertEqual(described["scriptNotes"], ["Reqling quit before the stream scripts finished."])
-        let masked = MCPExecutionTools.scripts(report, mask: SecretMask([SecretRedaction(secrets: ["Type", "undefined"])]))
+        let masked = MCPExecutionTools.scripts(report, mask: SecretMask(secrets: ["Type", "undefined"]))
         XCTAssertEqual(masked["scriptErrors"]?.arrayValue?.first?["name"], .string("\(TemplateResolver.mask)Error"))
         XCTAssertEqual(masked["scriptErrors"]?.arrayValue?.first?["message"], .string("x is \(TemplateResolver.mask)"))
     }

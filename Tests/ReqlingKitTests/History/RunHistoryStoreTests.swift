@@ -30,6 +30,52 @@ final class RunHistoryStoreTests: XCTestCase {
         XCTAssertEqual(store.outcomes(in: key.projectID), [key.requestID: .succeeded])
     }
 
+    func testARunKnowsWhetherAMaskCoversTheSecretsItHolds() throws {
+        let secret = "t0ken-secret"
+        let key = RunKey(RequestNodeID(), in: ProjectID())
+        func frame(_ bytes: Data) -> RequestExchange.Outcome {
+            let message = WebSocketMessageRecord(direction: .received, format: .binary, text: bytes.base64EncodedString())
+            return .webSocket(WebSocketRecord(url: "wss://x", entries: [WebSocketEntry(sequence: 0, offset: 0, kind: .message(message))]))
+        }
+        func body(_ text: String) -> RequestExchange.Outcome {
+            HistoryFixtures.exchange(key, statusCode: 200, at: 1, body: Data(text.utf8)).outcome
+        }
+        let outcomes: [(RequestExchange.Outcome, Bool)] = [
+            (body("<\(secret)>"), true),
+            (body("UNUSED-SECRE T0KEN-SECRET"), true),
+            (body(Data("user:\(secret)".utf8).base64EncodedString()), true),
+            (body(String(repeating: "a", count: RunHistoryStore.bodyLimit) + secret), false),
+            (frame(Data("\(secret)!".utf8)), true),
+            (frame(try XCTUnwrap(secret.data(using: .utf16LittleEndian))), true),
+            (.failure(RunFailure(kind: .transport, message: "Masked as it ended")), false)
+        ]
+        func mask(_ secret: String) -> SecretMask {
+            SecretMask(secrets: [secret])
+        }
+
+        for (index, (outcome, holds)) in outcomes.enumerated() {
+            var exchange = HistoryFixtures.exchange(key, statusCode: 200, at: 1)
+            exchange.outcome = outcome
+            store.insert(exchange, secrets: [secret, "unused-secret", "ungenützt"])
+            let stored = try XCTUnwrap(store.load(exchange.id, for: key.requestID, in: key.projectID))
+
+            XCTAssertTrue(stored.isCovered(by: mask(secret)), "\(index)")
+            XCTAssertEqual(stored.isCovered(by: mask("unused-secret")), !holds, "\(index)")
+        }
+    }
+
+    func testARunHoldingTheBytesABase64SecretStandsForIsCoveredByIt() throws {
+        let key = RunKey(RequestNodeID(), in: ProjectID())
+        let bytes = Data("raw-key-bytes".utf8)
+        let exchange = HistoryFixtures.exchange(key, statusCode: 200, at: 1, body: bytes)
+
+        store.insert(exchange, secrets: [bytes.base64EncodedString()])
+        let stored = try XCTUnwrap(store.load(exchange.id, for: key.requestID, in: key.projectID))
+
+        XCTAssertFalse(stored.isCovered(by: SecretMask(secrets: [])))
+        XCTAssertTrue(stored.isCovered(by: SecretMask(secrets: [bytes.base64EncodedString()])))
+    }
+
     func testABodyOverTheLimitIsCutButItsSummaryKeepsTheFullSize() throws {
         let key = RunKey(RequestNodeID(), in: ProjectID())
         let body = Data(repeating: 0x61, count: RunHistoryStore.bodyLimit + 10)

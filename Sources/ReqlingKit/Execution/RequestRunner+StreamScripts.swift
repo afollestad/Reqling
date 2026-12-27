@@ -45,7 +45,7 @@ extension RequestRunner {
                 session.commitStream(to: library)
                 // Now, not when the run ends, so an agent reading the stream while it's open can have it masked.
                 if let run = liveStamps[key]?.id {
-                    scriptSecrets.remember(session.secretValues, for: run)
+                    runSecrets.remember(session.allSecretValues, for: run)
                 }
                 refreshIfChanged()
                 if publishes, let live, isCurrent() {

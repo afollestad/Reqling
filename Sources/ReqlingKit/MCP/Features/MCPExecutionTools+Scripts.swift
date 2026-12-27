@@ -176,21 +176,23 @@ extension MCPExecutionTools {
     private static let withheldKeeps: [String: Set<String>] = [
         "response": ["status", "durationMs", "byteCount", "protocol", "tlsVersion"],
         "call": ["rpc", "kind", "sentCount", "receivedCount", "durationMs", "status"],
-        "connection": ["subprotocol", "sentCount", "receivedCount", "durationMs", "end"]
+        "connection": ["subprotocol", "sentCount", "receivedCount", "durationMs", "end"],
+        "failure": ["kind"]
     ]
 
     /// A recorded run as `get_last_response` and `get_run` return it, masked with `mask` (the project's secrets) and
-    /// the values the run's scripts made secret, which Reqling keeps until it quits. A run whose scripts made run-local
-    /// secrets, or that held ones an earlier step of its folder or project run made, can't be masked once Reqling no
-    /// longer holds them, so its response is withheld instead.
+    /// the run's own, which Reqling keeps until it quits. One that holds a secret the project no longer has, whose scripts
+    /// made run-local ones, or that held ones an earlier step of its folder or project run made, can't be masked after
+    /// that, so its response is withheld instead.
     @MainActor
     static func describeRecorded(_ exchange: RequestExchange, mask: SecretMask, runner: RequestRunner) -> [String: Value] {
-        if let secrets = runner.scriptSecrets.secrets(of: exchange.id) {
-            return describe(exchange, mask: mask.following(SecretRedaction(secrets: secrets, coveringBase64: true)))
+        if let secrets = runner.runSecrets.secrets(of: exchange.id) {
+            return describe(exchange, mask: mask.adding(secrets))
         }
         var description = describe(exchange, mask: mask)
         let made = exchange.scriptReport?.madeRunLocalSecrets == true
-        guard made || exchange.heldRunLocalSecrets == true else {
+        let held = exchange.heldRunLocalSecrets == true
+        guard made || held || !exchange.isCovered(by: mask) else {
             return description
         }
         for (key, kept) in withheldKeeps {
@@ -205,10 +207,13 @@ extension MCPExecutionTools {
             description[key] = .object(payload)
         }
         let cause = made
-            ? "This run's scripts made values secret for that run only"
-            : "This run used values an earlier request of its folder or project run made secret for that run only"
-        description["withheld"] = .string("\(cause), which Reqling no longer holds, so its response can't be masked and is left "
-            + "out. Send the request again to read one.")
+            ? "This run's scripts made values secret for that run only, which Reqling no longer holds"
+            : held
+                ? "This run used values an earlier request of its folder or project run made secret for that run only, which Reqling "
+                    + "no longer holds"
+                : "This run's result holds a secret this project doesn't have now, such as one changed, deleted, or left in another "
+                    + "project since"
+        description["withheld"] = .string("\(cause), so its result can't be masked and is left out. Send the request again to read one.")
         return description
     }
 }

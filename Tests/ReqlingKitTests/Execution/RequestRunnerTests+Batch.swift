@@ -463,12 +463,12 @@ extension RequestRunnerTests {
         runner.flushHistory()
         let relaunched = makeRunner()
         let stored = try XCTUnwrap(relaunched.exchange(for: echoID, in: project.id))
-        let description = MCPExecutionTools.describeRecorded(stored, mask: SecretMask([]), runner: relaunched)
+        let description = MCPExecutionTools.describeRecorded(stored, mask: SecretMask(secrets: []), runner: relaunched)
 
         XCTAssertEqual(server.requests.last?.uri, "/echo?sig=s3cret-sig", "The next step resolves it")
         XCTAssertFalse(echo.request?.url.contains("s3cret-sig") ?? true, "Shown masked")
         XCTAssertEqual(echo.heldRunLocalSecrets, true)
-        XCTAssertTrue(runner.scriptSecrets.secrets(of: echo.id)?.contains("s3cret-sig") ?? false)
+        XCTAssertTrue(runner.runSecrets.secrets(of: echo.id)?.contains("s3cret-sig") ?? false)
         XCTAssertNotNil(description["withheld"], "Once Reqling no longer holds it, the response is left out")
         XCTAssertFalse(MCPJSON.text(.object(description)).contains("s3cret-sig"))
     }

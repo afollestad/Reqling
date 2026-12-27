@@ -64,6 +64,21 @@ final class MCPFixture {
         storage.library
     }
 
+    /// A runner that holds only what's on disk, as after a relaunch.
+    func relaunchedRunner() -> RequestRunner {
+        runner.flushHistory()
+        return RequestRunner(
+            library: library,
+            workspace: workspace,
+            settings: settings,
+            keychain: EmptyKeychain(),
+            pkcs12Probe: TLSFixtures.probe,
+            history: RunHistory(directory: storage.directory.file("Support/History"), settings: settings),
+            userAgent: "Reqling/1.0",
+            scripts: ScriptFixtures.realRunner
+        )
+    }
+
     func cleanUp() {
         protoWorkspaces.retain(only: [])
         storage.directory.remove()

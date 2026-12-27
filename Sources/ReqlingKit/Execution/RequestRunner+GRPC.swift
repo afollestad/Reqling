@@ -428,13 +428,18 @@ extension RequestRunner {
     /// one off, or put another value before it, and read a response from before. Take it before a run starts, so a
     /// request deleted meanwhile cannot leave the output unmasked.
     func maskingSecrets(in project: ProjectID, variableOverrides: [String: String] = [:]) -> SecretMask {
+        SecretMask(secrets: secretValues(in: project, variableOverrides: variableOverrides))
+    }
+
+    /// The project's stored secrets, and what each environment resolves them to.
+    func secretValues(in project: ProjectID, variableOverrides: [String: String]) -> Set<String> {
         // Before the values are read, so a secret the run is about to read again is masked as well.
         library.reloadSecretsIfUnread(for: project)
         guard let document = library.document(project) else {
-            return SecretMask([])
+            return []
         }
         let currentValues = library.currentValues.snapshot(for: project)
-        let secrets = document.allEnvironments.reduce(into: Set<String>()) { secrets, environment in
+        return document.allEnvironments.reduce(into: Set<String>()) { secrets, environment in
             let scope = VariableScope(
                 global: library.globalEnvironment,
                 document: document,
@@ -448,6 +453,5 @@ extension RequestRunner {
             secrets.formUnion(stored)
             secrets.formUnion(stored.map { resolver.resolve($0).value })
         }
-        return SecretMask([SecretRedaction(secrets: secrets, coveringBase64: true)])
     }
 }

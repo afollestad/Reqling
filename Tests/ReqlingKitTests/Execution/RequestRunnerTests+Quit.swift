@@ -77,4 +77,35 @@ extension RequestRunnerTests {
         _ = await hanging.value
         _ = await unsavedRun.value
     }
+
+    func testQuittingDuringPostResponseScriptsNotesTheSecretsTheyMade() async throws {
+        let (arrivals, arrived) = AsyncStream<Void>.makeStream()
+        let server = try await TestHTTPServer.start { request in
+            guard request.uri == "/hang" else {
+                return .text(#"{"token": "t0k3n-value"}"#)
+            }
+            arrived.yield()
+            return .hang
+        }
+        servers.append(server)
+        let project = try scriptedProject(base: server.baseURL)
+        try setScripts(project, request: project.profile.id, ScriptSet(postResponse: """
+        rq.environment.set("token", rq.response.json().token, { secret: true })
+        await rq.sendRequest("\(server.baseURL)/hang")
+        """))
+        let key = RunKey(project.profile.id, in: project.id)
+        let runner = makeRunner()
+
+        let run = Task { await runner.run(key.requestID, in: key.projectID) }
+        for await _ in arrivals {
+            break
+        }
+        runner.recordLiveRuns()
+        _ = await run.value
+        runner.flushHistory()
+
+        let recorded = try XCTUnwrap(runner.history.latest(for: key.requestID, in: key.projectID))
+        XCTAssertFalse(recorded.isCovered(by: SecretMask(secrets: [])))
+        XCTAssertTrue(recorded.isCovered(by: SecretMask(secrets: ["t0k3n-value"])))
+    }
 }

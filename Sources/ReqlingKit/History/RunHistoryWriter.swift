@@ -37,12 +37,13 @@ final class RunHistoryWriter: Sendable {
     /// Writes the run, then prunes under `policy`, reporting any runs that took.
     func save(
         _ exchange: RequestExchange,
+        secrets: Set<String> = [],
         policy: RunHistoryPolicy,
         now: Date,
         onRemove: @escaping @Sendable (Removal) -> Void
     ) {
         queue.async { [self] in
-            guard let entry = store.insert(exchange) else {
+            guard let entry = store.insert(exchange, secrets: secrets) else {
                 return
             }
             let key = RunKey(exchange.requestID, in: exchange.projectID)
