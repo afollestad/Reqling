@@ -155,6 +155,15 @@ extension WorkspaceStateStore {
         state.projects.values.reduce(into: []) { $0.formUnion($1.identityFiles) }
     }
 
+    /// Marks the files that `document`'s client certificates read, with its folder at `root`.
+    func markIdentityFiles(of document: ProjectDocument, at root: URL) {
+        let references = document.identityReferences
+        if !references.isEmpty {
+            let resolver = ProjectPathResolver(projectRoot: root, workspace: self, project: document.id)
+            markIdentityFiles(resolver.resolvedPaths(of: references), in: document.id)
+        }
+    }
+
     /// Marks `paths`, resolved, as client certificate or key files for good.
     public func markIdentityFiles(_ paths: Set<String>, in project: ProjectID) {
         guard !paths.isSubset(of: projectState(project).identityFiles) else {

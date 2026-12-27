@@ -151,10 +151,9 @@ public struct ProjectLifecycle {
     /// Marks the files `document`'s client certificates read as readable only for TLS, so nothing else can send them.
     /// Called on load, when certificates are chosen (window and MCP), and before sync applies another Mac's change.
     public func markIdentityFiles(of document: ProjectDocument) {
-        guard let resolver = pathResolver(for: document.id) else {
-            return
+        if let project = library.project(document.id) {
+            workspace.markIdentityFiles(of: document, at: project.url)
         }
-        workspace.markIdentityFiles(resolver.resolvedPaths(of: document.identityReferences), in: document.id)
     }
 
     /// The resolver for `project`'s file references: its folder, and this Mac's paths for its local ones.

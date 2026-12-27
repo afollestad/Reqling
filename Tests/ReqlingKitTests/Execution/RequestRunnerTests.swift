@@ -334,6 +334,40 @@ final class RequestRunnerTests: XCTestCase {
         XCTAssertEqual(exchange.failure, RunFailure(kind: .invalidRequest, message: "The request no longer exists."))
     }
 
+    /// `git pull` can add a certificate, or point the link to its key elsewhere, while Reqling is open.
+    func testAnotherProjectsClientKeyThatArrivesWhileOpenIsNotSentAsABody() async throws {
+        let server = try await echoServer()
+        let sender = try makeProject(base: server.baseURL)
+        let owner = try fixture.library.createProject(named: "Owner")
+        let folder = fixture.projectURL(owner)
+        let repository = folder.deletingLastPathComponent().appendingPathComponent(".git")
+        try FileManager.default.createDirectory(at: repository, withIntermediateDirectories: true)
+        for name in ["first.pem", "second.pem"] {
+            try Data(name.utf8).write(to: folder.appendingPathComponent(name))
+        }
+        func send(_ name: String) async throws -> RequestExchange {
+            try fixture.library.mutate(sender.id) { document in
+                let body = HTTPBody(mode: .binary, binary: BinaryBody(file: .relative("../\(folder.lastPathComponent)/\(name)")))
+                try document.updateRequest(sender.request) { $0.kind = .http(HTTPRequestSpec(method: .post, url: "{{base}}/key", body: body)) }
+            }
+            return await makeRunner().run(sender.request, in: sender.id)
+        }
+        let sent = try await send("first.pem")
+        XCTAssertNil(sent.failure)
+
+        let link = folder.appendingPathComponent("key.pem")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: folder.appendingPathComponent("first.pem"))
+        let entry = ClientCertificateEntry(hostPattern: "api.test", source: .pem(certificate: .relative("cert.pem"), key: .relative("key.pem")))
+        try fixture.library.mutate(owner) { $0.tls.clientCertificates = [entry] }
+        let first = try await send("first.pem")
+        try FileManager.default.removeItem(at: link)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: folder.appendingPathComponent("second.pem"))
+        let second = try await send("second.pem")
+
+        XCTAssertEqual([first, second].map(\.failure?.kind), [.invalidRequest, .invalidRequest])
+        XCTAssertEqual(server.requests.count, 1)
+    }
+
     func testProjectCertificatesDriveMutualTLS() async throws {
         let server = try await echoServer(tls: true)
         let fixtureProject = try makeProject(base: server.baseURL)

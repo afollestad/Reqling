@@ -93,6 +93,25 @@ extension RequestRunnerTests {
         XCTAssertTrue(runner.history.runs(for: project.login.id, in: project.id).isEmpty)
     }
 
+    /// The script runs before the run marks the project's certificate files for itself.
+    func testAScriptCantSendAClientKeyThatArrivedWhileReqlingWasOpen() async throws {
+        let server = try await fetchServer()
+        let project = try scriptedProject(base: server.baseURL)
+        try Data("key".utf8).write(to: fixture.projectURL(project.id).appendingPathComponent("key.pem"))
+        try fixture.library.mutate(project.id) { document in
+            let body = HTTPBody(mode: .binary, binary: BinaryBody(file: .relative("key.pem")))
+            try document.updateRequest(project.login.id) { $0.kind = .http(HTTPRequestSpec(method: .post, url: "{{base}}/login", body: body)) }
+            document.tls.clientCertificates = [
+                ClientCertificateEntry(hostPattern: "api.test", source: .pem(certificate: .relative("cert.pem"), key: .relative("key.pem")))
+            ]
+        }
+        try setScripts(project, request: project.profile.id, ScriptSet(preRequest: "await rq.runRequest('Login')"))
+
+        _ = await makeRunner().run(project.profile.id, in: project.id)
+
+        XCTAssertFalse(server.requests.contains { $0.uri.hasPrefix("/login") })
+    }
+
     func testARequestAScriptCantSendFailsWithoutGoingOutAndIsLoggedAsAnError() async throws {
         let server = try await fetchServer()
         let project = try scriptedProject(base: server.baseURL)

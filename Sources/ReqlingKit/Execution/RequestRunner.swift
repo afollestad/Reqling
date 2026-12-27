@@ -329,6 +329,17 @@ public final class RequestRunner {
         }
     }
 
+    /// What a run in `project` reads files through. It marks every project's client certificate files first: one that an
+    /// outside edit added, or a link pointed elsewhere, since `ProjectLifecycle` marked them would go out as a body.
+    func pathResolver(for project: LibraryProject) -> ProjectPathResolver {
+        for other in library.projects {
+            if let document = other.document {
+                workspace.markIdentityFiles(of: document, at: other.url)
+            }
+        }
+        return ProjectPathResolver(projectRoot: project.url, workspace: workspace, project: project.id)
+    }
+
     /// `session`, when the run has scripts, supplies the variables and request changes they left.
     func runContext(
         _ request: RequestNodeID,
@@ -374,7 +385,7 @@ public final class RequestRunner {
             document: document,
             resolver: resolver,
             redaction: redaction,
-            paths: ProjectPathResolver(projectRoot: project.url, workspace: workspace, project: projectID),
+            paths: pathResolver(for: project),
             environmentName: environment.name
         )
     }
