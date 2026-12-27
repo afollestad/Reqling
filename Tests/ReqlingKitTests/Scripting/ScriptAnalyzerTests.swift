@@ -130,6 +130,14 @@ final class ScriptAnalyzerTests: XCTestCase {
         XCTAssertEqual(warnings("rq.expect(1).to.be.true\n_.whatever(1)\nlocal.thing"), [], "Open types and locals are never warned about")
     }
 
+    /// As they run, whichever word comes before them.
+    func testPostmansResponseAssertionsTakeEachOthersAndExpects() {
+        let working = ["have.property('code')", "not.be.an('array')", "be.unauthorised", "be.status(200)", "status(200)", "have.success", "not.ok"]
+        XCTAssertEqual(warnings(working.map { "pm.response.to.\($0)" }.joined(separator: "\n"), phase: .postResponse), [])
+        XCTAssertEqual(warnings("pm.response.to.have.jsonSchema({})", phase: .postResponse).count, 1)
+        XCTAssertEqual(warnings("pm.response.to.be.teapot", phase: .postResponse).count, 1)
+    }
+
     func testAParameterHidesAGlobalOnlyWithinItsFunction() {
         let script = """
         rq.test("x", (rq) => rq.nope)

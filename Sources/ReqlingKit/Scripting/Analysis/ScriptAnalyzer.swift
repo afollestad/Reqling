@@ -194,7 +194,8 @@ extension ScriptAnalyzer {
         case .unknown:
             return MemberLookup()
         }
-        let candidates = receiver.members(named: name)
+        let receivers = [receiver] + receiver.alsoHas.compactMap(catalog.type)
+        let candidates = receivers.lazy.map { $0.members(named: name) }.first { !$0.isEmpty } ?? []
         let applicable = candidates.filter { $0.applies(to: context.phase, protocols: context.protocols) }
         // Failing that, the one for the script's protocol, whose problem is its phase.
         guard let member = applicable.first ?? candidates.first(where: { $0.matches(protocols: context.protocols) }) ?? candidates.first else {

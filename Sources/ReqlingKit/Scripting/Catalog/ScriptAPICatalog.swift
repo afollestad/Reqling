@@ -31,12 +31,16 @@ public struct ScriptType: Sendable, Hashable {
     /// Standard library objects, the vendored libraries, and assertion chains list a documented subset: a name they
     /// don't list is no mistake, and the conformance test doesn't walk them.
     public let isOpen: Bool
+    /// Types whose members it has too, the first that has a name winning. Not in `members`, each of which the
+    /// conformance test reads, as reading an assertion such as `to.be.true` checks it and throws.
+    let alsoHas: [String]
 
-    init(_ name: String, _ summary: String, isOpen: Bool = false, members: [ScriptMember]) {
+    init(_ name: String, _ summary: String, isOpen: Bool = false, alsoHas: [String] = [], members: [ScriptMember]) {
         self.name = name
         self.summary = summary
         self.members = members
         self.isOpen = isOpen
+        self.alsoHas = alsoHas
     }
 
     /// The members named `name`; a response member can differ by protocol (`status` is a string for HTTP and an

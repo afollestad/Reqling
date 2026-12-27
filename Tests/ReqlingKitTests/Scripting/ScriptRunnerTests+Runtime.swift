@@ -6,7 +6,7 @@ import ReqlingTemplating
 import XCTest
 
 extension ScriptRunnerTests {
-    private func httpResponse(_ body: Data, code: Int = 200) -> ScriptResponseSnapshot {
+    func httpResponse(_ body: Data, code: Int = 200) -> ScriptResponseSnapshot {
         .http(ScriptHTTPResponse(
             code: code,
             status: "OK",

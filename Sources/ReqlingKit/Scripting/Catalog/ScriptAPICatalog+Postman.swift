@@ -81,18 +81,20 @@ extension ScriptAPICatalog {
         // Its JSON isn't this request's response's, whose keys `.responseJSON` would complete.
         ScriptType("PostmanSentResponse", "What a request `pm.sendRequest` sent got back.",
                    members: postmanResponseMembers(json: .any, equivalent: "IncomingResponse")),
-        ScriptType("PostmanAssertion", "Assertions about the response.", members: [
+        ScriptType("PostmanAssertion", "Assertions about the response.", alsoHas: ["PostmanHave", "PostmanBe", "Expectation"], members: [
             .property("have", .named("PostmanHave"), "Asserts what the response has."),
             .property("be", .named("PostmanBe"), "Asserts what the response is."),
             .property("not", .named("PostmanNegatedAssertion"), "Negates the assertion.")
         ]),
-        ScriptType("PostmanNegatedAssertion", "Negated assertions about the response.", members: [
+        ScriptType("PostmanNegatedAssertion", "Negated assertions about the response.", alsoHas: ["PostmanHave", "PostmanBe", "Expectation"],
+                   members: [
             .property("have", .named("PostmanHave"), "Asserts what the response doesn't have."),
             .property("be", .named("PostmanBe"), "Asserts what the response isn't.")
         ]),
-        ScriptType("PostmanHave", "Asserts what the response has.", members: [
+        ScriptType("PostmanHave", "Asserts what the response has.", alsoHas: ["PostmanBe", "Expectation"], members: [
             .method("status", [ScriptParameter("status", .any, "A status code such as `200`, or a reason phrase such as `\"OK\"`.")], returns: .void,
                     "The status code, or reason phrase."),
+            .method("statusCode", [ScriptParameter("code", .number, "A status code such as `200`.")], returns: .void, "The status code."),
             .method("header", [ScriptParameter("name", .string, "The header's name, in any case."),
                                ScriptParameter("value", .string, "The value it must have.", isOptional: true)], returns: .void,
                     "The header, with the value when given."),
@@ -102,10 +104,25 @@ extension ScriptAPICatalog {
                                  ScriptParameter("value", .any, "The value at the path, compared as JSON.", isOptional: true)],
                     returns: .void, "A JSON body, with the dotted path, or the path's value.")
         ]),
-        ScriptType("PostmanBe", "Asserts what the response is.", members: [
+        ScriptType("PostmanBe", "Asserts what the response is.", alsoHas: ["PostmanHave", "Expectation"], members: [
             .property("ok", .void, "A 2xx response."),
             .property("success", .void, "A 2xx response."),
-            .property("json", .void, "A JSON body.")
+            .property("json", .void, "A JSON body."),
+            .property("withBody", .void, "A body that isn't empty."),
+            .property("info", .void, "A 1xx response."),
+            .property("redirection", .void, "A 3xx response."),
+            .property("clientError", .void, "A 4xx response."),
+            .property("serverError", .void, "A 5xx response."),
+            .property("error", .void, "A 4xx or 5xx response."),
+            .property("accepted", .void, "A 202 response."),
+            .property("withoutContent", .void, "A 204 response."),
+            .property("badRequest", .void, "A 400 response."),
+            .property("unauthorized", .void, "A 401 response."),
+            .property("unauthorised", .void, "A 401 response."),
+            .property("forbidden", .void, "A 403 response."),
+            .property("notFound", .void, "A 404 response."),
+            .property("notAcceptable", .void, "A 406 response."),
+            .property("rateLimited", .void, "A 429 response.")
         ])
     ]
 

@@ -2,8 +2,8 @@ import Foundation
 @testable import ReqlingKit
 import XCTest
 
-/// `rq.expect`'s assertions. One that can't judge what it's given must fail, even after `not`, since a check that quietly
-/// passes is worse than none.
+/// `rq.expect`'s assertions, and Postman's about a response. One that can't judge what it's given must fail, even after
+/// `not`, since a check that quietly passes is worse than none.
 extension ScriptRunnerTests {
     /// Each of `checks` run in a test of its own.
     private func outcomes(of checks: [String]) async -> [ScriptRun.Test] {
@@ -279,5 +279,65 @@ extension ScriptRunnerTests {
         let results = await outcomes(of: checks.map(\.0))
 
         XCTAssertEqual(results.map(\.message), checks.map(\.1))
+    }
+
+    func testPostmansStatusNamesHoldForTheirStatusesOnly() async throws {
+        let held = [
+            101: "info", 200: "ok success", 202: "ok success accepted", 204: "ok success withoutContent", 302: "redirection",
+            400: "clientError error badRequest", 401: "clientError error unauthorised unauthorized", 403: "clientError error forbidden",
+            404: "clientError error notFound", 406: "clientError error notAcceptable", 418: "clientError error",
+            429: "clientError error rateLimited", 503: "serverError error"
+        ]
+        // The names the editor knows, so one the runtime lacks throws here for every status.
+        let known = try XCTUnwrap(ScriptAPICatalog.standard.type("PostmanBe")).members.map(\.name).filter { !["json", "withBody"].contains($0) }
+        XCTAssertEqual(Set(held.values.flatMap { $0.split(separator: " ").map(String.init) }), Set(known))
+        let script = """
+        const names = "\(known.joined(separator: " "))".split(" ")
+        const passing = (check) => names.filter((name) => { try { check(name); return true } catch (error) { return false } })
+        console.log(passing((name) => pm.response.to.be[name]).join(" "))
+        const refuted = passing((name) => pm.response.to.not.be[name])
+        console.log(names.filter((name) => !refuted.includes(name)).join(" "))
+        """
+        for (status, names) in held {
+            let run = await fixtures.run(ScriptFixtures.input(.postResponse, [script], response: httpResponse(Data(), code: status)), blobs: [Data()])
+
+            let expected = Set(names.split(separator: " "))
+            XCTAssertEqual(run.console.map { Set($0.split(separator: " ")) }, [expected, expected], "\(status)")
+        }
+    }
+
+    func testPostmansResponseAssertionsChainAndRefuseOtherNames() async {
+        let passing = [
+            "to.be.ok.and.have.status(200)", "to.have.status(200).and.not.have.status(404)", "to.have.property('code', 200)",
+            "to.not.be.error.and.not.be.info", "to.be.json", "to.be.withBody", "to.have.statusCode('200')",
+            "to.have.property('to').and.ok", "to.be.status(200)", "to.have.success", "to.withBody", "to.have.header('Content-Type')", "to.have.body()"
+        ]
+        let failing = [
+            "to.be.ok.and.have.status(404)", "to.not.be.ok", "to.be.teapot", "to.not.be.teapot", "to.not.have.jsonSchema({})",
+            "to.not.have.statusReason('OK')", "to.have.status.teapot", "to.have.property('code').and.status(200)", "to.not.be.withBody",
+            "to.have.statusCode(404)", "to.not.have.statusCode(undefined)", "to.not.have.statusCode(null)", "to.not.have.status(undefined)",
+            "to.not.have.header(undefined)", "to.have.header('Content-Type', undefined)", "to.have.body(undefined)",
+            "to.not.be.json", "to.have.status('Created')", "to.have.header('X-No')", "to.have.header('Content-Type', 'text/html')",
+            "to.have.body('zz')", "to.have.jsonBody('nope')"
+        ]
+        let source = (passing + failing).map { "pm.test(\"\", () => { pm.response.\($0) })" }.joined(separator: "\n")
+        let body = Data("{}".utf8)
+
+        let run = await fixtures.run(ScriptFixtures.input(.postResponse, [source], response: httpResponse(body)), blobs: [body])
+
+        XCTAssertEqual(run.tests.map(\.result), passing.map { _ in .passed } + failing.map { _ in .failed })
+    }
+
+    func testPostmansRefusalsNameWhatTheyAreAbout() async {
+        let source = ["to.be.withBody", "to.be.teapot", "to.have.property('code').and.status(200)"]
+            .map { "pm.test(\"\", () => { pm.response.\($0) })" }.joined(separator: "\n")
+
+        let run = await fixtures.run(ScriptFixtures.input(.postResponse, [source], response: httpResponse(Data())), blobs: [Data()])
+
+        XCTAssertEqual(run.tests.map(\.message), [
+            "expected the response to have a body",
+            "pm.response.to.teapot is not supported in Reqling scripts.",
+            "expect(…).status is not supported in Reqling scripts."
+        ])
     }
 }

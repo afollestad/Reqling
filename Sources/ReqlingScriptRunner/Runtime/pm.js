@@ -82,76 +82,97 @@
     return response;
   }
 
-  /// Assertions about `response`: `pm.response`'s, or a response `pm.sendRequest` got.
-  function responseAssertions(response, negate) {
-    const check = (passed, positive, negative) => {
-      if (passed === negate) {
-        throw new Error(negate ? negative : positive);
+  /// Postman's names for a status code, or for the first digit of several.
+  const statusChecks = {
+    ok: [2], success: [2], info: [1], redirection: [3], clientError: [4], serverError: [5], error: [4, 5],
+    accepted: [202], withoutContent: [204], badRequest: [400], unauthorised: [401], unauthorized: [401], forbidden: [403],
+    notFound: [404], notAcceptable: [406], rateLimited: [429],
+  };
+
+  /// `rq.expect`'s assertions about `subject`, Postman's view of `response`, with Postman's own for responses.
+  function responseAssertion(response, subject) {
+    return internals.assertion(subject, 'pm.response.to', (check) => {
+      const properties = {
+        json() {
+          let isJSON = true;
+          try {
+            response.json();
+          } catch (error) {
+            isJSON = false;
+          }
+          return check(isJSON, () => 'expected the response body to be JSON', () => 'expected the response body to not be JSON');
+        },
+        withBody() {
+          return check(response.text().length > 0, () => 'expected the response to have a body', () => 'expected the response to not have a body');
+        },
+      };
+      for (const [name, statuses] of Object.entries(statusChecks)) {
+        const wanted = statuses.map((status) => (status < 10 ? `${status}xx` : String(status))).join(' or ');
+        properties[name] = () => {
+          const { code } = response;
+          const passed = statuses.some((status) => status === (status < 10 ? Math.floor(code / 100) : code));
+          return check(passed, () => `expected a ${wanted} response but got ${code}`, () => `expected a response other than ${wanted} but got ${code}`);
+        };
       }
-    };
-    const have = Object.freeze({
-      status(expected) {
-        const passed = typeof expected === 'number' ? response.code === expected : response.status === String(expected);
-        check(passed, `expected response to have status ${expected} but got ${response.code}`, `expected response to not have status ${expected}`);
-      },
-      header(name, value) {
-        const actual = response.headers.get(name);
-        const passed = actual !== undefined && (value === undefined || actual === String(value));
-        check(passed, `expected response to have header ${name}${value === undefined ? '' : `: ${value}`}`, `expected response to not have header ${name}`);
-      },
-      body(expected) {
-        const text = response.text();
-        const passed = expected === undefined ? text.length > 0
-          : expected instanceof RegExp ? expected.test(text) : text === String(expected);
-        check(passed, 'expected the response body to match', 'expected the response body to not match');
-      },
-      jsonBody(path, value) {
-        let json;
-        try {
-          json = response.json();
-        } catch (error) {
-          check(false, 'expected the response body to be JSON', 'expected the response body to not be JSON');
-          return;
-        }
-        if (path === undefined) {
-          check(true, '', 'expected the response body to not be JSON');
-          return;
-        }
-        const found = String(path).split('.').reduce(
-          (current, key) => (current !== null && current !== undefined ? current[key] : undefined),
-          json
-        );
-        const passed = arguments.length < 2 ? found !== undefined : JSON.stringify(found) === JSON.stringify(value);
-        check(passed, `expected the response body to have ${path}${arguments.length < 2 ? '' : ` of ${JSON.stringify(value)}`}`, `expected the response body to not have ${path}`);
-      },
+      const methods = {
+        status(expected) {
+          if (typeof expected !== 'string' && !(expected > 0)) {
+            fail(`status takes a status code or a reason phrase, not ${expected}`);
+          }
+          const passed = typeof expected === 'number' ? response.code === expected : response.status === String(expected);
+          return check(passed, () => `expected response to have status ${expected} but got ${response.code}`, () => `expected response to not have status ${expected}`);
+        },
+        statusCode(expected) {
+          if (!(Number(expected) > 0)) {
+            fail(`statusCode takes a status code, not ${expected}`);
+          }
+          const passed = response.code === Number(expected);
+          return check(passed, () => `expected response to have status code ${expected} but got ${response.code}`, () => `expected response to not have status code ${expected}`);
+        },
+        header(name, value) {
+          if (typeof name !== 'string') {
+            fail(`header takes a header's name, not ${name}`);
+          }
+          if (arguments.length > 1 && value === undefined) {
+            fail(`header ${name} has no value to compare with`);
+          }
+          const actual = response.headers.get(name);
+          const passed = actual !== undefined && (value === undefined || actual === String(value));
+          return check(passed, () => `expected response to have header ${name}${value === undefined ? '' : `: ${value}`}`, () => `expected response to not have header ${name}`);
+        },
+        body(expected) {
+          if (arguments.length > 0 && expected === undefined) {
+            fail('body has nothing to compare with');
+          }
+          const text = response.text();
+          const passed = expected === undefined ? text.length > 0
+            : expected instanceof RegExp ? expected.test(text) : text === String(expected);
+          return check(passed, () => 'expected the response body to match', () => 'expected the response body to not match');
+        },
+        jsonBody(path, value) {
+          let json;
+          try {
+            json = response.json();
+          } catch (error) {
+            return check(false, () => 'expected the response body to be JSON', () => 'expected the response body to not be JSON');
+          }
+          if (path === undefined) {
+            return check(true, () => '', () => 'expected the response body to not be JSON');
+          }
+          const found = String(path).split('.').reduce(
+            (current, key) => (current !== null && current !== undefined ? current[key] : undefined),
+            json
+          );
+          const passed = arguments.length < 2 ? found !== undefined : JSON.stringify(found) === JSON.stringify(value);
+          return check(passed, () => `expected the response body to have ${path}${arguments.length < 2 ? '' : ` of ${JSON.stringify(value)}`}`, () => `expected the response body to not have ${path}`);
+        },
+      };
+      return { methods, properties };
     });
-    const be = Object.freeze({
-      get ok() {
-        const code = response.code;
-        check(code >= 200 && code < 300, `expected a 2xx response but got ${code}`, `expected a response other than 2xx but got ${code}`);
-        return undefined;
-      },
-      get success() {
-        return be.ok;
-      },
-      get json() {
-        let isJSON = true;
-        try {
-          response.json();
-        } catch (error) {
-          isJSON = false;
-        }
-        check(isJSON, 'expected the response body to be JSON', 'expected the response body to not be JSON');
-        return undefined;
-      },
-    });
-    return { have, be };
   }
 
   /// Postman's view of an HTTP response: `rq.response`, or what `rq.sendRequest` got.
   function buildResponse(response) {
-    const positive = responseAssertions(response, false);
-    const negative = responseAssertions(response, true);
     return Object.freeze({
       code: response.code,
       status: response.status,
@@ -160,7 +181,9 @@
       size: () => response.size,
       text: () => response.text(),
       json: () => response.json(),
-      to: Object.freeze({ have: positive.have, be: positive.be, not: Object.freeze({ have: negative.have, be: negative.be }) }),
+      get to() {
+        return responseAssertion(response, this);
+      },
     });
   }
 

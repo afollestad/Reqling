@@ -180,10 +180,12 @@
     });
   }
 
-  /// An assertion about `state.actual`. Each word reads on to a new one, so an expectation a script keeps never changes
-  /// under it.
-  function assertion(state) {
-    const reading = (changes) => assertion({ ...state, ...changes });
+  /// An assertion about `state.actual`, named `subject` in what it refuses. `extend` gives it assertions of its own, as
+  /// `{ methods, properties }`, from its `check`. Each word reads on to a new one, so an expectation a script keeps
+  /// never changes under it.
+  function assertion(state, subject, extend) {
+    // A property read from the subject is a value like any other, without what `extend` gives.
+    const reading = (changes) => ('actual' in changes ? assertion({ ...state, ...changes }, anyValue) : assertion({ ...state, ...changes }, subject, extend));
 
     /// Reads on with `changes`, or throws when the assertion doesn't hold, saying what `positive`, or after `not`
     /// `negative`, returns: showing a large value is slow, and most assertions hold.
@@ -196,7 +198,7 @@
 
     /// Throws even after `not`, for what this assertion can't judge either way.
     const refuse = (message) => fail(state.label + message);
-    const refuseName = (name) => refuse(`expect(…).${name} is not supported in Reqling scripts.`);
+    const refuseName = (name) => refuse(`${subject}.${name} is not supported in Reqling scripts.`);
 
     /// Refuses a comparison JavaScript would make by converting, as `null >= 0` is true, and one with `NaN` or an invalid
     /// date, which is false every way round and so would hold after `not`.
@@ -473,6 +475,8 @@
       empty: () => check(sizeOf(state.actual) === undefined ? refuse(`expected ${show(state.actual)} to have a length or size`) : sizeOf(state.actual) === 0, () => `expected ${show(state.actual)} to be empty`, () => `expected ${show(state.actual)} to not be empty`),
     };
 
+    const own = extend === undefined ? { methods: {}, properties: {} } : extend(check);
+
     return new Proxy({}, {
       get(target, name) {
         if (typeof name === 'symbol' || passThrough.has(name)) {
@@ -491,15 +495,22 @@
         if (isPromise(state.actual) && !typeAssertions.has(name)) {
           return refuse(notAwaited);
         }
-        if (Object.prototype.hasOwnProperty.call(properties, name)) {
-          return properties[name]();
+        for (const known of [own.properties, properties]) {
+          if (Object.prototype.hasOwnProperty.call(known, name)) {
+            return known[name]();
+          }
         }
-        return methodAssertions.has(name) ? refusingOthers(methods[aliases[name] || name], name, refuseName) : refuseName(name);
+        const method = Object.prototype.hasOwnProperty.call(own.methods, name) ? own.methods[name]
+          : methodAssertions.has(name) ? methods[aliases[name] || name] : undefined;
+        return method === undefined ? refuseName(name) : refusingOthers(method, name, refuseName);
       },
     });
   }
 
-  globalThis.rq.expect = (actual, label) => assertion({
-    actual, negate: false, deep: false, own: false, nested: false, label: label === undefined ? '' : `${label}: `,
-  });
+  /// What `assertion` calls a value it's given.
+  const anyValue = 'expect(…)';
+  const noFlags = { negate: false, deep: false, own: false, nested: false };
+
+  globalThis.rq.expect = (actual, label) => assertion({ ...noFlags, actual, label: label === undefined ? '' : `${label}: ` }, anyValue);
+  internals.assertion = (actual, subject, extend) => assertion({ ...noFlags, actual, label: '' }, subject, extend);
 })(globalThis.__rq);
