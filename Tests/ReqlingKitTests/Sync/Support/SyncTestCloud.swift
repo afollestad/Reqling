@@ -26,6 +26,8 @@ final class SyncTestCloud {
     var payloadLimit: Int?
     /// Why every save fails, as a full quota fails them, which drops them from the queue as iCloud does.
     var saveFailure: String?
+    /// Why deleting a zone fails, as a busy server fails it, which drops it from the queue as iCloud does.
+    var zoneDeletionFailure: String?
     private(set) var saveAttempts: [SyncRecordID: Int] = [:]
 
     func record(_ id: SyncRecordID) -> SyncRecord? {
@@ -77,6 +79,9 @@ final class SyncTestCloud {
     }
 
     func deleteZone(_ zone: SyncZone, reason: SyncZoneDeletionReason = .deleted) -> SyncSendResult {
+        if let zoneDeletionFailure {
+            return .failed(nil, zoneDeletionFailure)
+        }
         zones.remove(zone)
         // Sharing ends with the zone.
         shares[zone] = nil
@@ -379,6 +384,7 @@ extension SyncPendingChange {
     func isOpposite(of other: SyncPendingChange) -> Bool {
         switch (self, other) {
         case (.save(let saved), .delete(let deleted)), (.delete(let deleted), .save(let saved)): saved == deleted
+        case (.saveZone(let saved), .deleteZone(let deleted)), (.deleteZone(let deleted), .saveZone(let saved)): saved == deleted
         default: false
         }
     }

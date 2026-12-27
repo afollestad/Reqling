@@ -139,6 +139,10 @@ public final class LibrarySync {
         store?.state.clockSkew ?? 0
     }
 
+    /// When an edit was made that nothing dated, as to values kept while they couldn't sync: before any other, so what
+    /// iCloud holds wins, and only what it lacks goes up.
+    static let undated = Date(timeIntervalSince1970: 0)
+
     /// Asks for everything to be fetched again as soon as a sync can (`syncNow`), for a new reason, as when a project
     /// comes back, which a whole fetch that fell short before mustn't hold up.
     func requestRefetch() {
@@ -152,9 +156,10 @@ public final class LibrarySync {
         refetchRaised = true
     }
 
-    /// Changes to `id` this Mac couldn't take before arrive with a refetch.
+    /// Changes to `id` that couldn't be taken as they came, as while its files couldn't be read, arrive with a refetch;
+    /// not while one deleted on another Mac waits to go from here, which takes none.
     func refetchIfUnread(_ id: ProjectID) {
-        guard let store, store.state.unreadProjects.contains(id) else {
+        guard let store, store.state.unreadProjects.contains(id), !isTombstoned(.project(id)) else {
             return
         }
         store.update { $0.unreadProjects.remove(id) }

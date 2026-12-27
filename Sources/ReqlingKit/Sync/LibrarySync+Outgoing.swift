@@ -32,15 +32,9 @@ extension LibrarySync {
             }
             keepOut(id)
             store.save()
-        case .deleted(let id):
+        case .deleted(let id, let wasShared):
             encoded[.project(id)] = nil
-            switch (role, sharing(of: id) != nil) {
-            case (.own, false): sendTombstone(for: id)
-            // Someone else's: the shared coordinator leaves its share, and this person's values for it go.
-            case (.own, true): deletePersonalZone(of: id)
-            case (.shared, true): leave(id)
-            case (.shared, false): break
-            }
+            projectDeleted(id, wasShared: wasShared)
         case .global:
             guard role == .own else {
                 break
@@ -60,15 +54,16 @@ extension LibrarySync {
 
     /// Whether `id`, listed again, comes back after this Mac removed or deleted it, or after another Mac deleted it: an
     /// edit to a project still syncing would find bases, and one held back as deleted elsewhere is detached.
-    private func isReturning(_ id: ProjectID) -> Bool {
+    func isReturning(_ id: ProjectID) -> Bool {
         guard let store else {
             return false
         }
         let state = store.state
         if state.excluded.contains(id) {
-            return true
+            return !isKeptOut(id)
         }
-        guard !state.detached.contains(id), !store.hasBases(in: .project(id)) else {
+        // Someone else's project with the ID of one deleted here leaves that deletion standing.
+        guard !state.detached.contains(id), !store.hasBases(in: .project(id)), listedProject(id)?.sharing == nil else {
             return false
         }
         return state.tombstones.contains(id) || state.outgoingTombstones.contains(id) || state.outgoingZoneDeletions.contains(id)
@@ -81,13 +76,15 @@ extension LibrarySync {
     /// left. A record an older copy lacks arrives as new rather than going out as deleted, and one it holds otherwise merges
     /// as with no base, the server's values winning, rather than going out as an edit. A record another Mac deleted before
     /// the project left, which an older copy still holds, comes back: restoring a copy keeps what it holds rather than
-    /// trashing it. A deletion of the project, here or by another Mac, is withdrawn, so it isn't trashed anywhere again.
+    /// trashing it. A deletion of the project, here or by another Mac, is withdrawn, so it isn't trashed anywhere again; not
+    /// for someone else's project, since it was of one of this person's own with its ID.
     func readd(_ id: ProjectID) {
         guard let store else {
             return
         }
         let tombstone = LibraryRecordCoder.tombstoneRecordID(id)
         let state = store.state
+        let keepsDeletion = role == .own && listedProject(id)?.sharing != nil
         let wasDeleted = state.tombstones.contains(id) || state.outgoingTombstones.contains(id)
             || state.outgoingZoneDeletions.contains(id) || store.base(tombstone) != nil
         let zone = SyncZone.project(id)
@@ -105,17 +102,20 @@ extension LibrarySync {
                 store.removeBase(recordID)
             }
         }
+        store.update { $0.excluded.remove(id) }
+        [zone, .personal(id)].forEach(noteSkipped)
+        requestRefetch()
+        guard !keepsDeletion else {
+            return
+        }
         // A deletion of its zones still queued.
         transport.cancelPending(in: zone)
         transport.cancelPending(in: .personal(id))
         store.update { state in
-            state.excluded.remove(id)
             state.tombstones.remove(id)
             state.outgoingTombstones.remove(id)
             state.outgoingZoneDeletions.remove(id)
         }
-        [zone, .personal(id)].forEach(noteSkipped)
-        requestRefetch()
         if wasDeleted {
             // Pending, so the refetch doesn't learn the tombstone again before its deletion goes out; and replacing any
             // queued save of it.
@@ -166,7 +166,13 @@ extension LibrarySync {
             return false
         }
         let id = project.id
-        return !store.state.excluded.contains(id) && !store.state.detached.contains(id) && !store.state.deferred.contains(id)
+        let state = store.state
+        if project.sharing != nil, state.outgoingTombstones.contains(id) || state.outgoingZoneDeletions.contains(id) {
+            // One of this person's own with its ID is still going from iCloud. Values saved now would keep it there, so
+            // they go once it has gone (`resendValuesIfShared`).
+            return false
+        }
+        return !state.excluded.contains(id) && !state.detached.contains(id) && !state.deferred.contains(id)
     }
 
     func isInScope(_ project: LibraryProject) -> Bool {
@@ -456,7 +462,7 @@ extension LibrarySync {
 
     /// A project deleted here: its tombstone goes first, and its zone only once that's saved, so another Mac never sees
     /// the zone vanish without knowing someone deleted it. Both are kept in the state until done, outliving a quit.
-    private func sendTombstone(for id: ProjectID) {
+    func sendTombstone(for id: ProjectID) {
         guard let store else {
             return
         }

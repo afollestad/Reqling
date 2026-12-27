@@ -167,6 +167,56 @@ extension LibrarySync {
         return true
     }
 
+    /// Whether `id` stays kept out though it's listed: the one listed is someone else's, while the one removed here was
+    /// this person's own with its ID, whose values their database still holds.
+    func isKeptOut(_ id: ProjectID) -> Bool {
+        guard role == .own, let store, store.state.excluded.contains(id) else {
+            return false
+        }
+        return store.hasBases(in: .project(id)) && listedProject(id)?.sharing != nil
+    }
+
+    /// This person deleted `id`: their own goes from iCloud too, while someone else's is left, and their values for it go.
+    func projectDeleted(_ id: ProjectID, wasShared: Bool) {
+        switch (role, wasShared) {
+        case (.own, false): sendTombstone(for: id)
+        case (.own, true): deletePersonalZone(of: id)
+        case (.shared, true): leave(id)
+        case (.shared, false): refetchIfShared(id)
+        }
+    }
+
+    /// A project of this person's own with the ID of one shared with them is gone, so the shared one can arrive.
+    func refetchIfShared(_ id: ProjectID) {
+        if store?.state.shares[id] != nil {
+            requestRefetch()
+        }
+    }
+
+    /// Someone else's project just arrived here, so this person's values for it sync, also where one of their own with
+    /// its ID was removed, unless that one still syncs elsewhere. What iCloud held for that one says nothing of these.
+    func sharedProjectArrived(_ id: ProjectID) {
+        if isReturning(id) {
+            store?.forget(.personal(id))
+            readd(id)
+        }
+        reconcileProject(id, editedAt: Self.undated)
+    }
+
+    /// Fetches whole when a project shared with this account isn't here, though nothing keeps it out: one of this
+    /// person's own with its ID went while sync wasn't looking.
+    func refetchMissingShares() {
+        guard let store else {
+            return
+        }
+        let state = store.state
+        if state.shares.keys.contains(where: { id in
+            library.project(id) == nil && !holdsCopy(of: id) && !isHeldBack(id) && !state.leaving.contains(id)
+        }) {
+            requestRefetch()
+        }
+    }
+
     // MARK: - Connecting
 
     /// Connects this shared coordinator on the account its owner just read: opened before the owner resumes, so the
@@ -184,6 +234,7 @@ extension LibrarySync {
     func resumeOpened() {
         if let store {
             resume(store)
+            refetchMissingShares()
         }
     }
 

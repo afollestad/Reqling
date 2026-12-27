@@ -58,6 +58,19 @@ extension LibrarySync {
 
     // MARK: - Bringing values over
 
+    /// `zone` is gone from this person's own database. Where it was a project of theirs with the ID of someone else's here,
+    /// their values for that one, kept under the same ID, went with it, and go up again from here, under any iCloud holds
+    /// by now. On a Mac that had removed theirs, they stayed off iCloud till now, where they'd have been taken for that
+    /// one's, and its bases are that one's.
+    func resendValuesIfShared(_ zone: SyncZone) {
+        guard let store, case .project(let id) = zone, library.project(id)?.sharing != nil else {
+            return
+        }
+        store.update { $0.excluded.remove(id) }
+        store.forget(.personal(id), keepingEdits: true)
+        reconcileProject(id, editedAt: Self.undated)
+    }
+
     /// Whether `project`'s header went up at `personalSchemaVersion` or later, which an older Mac holds it back at.
     func isFenced(_ project: ProjectID) -> Bool {
         let header = SyncRecordID(zone: .project(project), name: SyncRecordID.projectName)
@@ -336,7 +349,7 @@ extension LibrarySync {
     /// records are, then stored. One for a project this Mac hasn't listed yet is stored all the same, since the zones
     /// arrive in either order: adopting the project fills its secret values from the Keychain (`adoptSyncedProject`).
     func applyPersonal(_ project: ProjectID, _ fetched: SyncFetchedZone) {
-        guard canApplyPersonal(project) else {
+        guard canApplyPersonal(project, fetched) else {
             return
         }
         let zone = SyncZone.personal(project)
@@ -382,9 +395,17 @@ extension LibrarySync {
 
     /// Whether `project`'s personal values may take another Mac's changes now: as for its project (`canApply`), and
     /// held back with it while it's from a newer version.
-    private func canApplyPersonal(_ project: ProjectID) -> Bool {
-        // One deleted elsewhere keeps no values here, as for a Mac that never had it.
-        guard let store, !isHeldBack(project), !store.state.tombstones.contains(project) else {
+    private func canApplyPersonal(_ project: ProjectID, _ fetched: SyncFetchedZone) -> Bool {
+        guard let store else {
+            return false
+        }
+        // One deleted elsewhere keeps no values here, as for a Mac that never had it. They may be for someone else's project
+        // with its ID, though, which takes them once it can.
+        guard !isHeldBack(project), !isTombstoned(.personal(project)) else {
+            // The versions this Mac agreed on are its own project's, but not ones saved since, even with the same values.
+            if fetched.changed.contains(where: { $0.systemFields != store.base($0.id)?.systemFields }) {
+                skip(.personal(project), of: project)
+            }
             return false
         }
         guard let local = library.project(project) else {

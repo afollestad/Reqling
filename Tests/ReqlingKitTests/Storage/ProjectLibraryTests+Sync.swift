@@ -25,7 +25,7 @@ extension ProjectLibraryTests {
 
         XCTAssertEqual(changes, [
             .project(id), .project(id), .global, .currentValues, .project(id),
-            .project(other), .removed(other), .currentValues, .deleted(id)
+            .project(other), .removed(other), .currentValues, .deleted(id, wasShared: false)
         ], "A reload that changes nothing reports nothing, and a deletion's dropped current values only the deletion")
     }
 

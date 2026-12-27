@@ -7,8 +7,8 @@ public enum LibraryChange: Hashable, Sendable {
     case project(ProjectID)
     /// Removed from Reqling on this Mac only, its folder kept.
     case removed(ProjectID)
-    /// Deleted: its folder moved to the Trash.
-    case deleted(ProjectID)
+    /// Deleted: its folder moved to the Trash. Says whether it was listed as someone else's, as the list no longer can.
+    case deleted(ProjectID, wasShared: Bool)
     case global
     case currentValues
 }

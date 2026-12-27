@@ -180,23 +180,28 @@ extension LibrarySyncTests {
     /// A project a Mac before `personal` deleted leaves its personal zone behind, which the Mac that trashes it deletes;
     /// a Mac new to the account stores none of its values.
     func testAPersonalZoneGoesWithItsProject() async throws {
-        let id = try await shareProject()
-        XCTAssertTrue(cloud.zones.contains(.personal(id)))
-        macA.tick()
-        _ = cloud.save(try LibraryRecordCoder.tombstoneRecord(id))
-        _ = cloud.deleteZone(.project(id))
-        let macC = try SyncTestMac(cloud: cloud)
-        defer { macC.cleanUp() }
-        await macC.sync.start()
-        await macC.sync.syncNow()
+        for fetchesWhole in [false, true] {
+            let id = try await shareProject()
+            XCTAssertTrue(cloud.zones.contains(.personal(id)))
+            macA.tick()
+            _ = cloud.save(try LibraryRecordCoder.tombstoneRecord(id))
+            _ = cloud.deleteZone(.project(id))
+            let macC = try SyncTestMac(cloud: cloud)
+            defer { macC.cleanUp() }
+            await macC.sync.start()
+            await macC.sync.syncNow()
 
-        XCTAssertNil(macC.library.project(id))
-        XCTAssertEqual(try macC.storage.secrets.secrets(for: .project(id)), [:])
+            XCTAssertNil(macC.library.project(id))
+            XCTAssertEqual(try macC.storage.secrets.secrets(for: .project(id)), [:])
 
-        await macB.sync.syncNow()
+            if fetchesWhole {
+                macB.sync.requestRefetch()
+            }
+            await macB.sync.syncNow()
 
-        XCTAssertNil(macB.library.project(id))
-        XCTAssertFalse(cloud.zones.contains(.personal(id)))
+            XCTAssertNil(macB.library.project(id))
+            XCTAssertFalse(cloud.zones.contains(.personal(id)))
+        }
     }
 
     /// A conflict on a personal record whose merge the Keychain refuses isn't sent again and again while values move.

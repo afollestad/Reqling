@@ -60,8 +60,9 @@ final class SyncBaseStore {
         var libraryDeferred = false
         /// `SyncBaseStore.versions` when something was last deferred, so only an update fetches it all again.
         var deferredAt: String?
-        /// Projects whose fetched changes were skipped while they were out of scope, or their files couldn't all be read, to
-        /// fetch again once they can be taken (`LibrarySync.skip`).
+        /// Projects whose fetched changes were skipped, to fetch again once they can be taken (`LibrarySync.skip`): while they
+        /// were out of scope, or a file of theirs couldn't be read; or personal values for one that takes none, which may be
+        /// for someone else's project with its ID (`canApplyPersonal`).
         var unreadProjects: Set<ProjectID> = []
         /// The names of the zones with a fetched change this Mac couldn't take, until each arrives whole again
         /// (`LibrarySync.noteSkipped`).
@@ -346,11 +347,12 @@ final class SyncBaseStore {
         isDirty = true
     }
 
-    /// Drops everything kept for `zone`'s records.
-    func forget(_ zone: SyncZone) {
+    /// Drops everything kept for `zone`'s records. `keepingEdits` keeps when each edit still to send was made, for one that
+    /// goes out again.
+    func forget(_ zone: SyncZone, keepingEdits: Bool = false) {
         let prefix = zone.name + "/"
         state.bases = state.bases.filter { !$0.key.hasPrefix(prefix) }
-        state.pending = state.pending.filter { !$0.key.hasPrefix(prefix) }
+        state.pending = state.pending.filter { !$0.key.hasPrefix(prefix) || (keepingEdits && $0.value.fingerprint != nil) }
         state.tooLarge = state.tooLarge.filter { !$0.key.hasPrefix(prefix) }
         state.legacyBases = state.legacyBases.filter { !$0.key.hasPrefix(prefix) }
         state.skippedZones.remove(zone.name)

@@ -98,4 +98,22 @@ final class SyncBaseStoreTests: XCTestCase {
         XCTAssertEqual(within?.count, SyncBaseStore.awaitedLimit)
         XCTAssertNil(store.base(header)?.awaited)
     }
+
+    /// A deletion kept past what it was made for would go out against what came after it.
+    func testForgettingAZoneKeepsOnlyItsEditsWhenAsked() throws {
+        let directory = try TemporaryDirectory()
+        defer { directory.remove() }
+        let store = SyncBaseStore(directory: directory.url, account: "account", key: SymmetricKey(size: .bits256))
+        let zone = SyncZone.personal(ProjectID())
+        let edit = SyncRecordID(zone: zone, name: "secrets")
+        let deletion = SyncRecordID(zone: zone, name: "values")
+        store.notePending(edit, fingerprint: "f", at: Date(timeIntervalSince1970: 1))
+        store.notePending(deletion, fingerprint: nil, at: Date(timeIntervalSince1970: 1))
+
+        store.forget(zone, keepingEdits: true)
+        XCTAssertEqual(Array(store.state.pending.keys), [edit.description])
+
+        store.forget(zone)
+        XCTAssertTrue(store.state.pending.isEmpty)
+    }
 }

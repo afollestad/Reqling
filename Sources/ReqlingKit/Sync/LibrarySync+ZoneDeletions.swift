@@ -56,6 +56,7 @@ extension LibrarySync {
                 }
             }
         }
+        deletions.forEach { resendValuesIfShared($0.0) }
         let awaiting = store.state.awaitingConfirmation
         let asking = awaiting + candidates.filter { !awaiting.contains($0) }
         if asking.count > 1 {
@@ -111,11 +112,19 @@ extension LibrarySync {
         }
         // One that's gone holds nothing a deletion could erase.
         store.update { $0.skippedZones.formIntersection(delivered.map(\.name)) }
-        let missing = synced.subtracting(delivered).subtracting(judged).filter { $0 != .library }
+        // Deleted here and gone already, as by another Mac, though its bases went as this one deleted it.
+        let deletedHere = store.state.outgoingZoneDeletions.union(store.state.outgoingTombstones)
+        let missing = synced.union(deletedHere.map(SyncZone.project)).subtracting(delivered).subtracting(judged).filter { $0 != .library }
         guard role == .own else {
             // No word on why, so nothing goes to the Trash on it (`lostTrackOf`).
             for case .project(let id) in missing {
                 lostTrackOf(id)
+            }
+            // One that never arrived here, as beside a project of this person's own with its ID, ended unseen.
+            store.update { state in
+                state.shares = state.shares.filter { id, _ in
+                    delivered.contains(.project(id)) || state.leaving.contains(id) || library.project(id)?.sharing != nil
+                }
             }
             return []
         }
@@ -129,18 +138,28 @@ extension LibrarySync {
             return nil
         }
         guard case .project(let id) = zone else {
-            // Global's zone goes only with a reset; this Mac's copy goes up again.
-            store.forget(zone)
+            // Global's zone goes only with a reset; this Mac's copy goes up again. A personal one's edits may be newer than its
+            // deletion, as for a shared project with a deleted one's ID.
+            store.forget(zone, keepingEdits: true)
             return nil
         }
         if store.state.outgoingZoneDeletions.contains(id) || store.state.outgoingTombstones.contains(id) {
             // Deleted here already.
             store.forget(zone)
-            store.update { $0.outgoingZoneDeletions.remove(id) }
+            store.update { state in
+                state.outgoingZoneDeletions.remove(id)
+                if state.tombstones.contains(id) {
+                    // Another Mac's tombstone stands for this one's, which would never go out as a change.
+                    state.outgoingTombstones.remove(id)
+                }
+            }
+            // The Mac that deleted it deleted its personal zone first: what's there now came since.
+            transport.cancelPending(in: .personal(id))
             return nil
         }
-        guard store.hasBases(in: zone), let project = library.project(id), !store.state.detached.contains(id) else {
-            // Nothing here that syncs: a project this Mac never had, one removed from it, or one already detached.
+        guard store.hasBases(in: zone), let project = library.project(id), project.sharing == nil, !store.state.detached.contains(id) else {
+            // Nothing here that syncs: a project this Mac never had, one removed from it, someone else's with its ID, or
+            // one already detached.
             store.forget(zone)
             return nil
         }
@@ -156,6 +175,9 @@ extension LibrarySync {
 
     /// A project that can't go to the Trash stays here, detached, rather than being uploaded again as new.
     func deleteRemotelyDeleted(_ id: ProjectID) {
+        // Its personal zone goes too where a Mac before `personal` left it, but not when values came for it that this Mac
+        // didn't take: they may be for someone else's project with its ID, given on the Mac that deleted this one.
+        let leavesPersonalZone = store.map { $0.hasBases(in: .personal(id)) && !$0.state.unreadProjects.contains(id) } ?? false
         for zone in [SyncZone.project(id), .personal(id)] {
             store?.forget(zone)
             transport.cancelPending(in: zone)
@@ -163,8 +185,10 @@ extension LibrarySync {
         encoded[.project(id)] = nil
         do {
             try lifecycle.deleteSyncedProject(id)
-            // Its personal zone goes too, as a Mac before `personal` that deleted the project left it.
-            transport.enqueue([.deleteZone(.personal(id))])
+            if leavesPersonalZone {
+                transport.enqueue([.deleteZone(.personal(id))])
+            }
+            sharedSync?.refetchIfShared(id)
         } catch {
             store?.update { $0.detached.insert(id) }
             report("\(name(of: .project(id))) was deleted on another Mac but couldn't be moved to the Trash here, so it stays and no longer syncs.")
@@ -228,11 +252,12 @@ extension LibrarySync: SyncTransportDelegate {
 
     static let deletionFetchWindow: TimeInterval = 60
 
-    private func isTombstoned(_ zone: SyncZone) -> Bool {
+    /// Whether `zone` belongs to a project another Mac deleted, and not to someone else's with that project's ID.
+    func isTombstoned(_ zone: SyncZone) -> Bool {
         guard let id = zone.project, let store else {
             return false
         }
-        return store.state.tombstones.contains(id)
+        return store.state.tombstones.contains(id) && library.project(id)?.sharing == nil
     }
 
     /// Whether the project whose zone this is may lack files here that it had, so what reads as deleted there, or as blank

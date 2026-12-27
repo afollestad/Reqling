@@ -137,7 +137,7 @@ extension LibrarySync {
         }
         let wasSetAside = takeRegistrySetAside()
         // One added back while sync wasn't looking, so no change said so, comes back as it would have then.
-        for project in library.projects where store.state.excluded.contains(project.id) {
+        for project in library.projects where store.state.excluded.contains(project.id) && !isKeptOut(project.id) {
             readd(project.id)
         }
         for case .project(let id) in store.syncedZones where library.project(id) == nil && !store.state.excluded.contains(id) {

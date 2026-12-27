@@ -157,7 +157,7 @@ public final class ProjectLibrary {
         try? configuration.secretStore.setSecrets([:], for: id)
         currentValues.forget(id)
         unregister(id)
-        notify(.deleted(id))
+        notify(.deleted(id, wasShared: project.sharing != nil))
     }
 
     /// Moves a project another Mac deleted to the Trash and removes it, keeping its secrets and current values, so Put

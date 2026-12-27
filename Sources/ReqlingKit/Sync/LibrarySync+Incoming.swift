@@ -287,6 +287,7 @@ extension LibrarySync {
                 try library.adoptSyncedProject(decoded.document, storingSecrets: decoded.secrets)
                 if role == .shared {
                     library.setSharing(store?.state.shares[id], for: id)
+                    owningSync?.sharedProjectArrived(id)
                 }
             } else {
                 try library.applySynced(decoded.document, storingSecrets: decoded.secrets)
@@ -349,7 +350,7 @@ extension LibrarySync {
         guard let store else {
             return remote
         }
-        let localEdit = store.pendingEdit(remote.id).map { $0.addingTimeInterval(-clockSkew) } ?? .distantPast
+        let localEdit = store.pendingEdit(remote.id).flatMap { $0 > Self.undated ? $0.addingTimeInterval(-clockSkew) : nil } ?? .distantPast
         let localIsNewer = localEdit > remote.trustedEditedAt
         var merged = remote
         let merger = SyncJSONMerge(digester: store.digester, localIsNewer: localIsNewer)

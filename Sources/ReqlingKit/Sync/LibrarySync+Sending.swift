@@ -110,6 +110,7 @@ extension LibrarySync {
             transport.enqueue([.deleteZone(.project(project))])
         case .project(let project):
             store.update { $0.outgoingZoneDeletions.remove(project) }
+            resendValuesIfShared(zone)
         case .personal, .library:
             break
         }
