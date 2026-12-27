@@ -32,7 +32,7 @@ extension LibrarySync {
         await syncNow()
     }
 
-    /// The projects the choice after another account signed in is about: each in scope, and whether it synced with the
+    /// The projects the choice after another account signed in is about (`mayUpload`), and whether each synced with the
     /// account signed in before, whose data it may be rather than the person's own; empty unless that choice is open.
     public var accountChangeCandidates: [AccountChangeCandidate] {
         guard status == .accountChanged else {
@@ -40,7 +40,7 @@ extension LibrarySync {
         }
         let previous = lastAccountFolder().map { SyncBaseStore.syncedProjects(in: directory.appendingPathComponent($0, isDirectory: true)) }
         // Someone else's project is never this person's to merge into an account: it goes with its share.
-        return library.projects.filter { isInScope($0) && $0.sharing == nil }.map { project in
+        return library.projects.filter { mayUpload($0) && $0.sharing == nil }.map { project in
             AccountChangeCandidate(id: project.id, name: project.name, syncedWithPreviousAccount: previous?.contains(project.id) == true)
         }
     }
@@ -84,14 +84,24 @@ extension LibrarySync {
         await syncNow()
     }
 
-    /// Detaches every project in scope but `merging`, and Global when that's empty: detached rather than excluded, which
+    /// Whether `project` is in scope, or, with its folder missing, will be once it's back where it was, when nothing asks
+    /// about it again.
+    private func mayUpload(_ project: LibraryProject) -> Bool {
+        guard (try? project.url.checkResourceIsReachable()) != true else {
+            return isInScope(project)
+        }
+        return ProjectLibrary.isSameFolder(project.url.deletingLastPathComponent(), projectsDirectory)
+            && !ProjectPathResolver.isInsideRepository(project.url)
+    }
+
+    /// Detaches every project that may upload but `merging`, and Global when that's empty: detached rather than excluded, which
     /// an edit would undo, so they stay on this Mac until removed and added again (or `attachGlobal`).
     func keepOutOfNewAccount(allBut merging: Set<ProjectID>) {
         // Projects shared with the account signed in before stay here as this person's own, no longer syncing.
         for project in library.projects where project.sharing != nil {
             library.setSharing(nil, for: project.id)
         }
-        let kept = library.projects.filter { isInScope($0) && !merging.contains($0.id) }.map(\.id)
+        let kept = library.projects.filter { mayUpload($0) && !merging.contains($0.id) }.map(\.id)
         store?.update { state in
             state.detached.formUnion(kept)
             state.detached.subtract(merging)

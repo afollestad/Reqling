@@ -57,6 +57,32 @@ extension LibrarySyncTests {
         XCTAssertEqual(macB.library.document(id)?.name, "Renamed")
     }
 
+    func testAProjectWhoseFolderIsMissingIsKeptOutOfANewAccountToo() async throws {
+        let id = try macB.lifecycle.createProject(named: "Mine")
+        let elsewhere = macB.storage.directory.file("Elsewhere")
+        try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)
+        let outside = try macB.lifecycle.createProject(named: "Outside", in: elsewhere)
+        let folders = try [id, outside].map { try XCTUnwrap(macB.library.project($0)).url }
+        let away = macB.storage.directory.file("Away")
+        try FileManager.default.createDirectory(at: away, withIntermediateDirectories: true)
+        for folder in folders {
+            try FileManager.default.moveItem(at: folder, to: away.appendingPathComponent(folder.lastPathComponent))
+        }
+        cloud.account = "account-b"
+        macB = await macB.relaunched()
+
+        XCTAssertEqual(macB.sync.accountChangeCandidates.map(\.id), [id])
+        await macB.sync.resolveAccountChange(merging: [])
+        for folder in folders {
+            try FileManager.default.moveItem(at: away.appendingPathComponent(folder.lastPathComponent), to: folder)
+        }
+        macB = await macB.relaunched()
+        await macB.sync.syncNow()
+
+        XCTAssertEqual(macB.library.document(id)?.name, "Mine")
+        XCTAssertFalse(cloud.zones.contains(.project(id)))
+    }
+
     /// Projects kept out of an account stay out after its data was deleted from iCloud and sync is turned back on.
     func testProjectsKeptOutOfAnAccountStayOutAfterItsDataIsDeleted() async throws {
         let id = try await shareProject()
