@@ -231,9 +231,9 @@ extension LibrarySync: SyncTransportDelegate {
         return store.state.tombstones.contains(id)
     }
 
-    /// Whether the project whose zone this is may lack files here that it had, so what was deleted there may only be
-    /// missing: once it's read whole again, a reconcile withdraws or keeps each deletion.
-    private func mayLackFiles(_ zone: SyncZone) -> Bool {
+    /// Whether the project whose zone this is may lack files here that it had, so what reads as deleted there, or as blank
+    /// for a script, may only be missing: a reconcile finds what really changed once it's read whole again.
+    func mayLackFiles(_ zone: SyncZone) -> Bool {
         guard let id = zone.project, let local = library.project(id) else {
             return false
         }

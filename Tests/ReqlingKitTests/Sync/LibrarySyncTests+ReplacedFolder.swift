@@ -35,14 +35,17 @@ extension LibrarySyncTests {
     }
 
     /// Queued while its files went missing, as nothing goes out in the background.
-    func testDeletionsQueuedBeforeAProjectWasReplacedDontGoOut() async throws {
+    func testChangesQueuedBeforeAProjectWasReplacedDontGoOut() async throws {
         for syncsWhileMissing in [true, false] {
             let id = try await shareProject()
+            try macA.library.mutate(id) { $0.scripts.preRequest = "first();" }
+            await macA.sync.syncNow()
+            await macB.sync.syncNow()
             let folder = try XCTUnwrap(macB.library.project(id)).url
             let copy = macB.storage.directory.file("Copy \(syncsWhileMissing)")
             try FileManager.default.copyItem(at: folder, to: copy)
             await macB.sync.setActive(false)
-            for item in ["requests", ""] {
+            for item in ["project.pre.js", "requests", ""] {
                 try FileManager.default.removeItem(at: folder.appendingPathComponent(item))
                 macB.library.reload(id)
             }
@@ -60,6 +63,7 @@ extension LibrarySyncTests {
             await macB.sync.syncNow()
             await macA.sync.syncNow()
             XCTAssertEqual(request(in: macA, id)?.name, "List users")
+            XCTAssertEqual(macA.library.document(id)?.scripts.preRequest, "first();")
 
             macB = await macB.relaunched()
             let restored = try XCTUnwrap(request(in: macB, id))
