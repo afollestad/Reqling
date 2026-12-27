@@ -35,11 +35,26 @@ extension ProjectLibrary {
         return candidate
     }
 
-    /// A folder directly in `parent` that no listed project uses and whose `project.json` states `id`.
-    func unlistedFolder(with id: ProjectID, in parent: URL) -> URL? {
+    /// Drops the secrets and current values kept under `id`, from the project listed with it too. Returns whether there
+    /// were any. Tells the observer nothing: they were never that project's.
+    func dropKeptValues(of id: ProjectID) throws -> Bool {
+        let secrets = try configuration.secretStore.secrets(for: id)
+        guard !secrets.isEmpty || currentValues.holdsValues(of: id) else {
+            return false
+        }
+        try configuration.secretStore.setSecrets([:], for: id)
+        currentValues.forget(id)
+        isApplyingSync = true
+        defer { isApplyingSync = false }
+        reload(id)
+        return true
+    }
+
+    /// A folder directly in `parent` that no listed project uses, whose `project.json` states `id`, and that `isWanted`.
+    func unlistedFolder(with id: ProjectID, in parent: URL, where isWanted: (URL) -> Bool) -> URL? {
         let listed = Set(projects.map { $0.url.standardizedFileURL.path })
         let children = (try? FileManager.default.contentsOfDirectory(at: parent, includingPropertiesForKeys: nil)) ?? []
-        return children.first { !listed.contains($0.standardizedFileURL.path) && statedID(in: $0) == id }
+        return children.first { !listed.contains($0.standardizedFileURL.path) && statedID(in: $0) == id && isWanted($0) }
     }
 
     /// `nil` when its `project.json` can't be read.

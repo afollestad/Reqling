@@ -10,13 +10,20 @@ enum SyncScope {
         guard values?.isSymbolicLink == false, values?.isDirectory == true else {
             return false
         }
-        // Identifiers rather than paths, which no one normalizes: case, `/private`, and trailing slashes all differ.
-        guard let parent = identifier(of: project.deletingLastPathComponent()),
-              let projects = identifier(of: projectsDirectory),
-              parent.isEqual(projects) else {
+        return isSameFolder(project.deletingLastPathComponent(), projectsDirectory) && !ProjectPathResolver.isInsideRepository(project)
+    }
+
+    /// By identifiers rather than paths, which no one normalizes: case, `/private`, and trailing slashes all differ.
+    static func isSameFolder(_ first: URL, _ second: URL) -> Bool {
+        guard let first = identifier(of: first), let second = identifier(of: second) else {
             return false
         }
-        return !ProjectPathResolver.isInsideRepository(project)
+        return first.isEqual(second)
+    }
+
+    /// Kept when a folder is renamed or moved on its volume, and across launches, unlike `fileResourceIdentifier`.
+    static func fileNumber(of url: URL) -> UInt64? {
+        (try? FileManager.default.attributesOfItem(atPath: url.path))?[.systemFileNumber] as? UInt64
     }
 
     private static func identifier(of url: URL) -> (any NSObjectProtocol)? {

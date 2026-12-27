@@ -253,9 +253,15 @@ public final class ProjectLibrary {
         indexes[id] = try ProjectWriter(root: projects[position].url, trasher: configuration.trasher).save(document, previous: index)
     }
 
-    /// Lists a project another Mac created, in the library's own folder: an unlisted folder there with its ID (a library
-    /// list set aside, a copy moved in) is adopted rather than duplicated beside it. Tells the observer nothing.
-    func adoptSyncedProject(_ document: ProjectDocument, storingSecrets secrets: [String: String]) throws {
+    /// Lists a project another Mac created, in the library's own folder: in `existing`, an unlisted folder there with its
+    /// ID (a library list set aside, a copy moved in), or in a new one, as one someone else shares always is: listed only
+    /// once saved, and as shared, it's never taken for this person's own. Tells the observer nothing.
+    func adoptSyncedProject(
+        _ document: ProjectDocument,
+        storingSecrets secrets: [String: String],
+        sharing: ProjectSharing? = nil,
+        reusing existing: URL? = nil
+    ) throws {
         guard project(document.id) == nil else {
             throw ProjectStorageError.alreadyInLibrary
         }
@@ -270,7 +276,7 @@ public final class ProjectLibrary {
             }
         }
         let parent = configuration.defaultProjectsDirectory
-        if let existing = unlistedFolder(with: document.id, in: parent) {
+        if let existing {
             register(try ProjectReader(root: existing).read(), at: existing)
             try applySynced(document, storingSecrets: secrets)
             return
@@ -288,7 +294,7 @@ public final class ProjectLibrary {
             throw error
         }
         indexes[document.id] = index
-        projects.append(LibraryProject(id: document.id, url: folder, status: .loaded(document)))
+        projects.append(LibraryProject(id: document.id, url: folder, status: .loaded(document), sharing: sharing))
         startMonitoring(document.id, at: folder)
         saveRegistry()
     }

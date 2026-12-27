@@ -85,6 +85,9 @@ final class SyncBaseStore {
         /// Shared projects whose copy here gives way whole to the server's at their next whole fetch, after a change
         /// went out that their share no longer allowed.
         var replacing: Set<ProjectID> = []
+        /// Each shared project's folder in Reqling's own (shared coordinator only), since a folder of one of this person's
+        /// own with its ID may be kept beside it. Missing for one last listed before Reqling noted it.
+        var folders: [ProjectID: NotedFolder] = [:]
         /// The share of each project this account shares, as its last fetch said (own coordinator only).
         var ownedShares: [ProjectID: OwnedShare] = [:]
         /// The last base of what a project's zone held of this person's before it went to `personal`: an environment's
@@ -131,6 +134,7 @@ final class SyncBaseStore {
             shares = field(.shares, [:])
             leaving = field(.leaving, [])
             replacing = field(.replacing, [])
+            folders = field(.folders, [:])
             ownedShares = field(.ownedShares, [:])
             legacyBases = field(.legacyBases, [:])
             transportState = field(.transportState, nil)
@@ -469,5 +473,13 @@ struct OrderedJSONCodable: Codable, Equatable {
     func encode(to encoder: any Encoder) throws {
         var container = encoder.singleValueContainer()
         try container.encode(json.prettyPrinted())
+    }
+}
+
+extension SyncBaseStore {
+    struct NotedFolder: Codable, Equatable {
+        let name: String
+        /// Finds it again once renamed (`SyncScope.fileNumber(of:)`).
+        let number: UInt64
     }
 }

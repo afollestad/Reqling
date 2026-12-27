@@ -351,10 +351,11 @@ extension LibrarySyncTests {
     // MARK: - Listing again
 
     /// A shared project removed from Reqling and added back, while sync runs or while it's off, is still someone else's:
-    /// it syncs with its owner again, and never goes up into this person's own database as theirs.
+    /// it syncs with its owner again, and never goes up into this person's own database as theirs. So is one removed by a
+    /// version that noted no folder.
     func testASharedProjectAddedBackStaysShared() async throws {
-        for whileOff in [false, true] {
-            let label = whileOff ? "while off" : "while on"
+        for label in ["while on", "while off", "no folder noted"] {
+            let whileOff = label == "while off"
             let (participant, home) = try await makeParticipant()
             defer { participant.cleanUp() }
             let id = try await share(with: participant)
@@ -362,6 +363,9 @@ extension LibrarySyncTests {
 
             participant.lifecycle.removeProject(id)
             await participant.sync.syncNow()
+            if label == "no folder noted" {
+                participant.sync.sharedSync?.store?.update { $0.folders = [:] }
+            }
             if whileOff {
                 participant.sync.stop()
             }

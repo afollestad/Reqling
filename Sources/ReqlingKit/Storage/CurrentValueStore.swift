@@ -237,6 +237,10 @@ public final class CurrentValueStore {
         onChange = notified
     }
 
+    func holdsValues(of project: ProjectID) -> Bool {
+        file.projects[project.description] != nil
+    }
+
     /// Drops every current value of a deleted project. Its Keychain item goes with the project's secrets. It tells
     /// `onChange` nothing: the deletion itself is the change, and sync must not send these drops ahead of its tombstone.
     func forget(_ project: ProjectID) {

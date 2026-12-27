@@ -167,6 +167,28 @@ extension LibrarySyncTests {
         XCTAssertEqual(try holder.other.storage.secrets.secrets(for: id), try holder.mac.storage.secrets.secrets(for: id))
     }
 
+    func testLosingTheSharedProjectLeavesTheValuesOfTheCopyYouRemovedInICloud() async throws {
+        for deletes in [false, true] {
+            let holder = try await makeCopyHolder()
+            defer { holder.cleanUp() }
+            let id = holder.id
+            _ = try await giveTheCopyValues(holder)
+            holder.mac.lifecycle.removeProject(id)
+            await sync([holder.mac])
+            XCTAssertNotNil(holder.mac.library.project(id)?.sharing)
+
+            if deletes {
+                try holder.mac.lifecycle.deleteProject(id)
+            } else {
+                cloud.stopSharing(.project(id))
+            }
+            await sync([holder.mac])
+
+            XCTAssertNil(holder.mac.library.project(id))
+            XCTAssertTrue(holder.home.zones.contains(.personal(id)), deletes ? "Deleted here" : "No longer shared")
+        }
+    }
+
     func testLosingAProjectWithYourCopysIDLeavesTheCopysValuesInICloud() async throws {
         let holder = try await makeCopyHolder()
         defer { holder.cleanUp() }

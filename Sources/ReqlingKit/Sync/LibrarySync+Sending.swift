@@ -3,13 +3,11 @@ import Foundation
 /// This Mac's queued changes as they go out, and what the server said about each.
 extension LibrarySync {
     /// The record to send for `id`, or `nil` to drop the change: one in a project whose copy here can't be trusted
-    /// (`mayLackFiles`), or one holding only what the server has, as a save queued before a merge settled it, which would
-    /// otherwise go out as a newer edit. Its `editedAt` reads on the server's clock (`clockSkew`).
+    /// (`mayLackFiles`), or whose ID now lists someone else's, or this person's own in its place; or one holding only what
+    /// the server has, as a save queued before a merge settled it, which would otherwise go out as a newer edit. Its
+    /// `editedAt` reads on the server's clock (`clockSkew`).
     func outgoingRecord(for id: SyncRecordID) -> SyncRecord? {
-        guard let store else {
-            return nil
-        }
-        if mayLackFiles(id.zone) {
+        guard let store, !mayLackFiles(id.zone), isOfListedProject(id.zone) else {
             return nil
         }
         var record: SyncRecord
@@ -43,6 +41,13 @@ extension LibrarySync {
         record.editedAt = edited.addingTimeInterval(-clockSkew)
         record.systemFields = base?.systemFields
         return record
+    }
+
+    private func isOfListedProject(_ zone: SyncZone) -> Bool {
+        guard let id = zone.project, let local = library.project(id) else {
+            return true
+        }
+        return if case .personal = zone { syncsValues(of: local) } else { syncsProjectZone(local) }
     }
 
     func handleSent(_ results: [SyncSendResult]) {

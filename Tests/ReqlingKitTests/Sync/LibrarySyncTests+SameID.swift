@@ -6,8 +6,8 @@ import XCTest
 /// Someone else's project shared with a person who has one of their own with its ID, as a copy of its folder does.
 extension LibrarySyncTests {
     /// Mac A's project, copied to `mac`, where it's listed as that person's own.
-    func copyProject(_ id: ProjectID, to mac: SyncTestMac, in folder: String) throws -> URL {
-        let copy = mac.storage.directory.file("\(folder)/Copy.reqling")
+    func copyProject(_ id: ProjectID, to mac: SyncTestMac, in folder: String, named name: String = "Copy") throws -> URL {
+        let copy = mac.storage.directory.file("\(folder)/\(name).reqling")
         try FileManager.default.createDirectory(at: copy.deletingLastPathComponent(), withIntermediateDirectories: true)
         try FileManager.default.copyItem(at: try XCTUnwrap(macA.library.project(id)).url, to: copy)
         try mac.lifecycle.addProjectFolder(copy)

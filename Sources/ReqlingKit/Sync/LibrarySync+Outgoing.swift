@@ -28,6 +28,7 @@ extension LibrarySync {
             encoded[.project(id)] = nil
             // The shared coordinator keeps out only what it syncs, so adding back one of this person's own fetches none.
             guard role == .own || holdsCopy(of: id) else {
+                refetchIfShared(id)
                 break
             }
             keepOut(id)
@@ -230,6 +231,7 @@ extension LibrarySync {
             }
             // A project's first upload states every ID the reader derived, which a rename elsewhere would change.
             try? library.persistSettledIDs(id)
+            sharedSync?.forgetFolder(project.url, of: id)
             encoded[zone] = nil
             transport.enqueue([.saveZone(zone)])
         }

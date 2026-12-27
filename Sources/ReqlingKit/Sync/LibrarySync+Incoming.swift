@@ -284,11 +284,8 @@ extension LibrarySync {
             // this Mac reads a client identity from is marked, so one the change moves elsewhere can't be read there.
             lifecycle.prepareForOutsideChange(to: id, from: previous)
             if previous == nil {
-                try library.adoptSyncedProject(decoded.document, storingSecrets: decoded.secrets)
-                if role == .shared {
-                    library.setSharing(store?.state.shares[id], for: id)
-                    owningSync?.sharedProjectArrived(id)
-                }
+                try adopt(decoded.document, storingSecrets: decoded.secrets)
+                owningSync?.sharedProjectArrived(id)
             } else {
                 try library.applySynced(decoded.document, storingSecrets: decoded.secrets)
             }

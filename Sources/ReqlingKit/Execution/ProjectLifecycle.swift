@@ -34,9 +34,10 @@ public struct ProjectLifecycle {
 
     /// Forgets the project but leaves its folder, secrets, and chosen local paths, so adding the folder back restores it.
     public func removeProject(_ id: ProjectID) {
+        let isOwn = library.project(id)?.sharing == nil
         library.removeProject(id)
         runner.forget(id)
-        workspace.forgetProject(id)
+        workspace.forgetProject(id, isOwn: isOwn)
     }
 
     /// Moves the folder to the Trash and forgets what this Mac kept for the project, but not which files are its
@@ -50,9 +51,10 @@ public struct ProjectLifecycle {
     /// Deletes a project another Mac deleted, recoverably: the folder goes to the Trash, and its secrets, current values,
     /// and local paths stay, so Put Back and Add Project Folder restore all of it. Its runs and history go.
     func deleteSyncedProject(_ id: ProjectID) throws {
+        let isOwn = library.project(id)?.sharing == nil
         try library.deleteSyncedProject(id)
         runner.forget(id)
-        workspace.forgetProject(id)
+        workspace.forgetProject(id, isOwn: isOwn)
     }
 
     /// Moves a folder or request to the Trash with its files, as `ProjectDocument.removeNode(_:)` does, and drops the

@@ -85,6 +85,9 @@ public struct ProjectWorkspaceState: Codable, Equatable, Sendable {
     /// Whether a request was sent from this project on this Mac; `RequestRunner.introspectionWaits(for:in:)` and
     /// `reflectionWaits(for:in:)` say what waits for one.
     public var hasSentRequests = false
+    /// Set as one of this person's own projects is removed: the secrets, current values, and choices still kept under its
+    /// ID were made for it, not for one shared with this person that has the same ID (`LibrarySync.listedProject(_:)`).
+    public var isKeptForOwn = false
 
     public init() {}
 
@@ -102,6 +105,7 @@ public struct ProjectWorkspaceState: Codable, Equatable, Sendable {
         keychainIdentities = try container.decodeIfPresent([String: KeychainIdentityChoice].self, forKey: .keychainIdentities) ?? [:]
         scriptTrust = (try? container.decodeIfPresent(ScriptTrust.self, forKey: .scriptTrust)) ?? .unknown
         hasSentRequests = (try? container.decodeIfPresent(Bool.self, forKey: .hasSentRequests)) ?? false
+        isKeptForOwn = try container.decodeIfPresent(Bool.self, forKey: .isKeptForOwn) ?? false
     }
 
     /// The slots recorded for `choices`. One a newer Reqling wrote, which this version can't name, drops alone rather
@@ -135,6 +139,7 @@ public struct ProjectWorkspaceState: Codable, Equatable, Sendable {
         case keychainIdentities
         case scriptTrust
         case hasSentRequests
+        case isKeptForOwn
     }
 }
 
@@ -200,14 +205,15 @@ public final class WorkspaceStateStore {
     }
 
     /// Drops what this Mac remembers about a project. Removing it from Reqling keeps its local paths and Keychain
-    /// identities, so adding the folder back still finds what was chosen for it; deleting it passes
-    /// `keepingLocalPaths: false`. Its certificate files stay marked either way, since one outside its folder is still
-    /// there, where other projects can reach it.
-    public func forgetProject(_ id: ProjectID, keepingLocalPaths: Bool = true) {
+    /// identities, so adding the folder back still finds what was chosen for it, with whether it `isOwn` noted
+    /// (`ProjectWorkspaceState.isKeptForOwn`); deleting it passes `keepingLocalPaths: false`. Its certificate files stay
+    /// marked either way, since one outside its folder is still there, where other projects can reach it.
+    public func forgetProject(_ id: ProjectID, keepingLocalPaths: Bool = true, isOwn: Bool = false) {
         update { state in
             var kept = ProjectWorkspaceState()
             let current = state.projects[id.description]
             kept.identityFiles = current?.identityFiles ?? []
+            kept.isKeptForOwn = keepingLocalPaths && isOwn
             if keepingLocalPaths, let current {
                 kept.localPaths = current.localPaths
                 kept.localPathSlots = current.localPathSlots

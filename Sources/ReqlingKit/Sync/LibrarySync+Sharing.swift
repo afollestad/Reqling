@@ -19,26 +19,99 @@ extension LibrarySync {
         return coordinator?.store?.state.shares[id]
     }
 
-    /// `id` as the library lists it, with how it's shared restored should it be listed without (`sharingToRestore`).
+    /// `id` as the library lists it, with how it's shared restored should it be listed without (`sharingToRestore`), and
+    /// none of what this Mac kept for one of this person's own with its ID.
     func listedProject(_ id: ProjectID) -> LibraryProject? {
-        guard var project = library.project(id) else {
-            return nil
-        }
-        if project.sharing == nil, let sharing = sharingToRestore(id) {
+        if library.project(id)?.sharing == nil, let sharing = sharingToRestore(id) {
             library.setSharing(sharing, for: id)
-            project.sharing = sharing
+            // It may have been renamed.
+            sharedSync?.noteFolder(of: id)
+        } else if isLeftover(id) {
+            keepOut(id)
+            store?.update { $0.detached.insert(id) }
+            report("\(name(of: .project(id))) has the ID of a project you removed here, so it stays on this Mac and doesn't sync.")
         }
-        return project
+        // Asked each time, since the Keychain may refuse.
+        if library.project(id)?.sharing != nil, lifecycle.workspace.projectState(id).isKeptForOwn {
+            try? dropKept(under: id)
+        }
+        return library.project(id)
+    }
+
+    /// Drops everything this Mac kept for a project of this person's own whose ID someone else's now has.
+    private func dropKept(under id: ProjectID) throws {
+        if try library.dropKeptValues(of: id) {
+            let owner = owningSync ?? self
+            // Compared with these, what was dropped would go out as deleted.
+            owner.store?.forget(.personal(id))
+            owner.requestRefetch()
+        }
+        lifecycle.workspace.forgetProject(id, keepingLocalPaths: false)
     }
 
     /// How `id`, listed without saying so, is shared with this person, as when its folder is added back after Remove
-    /// from Reqling, or listed again after a list that couldn't be read: the shared coordinator synced it, and this
-    /// person's own database never did. Restored, it never goes up into their own database as theirs.
+    /// from Reqling, or listed again after a list that couldn't be read: its folder is the one the shared coordinator
+    /// synced. Restored, it never goes up into their own database as theirs.
     private func sharingToRestore(_ id: ProjectID) -> ProjectSharing? {
-        guard role == .own, let store, !store.hasBases(in: .project(id)), let sharedSync, sharedSync.holdsCopy(of: id) else {
+        guard role == .own, let store, let sharedSync, sharedSync.holdsCopy(of: id), let project = library.project(id) else {
             return nil
         }
-        return sharedSync.store?.state.shares[id]
+        // With no folder noted, by whose database synced it.
+        let isTheirs = isSharedFolder(project.url, of: id) ?? !store.hasBases(in: .project(id))
+        return isTheirs ? sharedSync.store?.state.shares[id] : nil
+    }
+
+    /// Whether `id`, listed as this person's own, is what's left of someone else's project they can reach no more, added
+    /// back in place of one of their own with its ID, which iCloud holds. Said once: it's detached from then on.
+    private func isLeftover(_ id: ProjectID) -> Bool {
+        guard role == .own, let store, !store.state.detached.contains(id), store.hasBases(in: .project(id)),
+              let project = library.project(id), project.sharing == nil, let noted = sharedSync?.store?.state.folders[id] else {
+            return false
+        }
+        return noted.number == SyncScope.fileNumber(of: project.url)
+    }
+
+    /// Forgets the folder noted for `id` once this person's own database takes it as theirs, as after Finder put it back.
+    func forgetFolder(_ folder: URL, of id: ProjectID) {
+        if let store, let noted = store.state.folders[id], noted.number == SyncScope.fileNumber(of: folder) {
+            store.update { $0.folders[id] = nil }
+            // At once: left behind by a crash, it would pass theirs for a leftover.
+            store.save()
+        }
+    }
+
+    /// Whether `folder` is the one the shared coordinator holds, or last held, `id` in, renamed since or restored under its
+    /// name; `nil` when it doesn't sync `id` or noted no folder.
+    private func isSharedFolder(_ folder: URL, of id: ProjectID) -> Bool? {
+        guard let coordinator = role == .shared ? self : sharedSync, coordinator.holdsCopy(of: id),
+              let noted = coordinator.store?.state.folders[id] else {
+            return nil
+        }
+        if noted.number == SyncScope.fileNumber(of: folder) {
+            return true
+        }
+        // One of this person's own can have taken the name since.
+        let syncedOwn = (owningSync ?? self).store?.hasBases(in: .project(id)) ?? true
+        return !syncedOwn && SyncScope.isSameFolder(projectsDirectory.appendingPathComponent(noted.name, isDirectory: true), folder)
+    }
+
+    /// The folder of `id`, not listed now, that's this coordinator's to list again: this person's own and someone else's
+    /// with its ID may both be kept, and either taken for the other would sync its contents to the wrong people.
+    func keptFolder(of id: ProjectID) -> URL? {
+        library.unlistedFolder(with: id, in: projectsDirectory) { folder in
+            isSharedFolder(folder, of: id).map { $0 == (role == .shared) } ?? true
+        }
+    }
+
+    func noteFolder(of id: ProjectID) {
+        // Of one kept elsewhere, the name would be a different folder's here.
+        guard let store, let project = library.project(id), isInScope(project), let number = SyncScope.fileNumber(of: project.url) else {
+            return
+        }
+        let folder = SyncBaseStore.NotedFolder(name: project.url.lastPathComponent, number: number)
+        if store.state.folders[id] != folder {
+            store.update { $0.folders[id] = folder }
+        }
     }
 
     /// Whether this shared coordinator synced `id` here: it holds bases for it, or dropped them to take the server's
@@ -167,18 +240,54 @@ extension LibrarySync {
         return true
     }
 
-    /// Whether `id` stays kept out though it's listed: the one listed is someone else's, while the one removed here was
-    /// this person's own with its ID, whose values their database still holds.
+    /// Lists a project that isn't here yet. Anyone can share one that states the ID of a project this person removed, so
+    /// one shared with them gets a folder of its own, and takes the values still kept here under its ID only if it was held
+    /// here before. Otherwise those go, so none can reach its owner's servers; what this person gave it on another Mac is
+    /// fetched again.
+    func adopt(_ document: ProjectDocument, storingSecrets secrets: [String: String]) throws {
+        let id = document.id
+        guard role == .shared else {
+            try library.adoptSyncedProject(document, storingSecrets: secrets, reusing: keptFolder(of: id))
+            if let project = library.project(id) {
+                sharedSync?.forgetFolder(project.url, of: id)
+            }
+            return
+        }
+        if !holdsCopy(of: id) {
+            try dropKept(under: id)
+        }
+        try library.adoptSyncedProject(document, storingSecrets: secrets, sharing: store?.state.shares[id])
+        noteFolder(of: id)
+    }
+
+    /// Syncs once more after the sync running, or soon when none is, as when iCloud delivered a change by itself.
+    private func syncAgain() {
+        if isSyncing {
+            syncAsked.asked = true
+        } else {
+            onLocalChange?()
+        }
+    }
+
+    /// Whether `id` stays kept out though it's listed, since the one listed isn't the one removed here: someone else's, or
+    /// what's left of it (`detached`), with the ID of this person's own, whose values their database still holds, or the
+    /// other way around.
     func isKeptOut(_ id: ProjectID) -> Bool {
-        guard role == .own, let store, store.state.excluded.contains(id) else {
+        guard let store, store.state.excluded.contains(id) else {
             return false
         }
-        return store.hasBases(in: .project(id)) && listedProject(id)?.sharing != nil
+        // First, since it can find what's left of someone else's and detach it.
+        let isTheirs = listedProject(id)?.sharing != nil
+        if store.state.detached.contains(id) {
+            return true
+        }
+        return role == .own ? isTheirs && store.hasBases(in: .project(id)) : !isTheirs
     }
 
     /// This person deleted `id`: their own goes from iCloud too, while someone else's is left, and their values for it go.
     func projectDeleted(_ id: ProjectID, wasShared: Bool) {
         switch (role, wasShared) {
+        case (.own, false) where isKeptOut(id): keepOut(id)
         case (.own, false): sendTombstone(for: id)
         case (.own, true): deletePersonalZone(of: id)
         case (.shared, true): leave(id)
@@ -201,6 +310,10 @@ extension LibrarySync {
             readd(id)
         }
         reconcileProject(id, editedAt: Self.undated)
+        if store?.state.needsRefetch == true {
+            // This database was fetched before the shared one, so the values it holds would wait for some later sync.
+            syncAgain()
+        }
     }
 
     /// Fetches whole when a project shared with this account isn't here, though nothing keeps it out: one of this

@@ -136,20 +136,37 @@ extension LibrarySync {
             return
         }
         let wasSetAside = takeRegistrySetAside()
+        // What was left of someone else's project (`isKeptOut`), gone while sync wasn't looking.
+        store.update { state in
+            state.detached.subtract(state.excluded.filter { library.project($0) == nil })
+        }
         // One added back while sync wasn't looking, so no change said so, comes back as it would have then.
         for project in library.projects where store.state.excluded.contains(project.id) && !isKeptOut(project.id) {
             readd(project.id)
         }
-        for case .project(let id) in store.syncedZones where library.project(id) == nil && !store.state.excluded.contains(id) {
-            if wasSetAside, let folder = library.unlistedFolder(with: id, in: projectsDirectory), (try? lifecycle.addProjectFolder(folder)) != nil {
+        if role == .shared {
+            library.projects.filter { $0.sharing != nil }.forEach { noteFolder(of: $0.id) }
+        }
+        for case .project(let id) in store.syncedZones where !store.state.excluded.contains(id) {
+            if let listed = listedProject(id) {
+                // Someone else's with the ID of this person's own was added since, or the other way around: it would sync
+                // as the removed one.
+                if (listed.sharing != nil) == (role == .own) {
+                    keepOut(id)
+                }
+                continue
+            }
+            if wasSetAside, let folder = keptFolder(of: id), (try? lifecycle.addProjectFolder(folder)) != nil {
                 continue
             }
             if wasSetAside {
                 store.forget(.project(id))
+                if role == .shared {
+                    store.update { $0.replacing.insert(id) }
+                }
                 requestRefetch()
             } else {
-                // Its bases stay, as a removal's do, for adding it back (`readd`).
-                store.update { $0.excluded.insert(id) }
+                keepOut(id)
             }
         }
     }

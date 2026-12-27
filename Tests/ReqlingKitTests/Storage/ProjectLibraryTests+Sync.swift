@@ -70,10 +70,11 @@ extension ProjectLibraryTests {
         XCTAssertFalse(try fixture.contents("environments/default.json", in: document.id).contains("s3cret"))
         XCTAssertEqual(changes, [])
 
-        // A library list that loses the project leaves its folder unlisted; adopting it again finds that folder.
+        // A library list that loses the project leaves its folder unlisted.
+        let folder = fixture.projectURL(document.id)
         fixture.library.removeProject(document.id)
         document.name = "Shared, renamed"
-        try fixture.library.adoptSyncedProject(document, storingSecrets: [:])
+        try fixture.library.adoptSyncedProject(document, storingSecrets: [:], reusing: folder)
 
         XCTAssertEqual(fixture.projectURL(document.id).lastPathComponent, "Shared.reqling")
         XCTAssertEqual(fixture.library.document(document.id)?.name, "Shared, renamed")
