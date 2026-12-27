@@ -7,6 +7,9 @@ public struct ProjectPathResolver: Sendable {
     /// The slots each file the person chose on this Mac was chosen for: a this-Mac-only reference, or a shared path
     /// outside the project's folder and repository (`WorkspaceStateStore.choices(in:)`). Each resolves only there.
     public let choices: [ProjectPathReference: Set<ProjectPathSlot>]
+    /// The client certificates someone else has pointed at another host since their files were chosen here
+    /// (`WorkspaceStateStore.redirectedCertificates(among:in:)`): those files stay unread, or they'd be presented to it.
+    public var redirectedCertificates: Set<CertificateEntryID>
     /// Resolved paths of files used for a client certificate or key in any project (`WorkspaceStateStore.identityFiles`);
     /// see `url(for:in:)`.
     public let identityFiles: Set<String>
@@ -17,12 +20,14 @@ public struct ProjectPathResolver: Sendable {
         projectRoot: URL,
         localPaths: [LocalPathID: String] = [:],
         choices: [ProjectPathReference: Set<ProjectPathSlot>] = [:],
+        redirectedCertificates: Set<CertificateEntryID> = [],
         identityFiles: Set<String> = []
     ) {
         self.init(
             projectRoot: projectRoot,
             localPaths: localPaths,
             choices: choices,
+            redirectedCertificates: redirectedCertificates,
             identityFiles: identityFiles,
             homeDirectory: FileManager.default.homeDirectoryForCurrentUser
         )
@@ -32,23 +37,26 @@ public struct ProjectPathResolver: Sendable {
         projectRoot: URL,
         localPaths: [LocalPathID: String],
         choices: [ProjectPathReference: Set<ProjectPathSlot>] = [:],
+        redirectedCertificates: Set<CertificateEntryID> = [],
         identityFiles: Set<String> = [],
         homeDirectory: URL
     ) {
         self.projectRoot = projectRoot
         self.localPaths = localPaths
         self.choices = choices
+        self.redirectedCertificates = redirectedCertificates
         self.identityFiles = identityFiles
         self.homeDirectory = homeDirectory
     }
 
     /// `project`'s resolver, with this Mac's local paths and choices from `workspace`.
     @MainActor
-    public init(projectRoot: URL, workspace: WorkspaceStateStore, project: ProjectID) {
+    public init(_ project: LibraryProject, workspace: WorkspaceStateStore) {
         self.init(
-            projectRoot: projectRoot,
-            localPaths: workspace.localPaths(in: project),
-            choices: workspace.choices(in: project),
+            projectRoot: project.url,
+            localPaths: workspace.localPaths(in: project.id),
+            choices: workspace.choices(in: project.id),
+            redirectedCertificates: workspace.redirectedCertificates(among: project.document?.tls.clientCertificates ?? [], in: project.id),
             identityFiles: workspace.identityFiles
         )
     }
@@ -89,13 +97,17 @@ public struct ProjectPathResolver: Sendable {
         }
     }
 
-    /// Whether the person chose `reference` on this Mac for `slot`.
+    /// Whether the person chose `reference` on this Mac for `slot`, and for the host it names if it's a certificate's.
     public func isChosen(_ reference: ProjectPathReference, for slot: ProjectPathSlot) -> Bool {
-        choices[reference]?.contains(slot) == true
+        if case .clientCertificate(let entry) = slot, redirectedCertificates.contains(entry) {
+            return false
+        }
+        return choices[reference]?.contains(slot) == true
     }
 
     /// A short description of what `slot` reads, for errors and the UI.
     public func describe(_ reference: ProjectPathReference, in slot: ProjectPathSlot) -> String {
+        let chosenFor = choices[reference]?.contains(slot) == true ? "host" : "field"
         switch reference {
         case .relative(let path):
             if isAllowed(reference, at: projectRoot.appendingPathComponent(path).standardizedFileURL, in: slot) {
@@ -103,12 +115,12 @@ public struct ProjectPathResolver: Sendable {
             }
             return choices[reference] == nil
                 ? "“\(path)” (outside the project’s folder and repository)"
-                : "“\(path)” (chosen on this Mac for another field)"
+                : "“\(path)” (chosen on this Mac for another \(chosenFor))"
         case .local(let id):
             guard let path = localPaths[id] else {
                 return "A file chosen on another Mac"
             }
-            return isChosen(reference, for: slot) ? "“\((path as NSString).lastPathComponent)”" : "A file chosen for another field"
+            return isChosen(reference, for: slot) ? "“\((path as NSString).lastPathComponent)”" : "A file chosen for another \(chosenFor)"
         }
     }
 

@@ -138,6 +138,60 @@ final class MCPProjectSettingsToolsTests: XCTestCase {
         XCTAssertNil(fixture.workspace.keychainIdentity(for: entry, in: project))
     }
 
+    func testAnAgentGivesACertificatesFilesAgainAfterItsHostChangedElsewhere() async throws {
+        func update(_ entry: Value) async throws -> Value? {
+            try await fixture.success("update_tls_config", ["project": projectArgument, "clientCertificates": [entry]])["clientCertificates"]?
+                .arrayValue?.first
+        }
+        let added = try await update(["hostPattern": "a.test", "file": ["path": "/certs/client.p12", "local": true]])
+        let id = try XCTUnwrap(added?["id"])
+        let moved = try await update(["id": id, "hostPattern": "b.test"])
+        try fixture.library.mutate(project) { $0.tls.clientCertificates[0].hostPattern = "c.test" }
+        let kept = try await update(["id": id, "hostPattern": "c.test"])
+        let given = try await update(["id": id, "file": ["path": "/certs/new.p12", "local": true]])
+
+        XCTAssertEqual(moved?["file"]?["path"], "/certs/client.p12")
+        XCTAssertEqual(kept?["file"]?["path"], "A file chosen for another host")
+        XCTAssertEqual(given?["file"]?["path"], "/certs/new.p12")
+        XCTAssertTrue(fixture.workspace.identityFiles.contains("/certs/new.p12"))
+
+        // Another Mac's host and file: the file given here keeps that one's reference, so the entry itself doesn't change.
+        var remote = try fixture.document(project)
+        fixture.context.lifecycle.prepareForOutsideChange(to: project, from: remote)
+        remote.tls.clientCertificates[0].hostPattern = "d.test"
+        remote.tls.clientCertificates[0].source = .pkcs12(.local(LocalPathID()))
+        try fixture.library.applySynced(remote, storingSecrets: [:])
+        let replaced = try await update(["id": id, "hostPattern": "d.test", "file": ["path": "/certs/here.p12", "local": true]])
+
+        XCTAssertEqual(replaced?["file"]?["path"], "/certs/here.p12")
+        XCTAssertTrue(fixture.workspace.identityFiles.contains("/certs/here.p12"))
+        XCTAssertEqual(try fixture.document(project).tls, remote.tls)
+
+        remote.tls.clientCertificates[0].hostPattern = "e.test"
+        try fixture.library.applySynced(remote, storingSecrets: [:])
+        let again = try await update(["id": id, "file": ["path": "/certs/here.p12", "local": true]])
+
+        XCTAssertEqual(again?["file"]?["path"], "/certs/here.p12")
+        XCTAssertEqual(try fixture.document(project).tls, remote.tls, "The other Mac's own file for it still works there")
+    }
+
+    /// The reference is still the first entry's choice, so keeping it would leave the file unread.
+    func testAnAgentGivesACertificatesFileAgainAfterAnEditMovedItToAnotherEntry() async throws {
+        func update(_ entry: Value) async throws -> Value? {
+            try await fixture.success("update_tls_config", ["project": projectArgument, "clientCertificates": [entry]])["clientCertificates"]?
+                .arrayValue?.first
+        }
+        let file: Value = ["path": "/certs/client.p12", "local": true]
+        _ = try await update(["hostPattern": "a.test", "file": file])
+        let added = try fixture.document(project).tls.clientCertificates[0]
+        let other = ClientCertificateEntry(hostPattern: "a.test", source: added.source)
+        try fixture.library.mutate(project) { $0.tls.clientCertificates = [other] }
+
+        let given = try await update(["id": .string(other.id.description), "file": file])
+
+        XCTAssertEqual(given?["file"]?["path"], "/certs/client.p12")
+    }
+
     func testAPEMCertificateTakesItsCertificateAndKeyFiles() async throws {
         let added = try await fixture.success("update_tls_config", [
             "project": projectArgument,

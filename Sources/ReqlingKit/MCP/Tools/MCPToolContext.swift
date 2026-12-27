@@ -169,12 +169,14 @@ public final class MCPToolContext {
         let path = try entry.string("path")
         if try entry.bool("local", default: false) {
             let url = try MCPProjectTools.absoluteURL(path, field: "\(entry.path).path")
-            let resolver = lifecycle.pathResolver(for: project.id)
+            let choices = workspace.choices(in: project.id)
+            // By the path recorded rather than the one read: a certificate whose host changed elsewhere reads none until
+            // its file is given again.
             let match = existing.first { reference in
-                guard case .local = reference else {
+                guard case .local(let id) = reference else {
                     return false
                 }
-                return resolver?.identityFileURL(for: reference, in: slot)?.path == url.path
+                return choices[reference]?.contains(slot) == true && workspace.localPath(id, in: project.id) == url.path
             }
             if let match {
                 return match

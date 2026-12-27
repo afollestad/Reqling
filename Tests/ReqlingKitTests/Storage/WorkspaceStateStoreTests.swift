@@ -264,6 +264,32 @@ final class WorkspaceStateStoreTests: XCTestCase {
         XCTAssertEqual(store.projectState(adopted).chosenOutsidePaths, [])
     }
 
+    /// As when a project removed under a version that noted no hosts comes back through sync.
+    func testACertificatesFilesWithNoHostNotedAreForgottenBeforeAProjectArrives() throws {
+        let directory = try TemporaryDirectory()
+        defer { directory.remove() }
+        let store = WorkspaceStateStore(fileURL: directory.file("workspace.json"))
+        let project = ProjectID()
+        let path = store.addLocalPath("/certs/client.p12", for: .caCertificates, in: project)
+        let entries = ["noted.test", "unnoted.test"].map { ClientCertificateEntry(hostPattern: $0, source: .pkcs12(path)) }
+        let outside = ProjectPathReference.relative("../client.p12")
+        for entry in entries {
+            store.choose(path, for: .clientCertificate(entry.id), in: project)
+            store.addChosenOutsidePath("../client.p12", for: .clientCertificate(entry.id), in: project)
+        }
+        store.noteCertificateHosts(of: [entries[0]], in: project)
+        store.forgetProject(project)
+
+        store.forgetUnslottedChoices(in: project)
+
+        let reopened = WorkspaceStateStore(fileURL: directory.file("workspace.json"))
+        XCTAssertEqual(reopened.choices(in: project), [
+            path: [.caCertificates, .clientCertificate(entries[0].id)],
+            outside: [.clientCertificate(entries[0].id)]
+        ])
+        XCTAssertEqual(reopened.projectState(project).certificateHosts, [entries[0].id.description: "noted.test"])
+    }
+
     /// A slot a newer Reqling wrote drops alone, leaving its choice recorded rather than taken for one from before slots.
     func testAnUnknownSlotDropsAloneAndChoicesRoundTrip() throws {
         let project = ProjectID()

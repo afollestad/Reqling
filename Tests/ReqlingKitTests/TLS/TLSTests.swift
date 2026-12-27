@@ -67,6 +67,40 @@ final class HostPatternTests: XCTestCase {
         XCTAssertEqual(resolver.entry(forHost: "www.example.com", port: nil)?.hostPattern, "*.example.com")
         XCTAssertNil(resolver.entry(forHost: "other.org", port: nil))
     }
+
+    func testACertificateThisMacHasReplacesOneForItsHostThatItHasNot() {
+        let ids = [LocalPathID(), LocalPathID()]
+        let files = ids.map(ProjectPathReference.local)
+        for source in [ClientCertificateSource.pkcs12(files[0]), .pem(certificate: files[0], key: files[1]), .keychainIdentity] {
+            let entries = ["api.test", "*.test", "api.test"].map { ClientCertificateEntry(hostPattern: $0, source: source) }
+            func chosen(here indexes: Set<Int>, redirected: Set<Int> = [], keyOnly: Set<Int> = []) -> Int? {
+                let held = Set(indexes.map { entries[$0].id })
+                let slots = Set(held.map(ProjectPathSlot.clientCertificate))
+                let resolver = ProjectTLSResolver(
+                    configuration: ProjectTLSConfiguration(clientCertificates: entries),
+                    paths: ProjectPathResolver(
+                        projectRoot: URL(fileURLWithPath: "/tmp"),
+                        localPaths: Dictionary(uniqueKeysWithValues: ids.map { ($0, "/tmp/client") }),
+                        choices: [files[0]: slots, files[1]: slots.union(keyOnly.map { .clientCertificate(entries[$0].id) })],
+                        redirectedCertificates: Set(redirected.map { entries[$0].id })
+                    ),
+                    passphrase: { _ in nil },
+                    keychainIdentityReference: { held.contains($0) ? Data() : nil },
+                    keychain: SystemKeychainIdentityStore(),
+                    pkcs12Probe: TLSFixtures.probe
+                )
+                return resolver.entry(forHost: "api.test", port: 443).flatMap { entry in entries.firstIndex { $0.id == entry.id } }
+            }
+
+            XCTAssertEqual(chosen(here: [0, 1, 2]), 0)
+            XCTAssertEqual(chosen(here: [1, 2]), 2)
+            XCTAssertEqual(chosen(here: [1]), 0, "Never one less specific, which would go unnoticed")
+            XCTAssertEqual(chosen(here: [2], keyOnly: [0]), 2)
+            if source != .keychainIdentity {
+                XCTAssertEqual(chosen(here: [0, 1, 2], redirected: [0]), 2)
+            }
+        }
+    }
 }
 
 final class RepeatedCertificateIDTests: XCTestCase {

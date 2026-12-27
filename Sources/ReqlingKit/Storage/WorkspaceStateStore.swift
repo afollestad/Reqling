@@ -75,6 +75,9 @@ public struct ProjectWorkspaceState: Codable, Equatable, Sendable {
     /// body at one, by any reference, can't send this Mac's private key. Marks are never dropped; they're few, and a
     /// change that removes a certificate entry in the same breath as reusing its file must still find it marked.
     public var identityFiles: Set<String> = []
+    /// The host pattern each client certificate had when its files were chosen here, by `CertificateEntryID`. The ones
+    /// chosen are read only while it's the same (`ProjectPathResolver.redirectedCertificates`), as a Keychain identity is.
+    public var certificateHosts: [String: String] = [:]
     /// The Keychain identities chosen here for this project's client certificates, by `CertificateEntryID`.
     public var keychainIdentities: [String: KeychainIdentityChoice] = [:]
     /// Whether this project's scripts may run on this Mac.
@@ -95,6 +98,7 @@ public struct ProjectWorkspaceState: Codable, Equatable, Sendable {
         chosenOutsidePaths = try container.decodeIfPresent(Set<String>.self, forKey: .chosenOutsidePaths) ?? []
         chosenOutsideSlots = Self.slots(in: container, forKey: .chosenOutsideSlots, of: chosenOutsidePaths)
         identityFiles = try container.decodeIfPresent(Set<String>.self, forKey: .identityFiles) ?? []
+        certificateHosts = try container.decodeIfPresent([String: String].self, forKey: .certificateHosts) ?? [:]
         keychainIdentities = try container.decodeIfPresent([String: KeychainIdentityChoice].self, forKey: .keychainIdentities) ?? [:]
         scriptTrust = (try? container.decodeIfPresent(ScriptTrust.self, forKey: .scriptTrust)) ?? .unknown
         hasSentRequests = (try? container.decodeIfPresent(Bool.self, forKey: .hasSentRequests)) ?? false
@@ -127,6 +131,7 @@ public struct ProjectWorkspaceState: Codable, Equatable, Sendable {
         case chosenOutsidePaths
         case chosenOutsideSlots
         case identityFiles
+        case certificateHosts
         case keychainIdentities
         case scriptTrust
         case hasSentRequests
@@ -208,6 +213,7 @@ public final class WorkspaceStateStore {
                 kept.localPathSlots = current.localPathSlots
                 kept.chosenOutsidePaths = current.chosenOutsidePaths
                 kept.chosenOutsideSlots = current.chosenOutsideSlots
+                kept.certificateHosts = current.certificateHosts
                 kept.keychainIdentities = current.keychainIdentities
             }
             state.projects[id.description] = kept == ProjectWorkspaceState() ? nil : kept

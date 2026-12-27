@@ -93,6 +93,25 @@ extension AppModelTests {
         XCTAssertEqual(relaunched.component.workspaceState.identityFiles.map { ($0 as NSString).lastPathComponent }, ["client.p12"])
     }
 
+    /// That version noted no hosts, and only the key is outside the project.
+    func testLaunchingTiesAnEarlierVersionsCertificateFilesToTheirHost() throws {
+        let project = try makeProject()
+        let id = CertificateEntryID()
+        let key = fixture.component.workspaceState.addLocalPath("/certs/client.key", for: .clientCertificate(id), in: project)
+        var entry = ClientCertificateEntry(id: id, hostPattern: "a.test", source: .pem(certificate: .relative("client.crt"), key: key))
+        try fixture.library.mutate(project) { $0.tls.clientCertificates = [entry] }
+
+        let relaunched = AppFixture(profile: fixture.profile)
+        func isRead() -> Bool {
+            relaunched.model.pathResolver(for: project)?.identityFileURL(for: key, in: .clientCertificate(id)) != nil
+        }
+        XCTAssertTrue(isRead())
+        entry.hostPattern = "b.test"
+        try relaunched.library.mutate(project) { $0.tls.clientCertificates = [entry] }
+
+        XCTAssertFalse(isRead())
+    }
+
     /// A duplicate's files are chosen for it as they were for its original, the person's own doing; one another Mac
     /// moved into the original stays missing in the copy too.
     func testADuplicateKeepsTheFilesChosenForItsOriginal() throws {

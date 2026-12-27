@@ -97,6 +97,32 @@ final class ProjectPathResolverTests: XCTestCase {
         XCTAssertEqual(elsewhere, "“../Schemas/api.graphql” (chosen on this Mac for another field)")
     }
 
+    func testAFileOfACertificatePointedAtAnotherHostElsewhereIsUnread() throws {
+        let project = try folder("API.reqling")
+        try Data("identity".utf8).write(to: root.appendingPathComponent("client.p12"))
+        let local = LocalPathID()
+        let entries = [CertificateEntryID(), CertificateEntryID()]
+        let resolver = ProjectPathResolver(
+            projectRoot: project,
+            localPaths: [local: root.appendingPathComponent("client.p12").path],
+            choices: [ProjectPathReference.local(local), .relative("../client.p12")].reduce(into: [:]) { choices, reference in
+                choices[reference] = Set(entries.map(ProjectPathSlot.clientCertificate))
+            },
+            redirectedCertificates: [entries[0]],
+            homeDirectory: root
+        )
+
+        let names: [ProjectPathReference: String] = [.local(local): "“client.p12”", .relative("../client.p12"): "“../client.p12”"]
+        for (reference, name) in names {
+            XCTAssertThrowsError(try resolver.identityData(for: reference, in: .clientCertificate(entries[0])))
+            XCTAssertEqual(try resolver.identityData(for: reference, in: .clientCertificate(entries[1])), Data("identity".utf8))
+            XCTAssertEqual(resolver.describe(reference, in: .clientCertificate(entries[1])), name)
+        }
+        XCTAssertEqual(resolver.describe(.local(local), in: .clientCertificate(entries[0])), "A file chosen for another host")
+        let shared = resolver.describe(.relative("../client.p12"), in: .clientCertificate(entries[0]))
+        XCTAssertEqual(shared, "“../client.p12” (chosen on this Mac for another host)")
+    }
+
     /// A file used for a client certificate or key reads only as one, by whatever reference reaches it, so a request
     /// can't send it.
     func testAClientCertificatesFileIsReadOnlyForTLS() throws {
@@ -132,14 +158,17 @@ final class ProjectPathResolverTests: XCTestCase {
         try folder("certs")
         try Data("identity".utf8).write(to: root.appendingPathComponent("certs/client.pem"))
         let workspace = WorkspaceStateStore(fileURL: root.appendingPathComponent("workspace.json"))
-        let owner = ProjectID()
+        func project(_ name: String) throws -> LibraryProject {
+            LibraryProject(id: ProjectID(), url: try folder(name), status: .unavailable(""))
+        }
         let certificate = PlacedPathReference(.relative("../certs/client.pem"), in: .clientCertificate(CertificateEntryID()))
-        let owners = ProjectPathResolver(projectRoot: try folder("Owner.reqling"), workspace: workspace, project: owner)
-        let other = try folder("Other.reqling")
+        let owner = try project("Owner.reqling")
+        let owners = ProjectPathResolver(owner, workspace: workspace)
+        let other = try project("Other.reqling")
 
-        XCTAssertNotNil(ProjectPathResolver(projectRoot: other, workspace: workspace, project: ProjectID()).url(for: certificate.reference, in: body))
-        workspace.markIdentityFiles(owners.resolvedPaths(of: [certificate]), in: owner)
-        let resolver = ProjectPathResolver(projectRoot: other, workspace: workspace, project: ProjectID())
+        XCTAssertNotNil(ProjectPathResolver(other, workspace: workspace).url(for: certificate.reference, in: body))
+        workspace.markIdentityFiles(owners.resolvedPaths(of: [certificate]), in: owner.id)
+        let resolver = ProjectPathResolver(other, workspace: workspace)
 
         XCTAssertNil(resolver.url(for: certificate.reference, in: body))
         XCTAssertNotNil(resolver.url(for: certificate.reference, in: .caCertificates), "A self-signed one can also be trusted")

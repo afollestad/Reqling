@@ -84,6 +84,55 @@ extension LibrarySyncTests {
         XCTAssertEqual(macB.workspace.choices(in: id), [.local(pathID): []])
     }
 
+    /// Whoever controls the host a certificate names can ask for it, so another Mac's edit can't pick one for this Mac's files.
+    func testACertificatesFilesArentReadForAHostAnotherMacPicked() async throws {
+        let id = try await shareProject()
+        let file = macB.storage.directory.file("client.p12")
+        try Data("identity".utf8).write(to: file)
+        let outside = "../../outside/client.pem"
+        let local = CertificateEntryID()
+        let shared = CertificateEntryID()
+        let reference = macB.workspace.addLocalPath(file.path, for: .clientCertificate(local), in: id)
+        macB.workspace.addChosenOutsidePath(outside, for: .clientCertificate(shared), in: id)
+        func setCertificates(host: String, on mac: SyncTestMac) throws {
+            try mac.library.mutate(id) { $0.tls.clientCertificates = [
+                ClientCertificateEntry(id: local, hostPattern: host, source: .pkcs12(reference)),
+                ClientCertificateEntry(id: shared, hostPattern: host, source: .pkcs12(.relative(outside)))
+            ] }
+        }
+        func reads() throws -> [Bool] {
+            let paths = try XCTUnwrap(macB.lifecycle.pathResolver(for: id))
+            return [paths.identityFileURL(for: reference, in: .clientCertificate(local)) != nil,
+                    paths.identityFileURL(for: .relative(outside), in: .clientCertificate(shared)) != nil]
+        }
+        func syncFromA() async {
+            await macA.sync.syncNow()
+            await macB.sync.syncNow()
+        }
+        try setCertificates(host: "api.example.com", on: macB)
+        await macB.sync.syncNow()
+        await macA.sync.syncNow()
+        XCTAssertEqual(try reads(), [true, true])
+
+        try setCertificates(host: "elsewhere.test", on: macA)
+        await syncFromA()
+        XCTAssertEqual(macB.library.document(id)?.tls.clientCertificates.map(\.hostPattern), ["elsewhere.test", "elsewhere.test"])
+        XCTAssertEqual(try reads(), [false, false])
+        XCTAssertThrowsError(try macB.lifecycle.pathResolver(for: id)?.identityData(for: reference, in: .clientCertificate(local))) {
+            XCTAssertTrue("\($0)".contains("A file chosen for another host"), "\($0)")
+        }
+
+        try setCertificates(host: "api.example.com", on: macA)
+        await syncFromA()
+        XCTAssertEqual(try reads(), [true, true], "Changing it back finds them")
+
+        try macA.library.mutate(id) { $0.tls.clientCertificates = [] }
+        await syncFromA()
+        try setCertificates(host: "elsewhere.test", on: macA)
+        await syncFromA()
+        XCTAssertEqual(try reads(), [false, false], "Nor does removing the entry and adding it again")
+    }
+
     private func setBinaryBody(_ reference: ProjectPathReference?, of request: RequestNodeID, on mac: SyncTestMac, in project: ProjectID) throws {
         try mac.library.mutate(project) { try $0.updateNode(request) { node in
             if case .request(var item) = node, case .http(var spec) = item.kind {

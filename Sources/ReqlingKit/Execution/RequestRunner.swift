@@ -335,10 +335,10 @@ public final class RequestRunner {
     func pathResolver(for project: LibraryProject) -> ProjectPathResolver {
         for other in library.projects {
             if let document = other.document {
-                workspace.markIdentityFiles(of: document, at: other.url)
+                workspace.markIdentityFiles(of: document, in: other)
             }
         }
-        return ProjectPathResolver(projectRoot: project.url, workspace: workspace, project: project.id)
+        return ProjectPathResolver(project, workspace: workspace)
     }
 
     /// `session`, when the run has scripts, supplies the variables and request changes they left.

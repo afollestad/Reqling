@@ -77,7 +77,16 @@ final class ProjectSettingsModel {
     }
 
     func describe(_ reference: ProjectPathReference, in slot: ProjectPathSlot) -> String {
-        app.pathResolver(for: projectID)?.describe(reference, in: slot) ?? ""
+        paths?.describe(reference, in: slot) ?? ""
+    }
+
+    /// The project's paths as Done would leave them: a certificate whose host the sheet changed reads its files again.
+    private var paths: ProjectPathResolver? {
+        guard var paths = app.pathResolver(for: projectID) else {
+            return nil
+        }
+        paths.redirectedCertificates.subtract(clientCertificates.filter(changesHost).map(\.id))
+        return paths
     }
 
     // MARK: - Certificates
@@ -162,7 +171,7 @@ final class ProjectSettingsModel {
     }
 
     private func loadStatus(of entry: ClientCertificateEntry) async -> CertificateStatus {
-        guard let paths = app.pathResolver(for: projectID) else {
+        guard let paths else {
             return .problem("The project is not available.")
         }
         let passphrase = passphrases[entry.id]
@@ -231,6 +240,7 @@ final class ProjectSettingsModel {
         let caCertificates = caCertificates
         let grpc = grpcConfiguration
         let secretsChanged = entriesWithChangedSecrets
+        let chosen = Set(clientCertificates.filter(changesHost).map(\.id))
         let saved = app.perform("Couldn't Save the Project Settings") {
             let merged = try app.library.mutate(projectID) { document in
                 document.name = newName ?? document.name
@@ -252,7 +262,7 @@ final class ProjectSettingsModel {
                 return ProjectSettingsBase(name: document.name, auth: document.auth, tls: document.tls, grpc: document.grpc)
             }
             if let document = app.library.document(projectID) {
-                app.lifecycle.markIdentityFiles(of: document)
+                app.lifecycle.markIdentityFiles(of: document, chosen: chosen)
             }
             try savePassphrasesAndIdentities()
             return merged
@@ -271,6 +281,11 @@ final class ProjectSettingsModel {
         })
     }
 
+    /// Whether `entry` is new here, or names another host than the one loaded.
+    private func changesHost(of entry: ClientCertificateEntry) -> Bool {
+        base.tls.clientCertificates.first { $0.id == entry.id }?.hostPattern != entry.hostPattern
+    }
+
     /// The passphrase as typed; an empty field means none.
     private func passphrase(for id: CertificateEntryID) -> String? {
         passphrases[id].flatMap { $0.isEmpty ? nil : $0 }
@@ -287,9 +302,8 @@ final class ProjectSettingsModel {
                 changes.updateValue(typed, forKey: entry.id)
             }
             let identity = keychainIdentities[entry.id]
-            let savedHost = base.tls.clientCertificates.first { $0.id == entry.id }?.hostPattern
             // With none shown, one may still be stored for another host, which changing the pattern back should find.
-            let movesShownIdentity = entry.source == .keychainIdentity && identity != nil && entry.hostPattern != savedHost
+            let movesShownIdentity = entry.source == .keychainIdentity && identity != nil && changesHost(of: entry)
             if identity != savedKeychainIdentities[entry.id] || movesShownIdentity {
                 app.workspace.setKeychainIdentity(identity, for: entry, in: projectID)
             }

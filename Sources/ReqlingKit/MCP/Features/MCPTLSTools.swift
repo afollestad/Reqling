@@ -58,10 +58,16 @@ struct MCPTLSTools {
             let (project, document) = try context.document(try arguments.string("project"))
             var tls = document.tls
             var passphrases: [CertificateEntryID: String?] = [:]
+            var chosen: Set<CertificateEntryID> = []
             let allowed: Set<String> = ["id", "hostPattern", "file", "certificate", "key", "passphrase"]
             if let entries = try arguments.objects("clientCertificates", allowed: allowed) {
                 tls.clientCertificates = try entries.map { entry in
-                    try certificate(entry, existing: document.tls.clientCertificates, in: project, passphrases: &passphrases)
+                    let saved = try certificate(entry, existing: document.tls.clientCertificates, in: project, passphrases: &passphrases)
+                    // A file given here can leave the entry as it was, when only its path on this Mac is new.
+                    if Self.namesFile(entry) || !document.tls.clientCertificates.contains(saved) {
+                        chosen.insert(saved.id)
+                    }
+                    return saved
                 }
                 let kept = Set(tls.clientCertificates.map(\.id))
                 guard kept.count == tls.clientCertificates.count else {
@@ -80,7 +86,7 @@ struct MCPTLSTools {
             let updated = tls
             try context.mutate(project.id) { $0.tls = updated }
             if let document = context.library.document(project.id) {
-                context.lifecycle.markIdentityFiles(of: document)
+                context.lifecycle.markIdentityFiles(of: document, chosen: chosen)
             }
             if !passphrases.isEmpty {
                 do {
@@ -107,7 +113,7 @@ struct MCPTLSTools {
             }
             certificate = match
         } else {
-            guard entry.contains("file") || entry.contains("certificate") || entry.contains("key") else {
+            guard Self.namesFile(entry) else {
                 throw MCPToolError(
                     "\(entry.path) needs a `file` (a .p12 or .pfx), or a PEM `certificate` and `key`, for a new certificate."
                 )
@@ -130,6 +136,10 @@ struct MCPTLSTools {
             passphrases.updateValue(passphrase.isEmpty ? nil : passphrase, forKey: certificate.id)
         }
         return certificate
+    }
+
+    private static func namesFile(_ entry: MCPArguments) -> Bool {
+        entry.contains("file") || entry.contains("certificate") || entry.contains("key")
     }
 
     /// The source `entry`'s files name, or `nil` when it names none, for the certificate `id`. A PEM entry may replace

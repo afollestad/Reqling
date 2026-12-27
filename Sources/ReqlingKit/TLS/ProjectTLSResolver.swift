@@ -41,13 +41,23 @@ public struct ProjectTLSResolver: Sendable {
         }
     }
 
-    /// The most specific entry whose pattern matches.
+    /// The most specific entry whose pattern matches. Of two as specific, one whose files or identity were chosen on another
+    /// Mac, or for another host, gives way, since adding the certificate again is how to go on here. One whose chosen file is
+    /// missing still wins, since presenting another certificate unasked is worse than failing.
     public func entry(forHost host: String, port: Int?) -> ClientCertificateEntry? {
         configuration.clientCertificates
             .compactMap { entry in HostPattern(entry.hostPattern).map { (entry, $0) } }
             .filter { $0.1.matches(host: host, port: port) }
-            .max { $0.1.specificity < $1.1.specificity }?
-            .0
+            .map { entry, pattern in (entry: entry, rank: (pattern.specificity, isHeldHere(entry) ? 1 : 0)) }
+            .max { $0.rank < $1.rank }?
+            .entry
+    }
+
+    private func isHeldHere(_ entry: ClientCertificateEntry) -> Bool {
+        guard entry.source != .keychainIdentity else {
+            return keychainIdentityReference(entry.id) != nil
+        }
+        return entry.source.files.allSatisfy { paths.identityFileURL(for: $0, in: .clientCertificate(entry.id)) != nil }
     }
 
     public func loadIdentity(_ entry: ClientCertificateEntry) throws(TLSError) -> TLSClientIdentity {

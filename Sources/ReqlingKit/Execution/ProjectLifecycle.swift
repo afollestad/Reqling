@@ -148,17 +148,24 @@ public struct ProjectLifecycle {
         protoWorkspaces.retain(only: keep)
     }
 
-    /// Marks the files `document`'s client certificates read as readable only for TLS, so nothing else can send them.
+    /// Marks the files `document`'s client certificates read as readable only for TLS, so nothing else can send them, and
+    /// only for the hosts named now: those of `chosen`, whose files or host were just chosen here, and any not noted yet.
     /// Called on load, when certificates are chosen (window and MCP), and before sync applies another Mac's change.
-    public func markIdentityFiles(of document: ProjectDocument) {
+    public func markIdentityFiles(of document: ProjectDocument, chosen: Set<CertificateEntryID> = []) {
+        let hosts = workspace.projectState(document.id).certificateHosts
+        // First, as the resolver doesn't reach the files of one whose host someone else changed.
+        workspace.noteCertificateHosts(
+            of: document.tls.clientCertificates.filter { hosts[$0.id.description] == nil || chosen.contains($0.id) },
+            in: document.id
+        )
         if let project = library.project(document.id) {
-            workspace.markIdentityFiles(of: document, at: project.url)
+            workspace.markIdentityFiles(of: document, in: project)
         }
     }
 
     /// The resolver for `project`'s file references: its folder, and this Mac's paths for its local ones.
     public func pathResolver(for project: ProjectID) -> ProjectPathResolver? {
-        library.project(project).map { ProjectPathResolver(projectRoot: $0.url, workspace: workspace, project: project) }
+        library.project(project).map { ProjectPathResolver($0, workspace: workspace) }
     }
 }
 

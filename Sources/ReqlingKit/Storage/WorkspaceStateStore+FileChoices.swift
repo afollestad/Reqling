@@ -136,8 +136,8 @@ extension WorkspaceStateStore {
         }
     }
 
-    /// Forgets the choices in `project` recorded before slots were, for a project another Mac's change is about to
-    /// write with no copy here to say where they stood.
+    /// Forgets the choices in `project` recorded before slots, or a certificate's host, were, for a project another Mac's
+    /// change is about to write with no copy here to say where they stood.
     public func forgetUnslottedChoices(in project: ProjectID) {
         update { state in
             guard var projectState = state.projects[project.description] else {
@@ -145,8 +145,38 @@ extension WorkspaceStateStore {
             }
             projectState.localPaths = projectState.localPaths.filter { projectState.localPathSlots[$0.key] != nil }
             projectState.chosenOutsidePaths = projectState.chosenOutsidePaths.filter { projectState.chosenOutsideSlots[$0] != nil }
+            let isSettled = { [hosts = projectState.certificateHosts] (slot: ProjectPathSlot) in
+                guard case .clientCertificate(let entry) = slot else {
+                    return true
+                }
+                return hosts[entry.description] != nil
+            }
+            projectState.localPathSlots = projectState.localPathSlots.mapValues { $0.filter(isSettled) }
+            projectState.chosenOutsideSlots = projectState.chosenOutsideSlots.mapValues { $0.filter(isSettled) }
             state.projects[project.description] = projectState
         }
+    }
+
+    /// Notes that the files chosen here for `entries` are for the hosts they name now.
+    func noteCertificateHosts(of entries: [ClientCertificateEntry], in project: ProjectID) {
+        let choices = choices(in: project)
+        let chosen = entries.filter { entry in
+            entry.source.files.contains { choices[$0]?.contains(.clientCertificate(entry.id)) == true }
+        }
+        guard !chosen.isEmpty else {
+            return
+        }
+        updateProject(project) { state in
+            for entry in chosen {
+                state.certificateHosts[entry.id.description] = entry.hostPattern
+            }
+        }
+    }
+
+    /// Those of `entries` that name another host than the one their files were chosen here for.
+    func redirectedCertificates(among entries: [ClientCertificateEntry], in project: ProjectID) -> Set<CertificateEntryID> {
+        let hosts = projectState(project).certificateHosts
+        return Set(entries.filter { hosts[$0.id.description] ?? $0.hostPattern != $0.hostPattern }.map(\.id))
     }
 
     /// The resolved paths of every project's files ever used for a client certificate or key
@@ -155,11 +185,11 @@ extension WorkspaceStateStore {
         state.projects.values.reduce(into: []) { $0.formUnion($1.identityFiles) }
     }
 
-    /// Marks the files that `document`'s client certificates read, with its folder at `root`.
-    func markIdentityFiles(of document: ProjectDocument, at root: URL) {
+    /// Marks the files that the client certificates in `document`, `project`'s own, read.
+    func markIdentityFiles(of document: ProjectDocument, in project: LibraryProject) {
         let references = document.identityReferences
         if !references.isEmpty {
-            let resolver = ProjectPathResolver(projectRoot: root, workspace: self, project: document.id)
+            let resolver = ProjectPathResolver(project, workspace: self)
             markIdentityFiles(resolver.resolvedPaths(of: references), in: document.id)
         }
     }
