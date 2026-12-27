@@ -263,7 +263,7 @@ extension ScriptRunnerTests {
               "kids": "Set [{\"node\": {\"kids\": \"[Circular]\"}}]"
             } to equal 1
             """#),
-            ("rq.expect(new Set(['a'.repeat(300)])).to.equal(1)", "expected Set [\"\(String(repeating: "a", count: 194))… to equal 1"),
+            ("rq.expect(new Set(['a'.repeat(300)])).to.equal(1)", "expected Set [\"\(String(repeating: "a", count: 193))… to equal 1"),
             ("rq.expect(Promise.resolve(1)).to.be.empty", "expected a value, but got a promise; await it first"),
             ("rq.expect(Promise.resolve(1)).to.be.a('string')", "expected Promise to be a string"),
             ("rq.expect(1, 'count').to.eql(Promise.resolve(1))", "count: expected a value, but got a promise; await it first"),

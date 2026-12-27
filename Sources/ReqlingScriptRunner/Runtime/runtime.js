@@ -860,6 +860,7 @@
       startRun,
       promised,
       describe,
+      trimmed: native.trimmed,
       fail,
       readOnly,
       variableText,

@@ -175,5 +175,8 @@ extension MCPExecutionToolsTests {
         XCTAssertEqual(error["count"], 3)
         XCTAssertEqual(described["streamScripts"], ["items": .string("events"), "handled": 4, "skipped": 2, "stoppedAt": 9] as Value)
         XCTAssertEqual(described["scriptNotes"], ["Reqling quit before the stream scripts finished."])
+        let masked = MCPExecutionTools.scripts(report, mask: SecretMask([SecretRedaction(secrets: ["Type", "undefined"])]))
+        XCTAssertEqual(masked["scriptErrors"]?.arrayValue?.first?["name"], .string("\(TemplateResolver.mask)Error"))
+        XCTAssertEqual(masked["scriptErrors"]?.arrayValue?.first?["message"], .string("x is \(TemplateResolver.mask)"))
     }
 }

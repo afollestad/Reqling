@@ -156,7 +156,7 @@ extension MCPExecutionTools {
     private static func error(error: ScriptError, phase: ScriptPhase, script: String?, mask: SecretMask) -> [String: Value] {
         var described: [String: Value] = ["phase": .string(phase.rawValue), "message": .string(mask(error.message))]
         described["script"] = script.map(Value.string)
-        described["name"] = error.name.map(Value.string)
+        described["name"] = error.name.map { .string(mask($0)) }
         described["line"] = error.line.map(Value.int)
         described["column"] = error.column.map(Value.int)
         return described

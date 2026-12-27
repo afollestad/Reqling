@@ -1,4 +1,5 @@
 import Foundation
+import ReqlingScriptProtocol
 import XCTest
 
 @testable import ReqlingKit
@@ -87,6 +88,22 @@ final class SecretRedactionTests: XCTestCase {
             let data = try JSONSerialization.data(withJSONObject: ["key": secret], options: options)
             XCTAssertEqual(redaction.apply(String(bytes: data, encoding: .utf8) ?? ""), #"{"key":"\#(TemplateResolver.mask)"}"#)
         }
+    }
+
+    /// Wherever the cut falls, and in each way the text can hold it.
+    func testCuttingTextLeavesNoPartOfASecret() {
+        let secret = "s3cret/\"k\"+y"
+        let redaction = SecretRedaction(secrets: [secret], coveringBase64: true)
+        for text in [secret, #"s3cret\/\"k\"+y"#, "s3cret%2F%22k%22%2By", Data(secret.utf8).base64EncodedString()] {
+            for length in 1...(text.utf16.count + 8) {
+                let cut = redaction.trimmed("....\(text).....", to: length)
+                XCTAssertLessThanOrEqual(cut.utf16.count, length)
+                XCTAssertTrue(cut.hasSuffix("…"))
+                XCTAssertEqual(cut.trimmingCharacters(in: CharacterSet(charactersIn: ".…•")), "", "\(text) cut to \(length)")
+            }
+        }
+        XCTAssertEqual(redaction.trimmed("..\(secret)", to: 14), "..\(secret)", "Not cut")
+        XCTAssertEqual(redaction.trimmed("s3cret or so", to: 9), "s3cret o…", "Only the start of one")
     }
 
     /// However long its escaped form is.

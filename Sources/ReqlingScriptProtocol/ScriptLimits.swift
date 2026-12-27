@@ -46,22 +46,22 @@ public struct ScriptLimits: Hashable, Sendable, Codable {
 }
 
 extension ScriptRunnerEvent {
-    /// The event with the script's own text in it, such as an error's message, cut to `limits`.
-    public func trimmed(to limits: ScriptLimits) -> ScriptRunnerEvent {
+    /// The event with the script's own text in it, such as an error's message, cut to `limits` by `trim`.
+    public func trimmed(to limits: ScriptLimits, by trim: (String, Int) -> String = ScriptLimits.trimmed) -> ScriptRunnerEvent {
         switch self {
         case .console(let level, let severity, let text):
-            return .console(level: level, severity: severity, text: ScriptLimits.trimmed(text, to: limits.consoleEntryLength))
+            return .console(level: level, severity: severity, text: trim(text, limits.consoleEntryLength))
         case .test(let level, let name, let result, let message):
             return .test(
                 level: level,
-                name: ScriptLimits.trimmed(name, to: limits.testNameLength),
+                name: trim(name, limits.testNameLength),
                 result: result,
-                message: message.map { ScriptLimits.trimmed($0, to: limits.testMessageLength) }
+                message: message.map { trim($0, limits.testMessageLength) }
             )
         case .levelFailed(let level, var error):
-            error.name = error.name.map { ScriptLimits.trimmed($0, to: limits.errorTextLength) }
-            error.message = ScriptLimits.trimmed(error.message, to: limits.errorTextLength)
-            error.stack = error.stack.map { ScriptLimits.trimmed($0, to: limits.errorTextLength) }
+            error.name = error.name.map { trim($0, limits.errorTextLength) }
+            error.message = trim(error.message, limits.errorTextLength)
+            error.stack = error.stack.map { trim($0, limits.errorTextLength) }
             return .levelFailed(level: level, error: error)
         default:
             return self

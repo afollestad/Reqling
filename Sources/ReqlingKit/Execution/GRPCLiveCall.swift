@@ -1,4 +1,5 @@
 import Foundation
+import ReqlingScriptProtocol
 
 /// One running gRPC call as `RequestRunner` sees it: the record it grows from the executor's events, the outbox the
 /// editor sends into, and what a live message needs to be resolved and encoded the way the seeded ones were.

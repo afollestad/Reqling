@@ -369,8 +369,8 @@ public enum HTTPRequestBuilder {
             for pair in body.urlEncoded where pair.isEnabled && !pair.key.isEmpty {
                 let key = try resolve(pair.key)
                 let value = try resolve(pair.value)
-                sent.append("\(HTTPEncoding.formComponent(key.sent))=\(HTTPEncoding.formComponent(value.sent))")
-                shown.append("\(HTTPEncoding.formComponent(key.shown))=\(HTTPEncoding.formComponent(value.shown))")
+                sent.append("\(URLEncoding.formComponent(key.sent))=\(URLEncoding.formComponent(value.sent))")
+                shown.append("\(URLEncoding.formComponent(key.shown))=\(URLEncoding.formComponent(value.shown))")
             }
             return Body(sent: Data(sent.joined(separator: "&").utf8), shown: Data(shown.joined(separator: "&").utf8))
         case .formData:

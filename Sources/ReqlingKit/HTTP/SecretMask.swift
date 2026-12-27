@@ -1,4 +1,5 @@
 import Foundation
+import ReqlingScriptProtocol
 
 /// Masks secrets in the text agents read, one redaction after another. Bytes can't be masked, so it finds secrets in
 /// those instead.

@@ -1,5 +1,4 @@
 import Foundation
-import ReqlingScriptProtocol
 import ReqlingTemplating
 
 /// Masks a run's secret values in text that no masked resolution produced: URLSession and Security error messages,
@@ -8,11 +7,11 @@ import ReqlingTemplating
 ///
 /// Matching ignores case, since URLs come back with their hosts lower-cased. Values shorter than
 /// `VariableLayers.minimumSecretLength` are left alone, as the scripts' leak guard leaves them.
-struct SecretRedaction: Sendable {
+public struct SecretRedaction: Sendable {
     /// Longest first, so a secret inside another is masked whole.
-    let values: [String]
+    public let values: [String]
     /// The secrets as stored, as resolved, and as JSON holds both, for matching decoded URL components.
-    let plainValues: [String]
+    public let plainValues: [String]
     /// Indexed after `values`; empty unless asked for.
     private let base64Cores: [Base64Core]
     /// Where each ASCII value in `values` may start, by its first three characters lower-cased (`startKey`): `apply`
@@ -23,25 +22,19 @@ struct SecretRedaction: Sendable {
     private let coreStarts: [UInt64: [Int]]
     /// The values that aren't ASCII, which case folding can match in ways no ASCII scan sees: searched for in every text.
     private let otherValues: [Int]
+    /// More UTF-16 units than any value takes in a text, where one can be spelled with more than it has here.
+    private let reach: Int
 
-    init(resolver: TemplateResolver, coveringBase64: Bool = false) {
-        let secrets = resolver.scope.entries.values.filter(\.isSecret).flatMap { entry in
-            [entry.value, resolver.resolve(entry.value).value]
-        }
-        self.init(secrets: secrets, coveringBase64: coveringBase64)
-    }
-
-    /// Masks `secrets` as stored, with their encodings and hosts, as `init(resolver:)` masks a scope's: for values a
-    /// script made secret, which no scope entry may carry any more. `coveringBase64` masks them inside base64 text too,
-    /// as a server echoes a Basic `Authorization` header, whatever they were joined with.
-    init(secrets: some Sequence<String>, coveringBase64: Bool = false) {
+    /// Masks `secrets` as given, with their encodings and hosts. `coveringBase64` masks them inside base64 text too, as a
+    /// server echoes a Basic `Authorization` header, whatever they were joined with.
+    public init(secrets: some Sequence<String>, coveringBase64: Bool = false) {
         let secrets = Set(secrets)
         let plainValues = Set(secrets.flatMap(SecretText.forms))
         var values = plainValues
         for value in Set(secrets.flatMap(SecretText.plainForms)) {
             values.formUnion(RequestURLText.escapings(of: value))
-            values.insert(HTTPEncoding.queryComponent(value))
-            values.insert(HTTPEncoding.formComponent(value))
+            values.insert(URLEncoding.queryComponent(value))
+            values.insert(URLEncoding.formComponent(value))
             values.formUnion([.urlPathAllowed, Self.keptByJavaScript, Self.unreserved].compactMap(value.addingPercentEncoding))
             if let host = Self.host(in: value) {
                 values.insert(host)
@@ -67,6 +60,7 @@ struct SecretRedaction: Sendable {
         }
         self.asciiStarts = asciiStarts
         self.otherValues = otherValues
+        reach = 4 * ((sorted + base64Cores.map(\.text)).map(\.utf16.count).max() ?? 0) + 16
     }
 
     /// What `encodeURIComponent` leaves as it is.
@@ -77,7 +71,7 @@ struct SecretRedaction: Sendable {
     /// `url` with every path segment and query value that decodes to text containing a secret masked whole (the whole
     /// query item when its name holds one), then the rest of `apply`. A redirecting server re-encodes values its own
     /// way (`encodeURIComponent` keeps `!` but escapes `@`), so matching only Reqling's encodings lets a secret through.
-    func apply(to url: URL) -> String {
+    public func apply(to url: URL) -> String {
         let text = url.absoluteString
         guard !plainValues.isEmpty, let components = URLComponents(string: text) else {
             return apply(text)
@@ -88,7 +82,7 @@ struct SecretRedaction: Sendable {
         if let path = components.rangeOfPath, !path.isEmpty {
             masked += text[cursor..<path.lowerBound]
             masked += text[path].split(separator: "/", omittingEmptySubsequences: false).map { segment in
-                containsSecret(Self.decoded(segment, plusIsSpace: false)) ? Substring(TemplateResolver.mask) : segment
+                containsSecret(Self.decoded(segment, plusIsSpace: false)) ? Substring(TemplateExpansion.mask) : segment
             }.joined(separator: "/")
             cursor = path.upperBound
         }
@@ -105,12 +99,12 @@ struct SecretRedaction: Sendable {
     private func maskQueryItem(_ item: Substring) -> Substring {
         let parts = item.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
         if containsSecret(Self.decoded(parts[0], plusIsSpace: true)) {
-            return Substring(TemplateResolver.mask)
+            return Substring(TemplateExpansion.mask)
         }
         guard parts.count == 2, containsSecret(Self.decoded(parts[1], plusIsSpace: true)) else {
             return item
         }
-        return parts[0] + "=" + TemplateResolver.mask
+        return parts[0] + "=" + TemplateExpansion.mask
     }
 
     private func containsSecret(_ text: String) -> Bool {
@@ -122,14 +116,34 @@ struct SecretRedaction: Sendable {
         return text.removingPercentEncoding ?? text
     }
 
-    func apply(_ text: String) -> String {
+    /// `text` cut to `length` as `ScriptLimits.trimmed` cuts it, masked first if it's too long: masking what was cut
+    /// would find only whole values, and leave the start of one that the cut split.
+    public func trimmed(_ text: String, to length: Int) -> String {
+        guard text.utf16.count > length else {
+            return text
+        }
+        // The two differ first where the longer one masks a value that the cut splits.
+        let kept = apply(Self.start(of: text, length))
+        let whole = apply(Self.start(of: text, length + reach))
+        let same = zip(kept.unicodeScalars, whole.unicodeScalars).prefix { $0 == $1 }.count
+        let split = same < kept.unicodeScalars.count
+        let masked = split ? String(kept.unicodeScalars.prefix(same)) + TemplateExpansion.mask : kept
+        return ScriptLimits.trimmed(masked + "…", to: length)
+    }
+
+    private static func start(of text: String, _ length: Int) -> String {
+        let end = text.utf16.index(text.startIndex, offsetBy: length, limitedBy: text.endIndex) ?? text.endIndex
+        return String(text.unicodeScalars[..<end])
+    }
+
+    public func apply(_ text: String) -> String {
         guard !values.isEmpty else {
             return text
         }
         return candidates(in: text).reduce(text) { text, index in
             guard index >= values.count else {
                 return SecretText.searches.reduce(text) {
-                    $0.replacingOccurrences(of: values[index], with: TemplateResolver.mask, options: $1)
+                    $0.replacingOccurrences(of: values[index], with: TemplateExpansion.mask, options: $1)
                 }
             }
             return base64Cores[index - values.count].mask(in: text)
@@ -251,6 +265,6 @@ private struct Base64Core: Sendable {
         // The padding goes too, since it tells the secret's length.
         let end = sharesEnd ? shared + #"(?:=|%3[Dd]|\\u003[Dd]){0,2}"# : ""
         let pattern = (sharesStart ? shared : "") + NSRegularExpression.escapedPattern(for: self.text) + end
-        return text.replacingOccurrences(of: pattern, with: TemplateResolver.mask, options: .regularExpression)
+        return text.replacingOccurrences(of: pattern, with: TemplateExpansion.mask, options: .regularExpression)
     }
 }

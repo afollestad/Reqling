@@ -1,4 +1,5 @@
 import Foundation
+import ReqlingScriptProtocol
 
 /// gRPC runs: the same entry points, history, and outcome tracking as HTTP (`run`, `cancel`, `forget`), plus live
 /// sending on an open client-streaming or bidirectional call. A call's templates resolve once into sent and masked

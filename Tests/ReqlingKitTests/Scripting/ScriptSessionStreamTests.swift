@@ -230,7 +230,8 @@ final class ScriptSessionStreamTests: XCTestCase {
         start(session, runner)
         runner.write([.registered(handlers: 1)] + call(1, [
             .variable(VariableWrite(scope: .local, key: "token", value: "s3cr3t", isSecret: true)),
-            .test(level: 0, name: "sent s3cr3t", result: .failed, message: "got s3cr3t")
+            .test(level: 0, name: "sent s3cr3t", result: .failed, message: "got s3cr3t"),
+            .levelFailed(level: 0, error: ScriptError(name: "No s3cr3t", message: "not s3cr3t"))
         ]))
         var signals = changeSignals.stream.makeAsyncIterator()
         _ = await signals.next()
@@ -243,6 +244,8 @@ final class ScriptSessionStreamTests: XCTestCase {
         let test = try XCTUnwrap(shown.levels.first?.tests.first)
         XCTAssertEqual(test.name, "sent \(TemplateResolver.mask)")
         XCTAssertEqual(test.message, "got \(TemplateResolver.mask)")
+        XCTAssertEqual(shown.levels.first?.error?.name, "No \(TemplateResolver.mask)")
+        XCTAssertEqual(shown.levels.first?.error?.message, "not \(TemplateResolver.mask)")
         XCTAssertEqual(test.tally, ScriptTestCounts(failed: 1))
         XCTAssertEqual(test.firstFailedItem, 1)
         XCTAssertEqual(shown.stream?.isInterrupted, true)

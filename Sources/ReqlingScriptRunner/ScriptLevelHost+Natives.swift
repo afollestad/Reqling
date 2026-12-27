@@ -47,12 +47,16 @@ extension ScriptLevelHost {
             let text = message.isUndefined || message.isNull ? nil : message.toString()
             phase.reporter.test(level: index, name: name, result: ScriptTestResult(rawValue: result) ?? .failed, message: text)
         }
+        let trimmed: @convention(block) (String, Int) -> String = { [unowned self] text, length in
+            phase.reporter.trimmed(text, to: length)
+        }
         let settled: @convention(block) (JSValue) -> Void = { [unowned self] error in
             settle(error)
         }
         set(native, "info", info)
         set(native, "log", log)
         set(native, "test", test)
+        set(native, "trimmed", trimmed)
         set(native, "settled", settled)
     }
 

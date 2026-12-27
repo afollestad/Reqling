@@ -2,7 +2,7 @@
 // An assertion this subset lacks throws a clear "not supported" error rather than passing silently.
 'use strict';
 (function (internals) {
-  const { describe, fail } = internals;
+  const { describe, fail, trimmed } = internals;
 
   const chainWords = new Set([
     'to', 'be', 'been', 'is', 'that', 'which', 'and', 'has', 'have', 'with', 'at', 'of', 'same', 'but', 'does', 'still', 'also',
@@ -119,7 +119,7 @@
   }
 
   const showLimit = 200;
-  const cut = (text) => (text.length > showLimit ? `${text.slice(0, showLimit)}…` : text);
+  const cut = (text) => (text.length > showLimit ? trimmed(text, showLimit) : text);
 
   /// The text for a number, or for a value whose JSON wouldn't say what it is; `undefined` for any other. `shown` holds
   /// the collections shown so far, so a cycle through one ends.

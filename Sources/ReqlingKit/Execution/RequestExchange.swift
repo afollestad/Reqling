@@ -1,4 +1,5 @@
 import Foundation
+import ReqlingScriptProtocol
 
 /// One run of a request: what was sent (masked) and what came back, or why it failed.
 public struct RequestExchange: Hashable, Sendable, Codable {

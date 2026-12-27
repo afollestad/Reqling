@@ -138,6 +138,47 @@ extension ScriptRunnerTests {
         XCTAssertEqual(refused.failures[0]?.stack?.utf16.count, 10)
     }
 
+    /// Reqling masks what reaches it, but can't find a secret there that was cut in two.
+    func testACutNeverLeavesTheStartOfASecret() async throws {
+        var limits = ScriptLimits()
+        limits.errorTextLength = 12
+        limits.consoleEntryLength = 12
+        limits.testNameLength = 12
+        let token = VariableLayer(saved: ["token": TemplateVariable(value: "s3cret-token", isSecret: true)])
+        let run = await fixtures.run(ScriptFixtures.input(.preRequest, ["""
+            const token = rq.variables.get("token")
+            console.log("......" + token)
+            console.log("Basic " + btoa("u:" + token))
+            rq.test("......" + token, () => { rq.expect({ key: "x".repeat(185) + token }).to.be.empty })
+            throw Object.assign(new Error("......" + token), { name: "......" + token })
+            """], variables: VariableLayers(global: token), limits: limits))
+
+        let cut = "......•••••…"
+        XCTAssertEqual(run.console, [cut, "Basic dT•••…"])
+        XCTAssertEqual(run.tests.map(\.name), [cut])
+        XCTAssertEqual(run.failures[0]?.message, cut)
+        XCTAssertEqual(run.failures[0]?.name, cut)
+        let message = try XCTUnwrap(run.tests.first?.message)
+        XCTAssertTrue(message.contains("x•"), message)
+        XCTAssertFalse(message.contains("s3c"), message)
+    }
+
+    func testACutHidesASecretThatHoldsAnotherVariable() async {
+        var limits = ScriptLimits()
+        limits.consoleEntryLength = 12
+        let variables = VariableLayer(saved: [
+            "login": TemplateVariable(value: "{{user}}-s3cret", isSecret: true),
+            "user": TemplateVariable(value: "ada")
+        ])
+        let run = await fixtures.run(ScriptFixtures.input(.preRequest, ["""
+            console.log("......" + rq.variables.replaceIn("{{login}}"))
+            rq.variables.set("user", "grace")
+            console.log("......" + rq.variables.replaceIn("{{login}}"))
+            """], variables: VariableLayers(global: variables), limits: limits))
+
+        XCTAssertEqual(run.console, ["......•••••…", "......•••••…"])
+    }
+
     func testThePostmanShimMapsOntoRqAndRefusesWhatItLacks() async {
         let body = Data(#"{"token": "t0k", "user": {"id": 7}}"#.utf8)
         let run = await fixtures.run(ScriptFixtures.input(.postResponse, ["""

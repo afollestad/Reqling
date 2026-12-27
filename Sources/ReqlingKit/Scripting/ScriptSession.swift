@@ -389,6 +389,7 @@ final class ScriptSession {
 
     private static func masked(_ error: ScriptError, _ redaction: SecretRedaction) -> ScriptError {
         var masked = error
+        masked.name = error.name.map(redaction.apply)
         masked.message = redaction.apply(error.message)
         masked.stack = error.stack.map(redaction.apply)
         return masked

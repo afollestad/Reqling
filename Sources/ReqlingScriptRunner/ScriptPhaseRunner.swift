@@ -1,6 +1,7 @@
 import Foundation
 import JavaScriptCore
 import ReqlingScriptProtocol
+import ReqlingTemplating
 
 /// Runs a phase's levels, outermost first, each in a fresh `JSContext` on one virtual machine, so one level's globals
 /// never leak into the next while the variables, the request, the cookies, and the report limits carry across. A
@@ -41,7 +42,7 @@ final class ScriptPhaseRunner {
         variables = ScriptVariables(layers: input.variables, limits: input.limits, events: events)
         request = ScriptRequestModel(snapshot: input.request, phase: input.phase, limits: input.limits, events: events)
         cookies = ScriptCookies(snapshot: input.cookies, request: request, variables: variables, limits: input.limits, events: events)
-        reporter = ScriptReporter(limits: input.limits, events: events)
+        reporter = ScriptReporter(limits: input.limits, events: events, variables: variables)
         if let response = input.response {
             self.response = ScriptResponseAccess(response: response, blobs: blobs)
         } else {
@@ -184,14 +185,37 @@ final class ScriptPhaseRunner {
 final class ScriptReporter {
     private let limits: ScriptLimits
     private let events: EventWriter
+    private let variables: ScriptVariables
+    /// Masks `secrets`, those of `layers`: kept, since making it takes far longer than using it.
+    private var redaction = SecretRedaction(secrets: [])
+    private var secrets: Set<String> = []
+    private var layers: VariableLayers?
     private var consoleCount = 0
     private var testCount = 0
     /// What a limit applies to, as its messages name it.
     private(set) var unit = "phase"
 
-    init(limits: ScriptLimits, events: EventWriter) {
+    init(limits: ScriptLimits, events: EventWriter, variables: ScriptVariables) {
         self.limits = limits
         self.events = events
+        self.variables = variables
+    }
+
+    /// `text` cut to `length`. Reqling masks what it's sent, so a secret the cut would split is masked here.
+    func trimmed(_ text: String, to length: Int) -> String {
+        guard text.utf16.count > length else {
+            return text
+        }
+        if layers != variables.layers {
+            layers = variables.layers
+            let stored = variables.layers.allSecretValues
+            let current = stored.union(stored.map(variables.replaceIn))
+            if current != secrets {
+                secrets = current
+                redaction = SecretRedaction(secrets: current, coveringBase64: true)
+            }
+        }
+        return redaction.trimmed(text, to: length)
     }
 
     func beginCall() {
@@ -208,7 +232,7 @@ final class ScriptReporter {
         guard consoleCount <= limits.consoleEntries else {
             return
         }
-        events.write(.console(level: level, severity: severity, text: text).trimmed(to: limits))
+        events.write(.console(level: level, severity: severity, text: text).trimmed(to: limits, by: trimmed))
     }
 
     func test(level: Int, name: String, result: ScriptTestResult, message: String?) {
@@ -219,11 +243,11 @@ final class ScriptReporter {
         guard testCount <= limits.tests else {
             return
         }
-        events.write(.test(level: level, name: name, result: result, message: message).trimmed(to: limits))
+        events.write(.test(level: level, name: name, result: result, message: message).trimmed(to: limits, by: trimmed))
     }
 
     func failed(level: Int, error: ScriptError) {
-        events.write(.levelFailed(level: level, error: error).trimmed(to: limits))
+        events.write(.levelFailed(level: level, error: error).trimmed(to: limits, by: trimmed))
     }
 }
 

@@ -1,5 +1,6 @@
 import Foundation
 @testable import ReqlingKit
+import ReqlingScriptProtocol
 import SwiftProtobuf
 import XCTest
 

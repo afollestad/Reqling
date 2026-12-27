@@ -1,6 +1,7 @@
 import Foundation
 import MCP
 @testable import ReqlingKit
+import ReqlingScriptProtocol
 import XCTest
 
 extension MCPExecutionToolsTests {

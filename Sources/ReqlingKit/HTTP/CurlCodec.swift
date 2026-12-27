@@ -432,6 +432,6 @@ private struct Parser {
 
     /// What cURL's `--data-urlencode` leaves unescaped (RFC 3986 unreserved).
     private static let unreserved = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~")
-    /// What `HTTPEncoding.formComponent` leaves unescaped.
+    /// What `URLEncoding.formComponent` leaves unescaped.
     private static let formSafe = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789*-._")
 }
