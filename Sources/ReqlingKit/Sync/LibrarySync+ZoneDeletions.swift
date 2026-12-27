@@ -216,7 +216,7 @@ extension LibrarySync: SyncTransportDelegate {
                pending.editedAt > lastFetchFinished || now().timeIntervalSince(lastFetchFinished) > Self.deletionFetchWindow {
                 return false
             }
-            return !isHeldBackFromSending(id)
+            return !isHeldBackFromSending(id) && !mayLackFiles(id.zone)
         case .deleteZone:
             return true
         }
@@ -229,6 +229,15 @@ extension LibrarySync: SyncTransportDelegate {
             return false
         }
         return store.state.tombstones.contains(id)
+    }
+
+    /// Whether the project whose zone this is may lack files here that it had, so what was deleted there may only be
+    /// missing: once it's read whole again, a reconcile withdraws or keeps each deletion.
+    private func mayLackFiles(_ zone: SyncZone) -> Bool {
+        guard let id = zone.project, let local = library.project(id) else {
+            return false
+        }
+        return local.document == nil || !isReadFully(local)
     }
 
     /// Whether `id` belongs to something held back from syncing since it was queued. Tombstones always go.

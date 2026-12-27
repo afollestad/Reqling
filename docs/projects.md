@@ -40,6 +40,7 @@ Reqling syncs through your iCloud account, so each Mac signed in to it has the s
 - **On a new Mac,** the first sync brings every project, Global, and current value, secret values into its Keychain. Projects with scripts ask for trust before they first run.
 - **A backup** of Reqling's projects folder, Global, and current values is taken before a Mac first syncs. **Show Backup in Finder** in Settings ▸ iCloud opens it.
 - **Deleting** a project, folder, or request that syncs moves it to the Trash on every Mac, where Finder can put it back; the other Macs keep its secret values in their Keychains. When several projects are deleted at once, Reqling asks before trashing them. **Remove from Reqling** only stops syncing it on this Mac.
+- **A project folder that was missing** when Reqling opened, or that you replaced with a copy while it was open, such as from a backup, syncs again once you reopen Reqling, so files still being copied don't count as deleted.
 - **Another iCloud account** signing in pauses sync until you choose which of this Mac's projects merge into it, if any.
 - **Deleting Reqling's data** from iCloud in System Settings (**Open iCloud Settings…**) turns sync off and leaves your project folders as they are. Turning it on again uploads them.
 - **A project changed by a newer Reqling** stops syncing on this Mac, as Settings ▸ iCloud lists, until you update. Edits you make to it meanwhile sync then.

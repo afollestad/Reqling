@@ -25,8 +25,8 @@ public final class ProjectLibrary {
     /// Told about every change to a project, Global, or current values made on this Mac (`LibraryChange`), never about
     /// one a sync applied (`ProjectLibrary+Sync.swift`), so applying a change never sends it back. Set once, by sync.
     @ObservationIgnored public var changeObserver: ((LibraryChange) -> Void)?
-    /// Told when a project in `missedLaunch` loads, which has the work a launch does for the others still to do. Set once,
-    /// by the app.
+    /// Told when a project in `awaitingRelaunch` loads, which has the work a launch does for the others still to do. Set
+    /// once, by the app.
     @ObservationIgnored public var lateLoadObserver: ((ProjectID) -> Void)?
     /// Set while a sync entry point writes, so even a reload after its failed save reports nothing back.
     @ObservationIgnored var isApplyingSync = false
@@ -39,8 +39,7 @@ public final class ProjectLibrary {
     @ObservationIgnored var projectsWithUnreadSecrets: Set<ProjectID> = []
     @ObservationIgnored private var indexes: [ProjectID: ProjectDiskIndex] = [:]
     @ObservationIgnored private var monitors: [ProjectID: any ProjectChangeMonitor] = [:]
-    /// The projects that couldn't be loaded at launch, whether or not they have since.
-    @ObservationIgnored private(set) var missedLaunch: Set<ProjectID> = []
+    @ObservationIgnored private(set) var awaitingRelaunch = ProjectsAwaitingRelaunch()
 
     public struct Configuration {
         /// The list of known project folders, in display order.
@@ -145,7 +144,7 @@ public final class ProjectLibrary {
     private func unregister(_ id: ProjectID) {
         monitors.removeValue(forKey: id)?.stop()
         indexes[id] = nil
-        missedLaunch.remove(id)
+        awaitingRelaunch.forget(id)
         projects.removeAll { $0.id == id }
         saveRegistry()
     }
@@ -379,6 +378,7 @@ public final class ProjectLibrary {
             // it goes unseen.
             startMonitoring(id, at: url)
         }
+        let isReplaced = awaitingRelaunch.note(id, at: url)
         do {
             let result = try ProjectReader(root: url).read(previous: indexes[id])
             guard result.document.id == id else {
@@ -389,16 +389,16 @@ public final class ProjectLibrary {
             var reloaded = makeLoadedProject(result, url: url)
             reloaded.sharing = projects[position].sharing
             indexes[id] = result.index
+            // Issues coming or going matter too, as does another folder in its place: sync holds a project back over either.
+            let changed = reloaded.document != projects[position].document || reloaded.issues != projects[position].issues
             if reloaded != projects[position] {
-                // Issues coming or going matter too: sync holds a project back while one loses content.
-                let changed = reloaded.document != projects[position].document || reloaded.issues != projects[position].issues
                 projects[position] = reloaded
-                if wasUnavailable, missedLaunch.contains(id) {
+                if wasUnavailable, awaitingRelaunch.contains(id) {
                     lateLoadObserver?(id)
                 }
-                if changed {
-                    notify(.project(id))
-                }
+            }
+            if changed || isReplaced {
+                notify(.project(id))
             }
         } catch {
             setUnavailable(position, error.localizedDescription)
@@ -423,7 +423,7 @@ public final class ProjectLibrary {
             // As any later read, so a folder that now states another project's ID never takes that project's place.
             reload(entry.id)
         }
-        missedLaunch = Set(projects.filter { $0.document == nil }.map(\.id))
+        projects.filter { $0.document == nil }.forEach { awaitingRelaunch.insert($0.id) }
     }
 
     static let unreadableSecretsMessage = "Secret values could not be read from the Keychain."
@@ -477,6 +477,7 @@ public final class ProjectLibrary {
     }
 
     private func startMonitoring(_ id: ProjectID, at url: URL) {
+        awaitingRelaunch.note(id, at: url)
         guard let factory = configuration.monitorFactory else {
             return
         }

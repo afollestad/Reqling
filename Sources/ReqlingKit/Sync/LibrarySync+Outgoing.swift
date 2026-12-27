@@ -177,10 +177,10 @@ extension LibrarySync {
     }
 
     /// Whether `project`'s copy here holds what its files do: a file that couldn't be read drops out of the document or
-    /// leaves a stand-in, which would read as a deletion or an edit, going out or coming in. One that didn't load at
-    /// launch may still be being copied back, so it waits for the next launch, which also dates its edits by its files.
+    /// leaves a stand-in, which would read as a deletion or an edit, going out or coming in. One whose folder may still be
+    /// being copied back (`ProjectsAwaitingRelaunch`) waits for the next launch, which also dates its edits by its files.
     func isReadFully(_ project: LibraryProject) -> Bool {
-        !library.missedLaunch.contains(project.id) && !project.issues.contains(where: \.losesContent)
+        !library.awaitingRelaunch.contains(project.id) && !project.issues.contains(where: \.losesContent)
     }
 
     func reconcileProject(_ id: ProjectID, editedAt: Date? = nil, valuesEditedAt: Date? = nil) {
@@ -200,9 +200,10 @@ extension LibrarySync {
         }
         let zone = SyncZone.project(id)
         guard isReadFully(project) else {
-            report(library.missedLaunch.contains(id)
-                ? "\(name(of: zone)) couldn't be opened when Reqling started, so it syncs again once Reqling reopens."
-                : "\(name(of: zone)) has files Reqling couldn't read, so it doesn't sync until they're fixed.")
+            let title = name(of: zone)
+            report(library.awaitingRelaunch.contains(id)
+                ? "\(title) couldn't be opened when Reqling started, or its folder was replaced since, so it syncs again once Reqling reopens."
+                : "\(title) has files Reqling couldn't read, so it doesn't sync until they're fixed.")
             return
         }
         refetchIfUnread(id)
