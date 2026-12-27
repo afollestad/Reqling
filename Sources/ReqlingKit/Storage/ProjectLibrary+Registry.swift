@@ -17,12 +17,26 @@ extension ProjectLibrary {
         first.standardizedFileURL.resolvingSymlinksInPath().path == second.standardizedFileURL.resolvingSymlinksInPath().path
     }
 
-    /// Leaves a folder that now states another project's ID: it's no longer `project`'s, and may be listed as its own.
-    func trashFolder(of project: LibraryProject) throws {
-        guard FileManager.default.fileExists(atPath: project.url.path), (statedID(in: project.url) ?? project.id) == project.id else {
-            return
+    /// Refuses a project with no folder to trash: its secrets would be deleted with nothing to put back.
+    func deletableProject(_ id: ProjectID) throws -> LibraryProject {
+        guard let project = project(id) else {
+            throw ProjectStorageError.projectNotFound
         }
-        try configuration.trasher.trash(project.url)
+        guard hasOwnFolder(project) else {
+            throw ProjectStorageError.noFolderToTrash(project.url)
+        }
+        return project
+    }
+
+    /// `false` for a folder that isn't there, or that now states another project's ID: it may be listed as that one's.
+    private func hasOwnFolder(_ project: LibraryProject) -> Bool {
+        FileManager.default.fileExists(atPath: project.url.path) && (statedID(in: project.url) ?? project.id) == project.id
+    }
+
+    func trashFolder(of project: LibraryProject) throws {
+        if hasOwnFolder(project) {
+            try configuration.trasher.trash(project.url)
+        }
     }
 
     /// Reads each unavailable project again, as when Reqling becomes active: watching a folder that isn't there, or whose

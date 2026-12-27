@@ -92,6 +92,20 @@ final class MCPProjectToolsTests: XCTestCase {
         XCTAssertNil(fixture.workspace.state.projects[project.description])
     }
 
+    func testDeletingAProjectWhoseFolderIsMissingKeepsItAndItsSecrets() async throws {
+        let project = try await fixture.makeProject("Gone")
+        try fixture.library.mutate(project) {
+            $0.defaultEnvironment.variables = [Variable(key: "token", value: "s3cret", isSecret: true)]
+        }
+        try FileManager.default.removeItem(at: try XCTUnwrap(fixture.library.project(project)).url)
+
+        let refused = await fixture.failure("delete_project", ["project": .string(project.description)])
+
+        XCTAssertTrue(refused.contains("remove_project"), refused)
+        XCTAssertNotNil(fixture.library.project(project))
+        XCTAssertEqual(try fixture.storage.secrets.secrets(for: .project(project)).values.sorted(), ["s3cret"])
+    }
+
     /// Someone else's project is only ever left in Reqling, never deleted by an agent.
     func testDeletingRefusesAProjectSharedWithThisPerson() async throws {
         let project = try await fixture.makeProject("Theirs")

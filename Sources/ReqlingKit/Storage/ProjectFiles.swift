@@ -228,6 +228,8 @@ public enum ProjectStorageError: Error, Equatable, LocalizedError {
     case notAProject(URL)
     case readOnly(ReadOnlyReason)
     case projectNotFound
+    /// The project's folder is missing, or holds another project now.
+    case noFolderToTrash(URL)
     case alreadyInLibrary
     case destinationExists(URL)
     /// A save would have written over, or into, an entry the reader could not load.
@@ -247,6 +249,9 @@ public enum ProjectStorageError: Error, Equatable, LocalizedError {
             "This project was shared with you to view only."
         case .projectNotFound:
             "The project is no longer in the library."
+        case .noFolderToTrash(let url):
+            "“\(url.lastPathComponent)” is missing or holds another project now, so nothing was deleted. To take the project "
+                + "off the list, remove it from Reqling."
         case .alreadyInLibrary:
             "That project is already in the library."
         case .destinationExists(let url):

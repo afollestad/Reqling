@@ -152,9 +152,7 @@ public final class ProjectLibrary {
 
     /// Moves the project folder to the Trash, removes it from the library, and deletes its secrets and current values.
     public func deleteProject(_ id: ProjectID) throws {
-        guard let project = project(id) else {
-            throw ProjectStorageError.projectNotFound
-        }
+        let project = try deletableProject(id)
         monitors.removeValue(forKey: id)?.stop()
         try trashFolder(of: project)
         try? configuration.secretStore.setSecrets([:], for: id)

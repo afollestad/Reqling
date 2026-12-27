@@ -125,6 +125,9 @@ struct MCPProjectTools {
             }
             do {
                 try context.lifecycle.deleteProject(project.id)
+            } catch ProjectStorageError.noFolderToTrash(let url) {
+                throw MCPToolError("The folder \(url.path) is missing or holds another project now, so nothing was deleted. "
+                    + "To take “\(project.name)” off Reqling's list, use remove_project.")
             } catch {
                 throw MCPToolError(error.localizedDescription)
             }

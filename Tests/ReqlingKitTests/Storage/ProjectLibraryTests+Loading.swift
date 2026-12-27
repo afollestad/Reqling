@@ -303,17 +303,17 @@ extension ProjectLibraryTests {
     func testDeletingAProjectLeavesAFolderThatIsNowAnothers() throws {
         let stale = try fixture.library.createProject(named: "Same")
         let url = fixture.projectURL(stale)
-        for deletes in [ProjectLibrary.deleteProject, ProjectLibrary.deleteSyncedProject] {
-            let other = try fixture.library.createProject(named: "Other")
-            try? FileManager.default.removeItem(at: url)
-            try FileManager.default.copyItem(at: fixture.projectURL(other), to: url)
-            let relaunched = fixture.relaunched()
+        let other = try fixture.library.createProject(named: "Other")
+        try FileManager.default.removeItem(at: url)
+        try FileManager.default.copyItem(at: fixture.projectURL(other), to: url)
+        let relaunched = fixture.relaunched()
 
-            try deletes(relaunched)(stale)
+        XCTAssertThrowsError(try relaunched.deleteProject(stale))
+        XCTAssertNotNil(relaunched.project(stale))
 
-            XCTAssertNil(relaunched.project(stale))
-            XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
-        }
+        try relaunched.deleteSyncedProject(stale)
+        XCTAssertNil(relaunched.project(stale))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
         XCTAssertEqual(fixture.trashedNames(), [])
     }
 
