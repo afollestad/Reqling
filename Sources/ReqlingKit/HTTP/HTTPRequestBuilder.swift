@@ -414,7 +414,7 @@ public enum HTTPRequestBuilder {
         let query = try resolve(graphQL.query)
         let variables = try resolve(graphQL.variables)
         let operationName = try resolve(graphQL.operationName)
-        let sentVariables: [String: Any]?
+        let sentVariables: OrderedJSON?
         do {
             sentVariables = try graphQLVariables(variables.sent)
         } catch {
@@ -423,48 +423,48 @@ public enum HTTPRequestBuilder {
             throw .invalidGraphQLVariables("Check the values of the variables it uses.")
         }
         let sent = graphQLJSON(query: query.sent, operationName: operationName.sent, variables: sentVariables)
-        let shown: Data
+        var shown: String
         if let shownVariables = try? graphQLVariables(variables.shown) {
             shown = graphQLJSON(query: query.shown, operationName: operationName.shown, variables: shownVariables)
         } else {
             // A masked value can break the JSON (`{"limit": ••••••}`); show the masked text as written.
-            var text = String(bytes: graphQLJSON(query: query.shown, operationName: operationName.shown, variables: nil), encoding: .utf8) ?? "{}"
-            text.removeLast()
-            text += #","variables":\#(variables.shown.trimmingCharacters(in: .whitespacesAndNewlines))}"#
-            shown = Data(text.utf8)
+            shown = graphQLJSON(query: query.shown, operationName: operationName.shown, variables: nil)
+            shown.removeLast()
+            shown += #","variables":\#(variables.shown.trimmingCharacters(in: .whitespacesAndNewlines))}"#
         }
-        return Body(sent: sent, shown: shown)
+        return Body(sent: Data(sent.utf8), shown: Data(shown.utf8))
     }
 
-    /// The parsed variables object, or `nil` when the text is blank.
-    private static func graphQLVariables(_ text: String) throws(HTTPBuildError) -> [String: Any]? {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    /// The variables object, or `nil` when the text is blank. Read as `OrderedJSON`, since `JSONSerialization` turns 19.99
+    /// into 19.989999999999998 and reorders keys.
+    private static func graphQLVariables(_ text: String) throws(HTTPBuildError) -> OrderedJSON? {
+        // A byte order mark comes along when a file's text is pasted.
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines.union(["\u{FEFF}"]))
         guard !trimmed.isEmpty else {
             return nil
         }
-        let parsed: Any
+        let parsed: OrderedJSON
         do {
-            parsed = try JSONSerialization.jsonObject(with: Data(trimmed.utf8))
+            parsed = try OrderedJSONParser.parse(trimmed, allowingTrailingCommas: true)
         } catch {
-            throw .invalidGraphQLVariables(error.localizedDescription)
+            throw .invalidGraphQLVariables(error.description)
         }
-        guard let object = parsed as? [String: Any] else {
+        guard case .object = parsed else {
             throw .invalidGraphQLVariables("Expected an object.")
         }
-        return object
+        return parsed
     }
 
-    /// Sorted keys put `variables` last, which the masked fallback in `graphQLBody` relies on.
-    private static func graphQLJSON(query: String, operationName: String, variables: [String: Any]?) -> Data {
-        var object: [String: Any] = ["query": query]
-        if let variables {
-            object["variables"] = variables
-        }
+    /// `variables` comes last, which the masked fallback in `graphQLBody` relies on.
+    private static func graphQLJSON(query: String, operationName: String, variables: OrderedJSON?) -> String {
+        var members = [OrderedJSONMember(key: "query", value: .string(query))]
         if !operationName.isEmpty {
-            object["operationName"] = operationName
+            members.insert(OrderedJSONMember(key: "operationName", value: .string(operationName)), at: 0)
         }
-        // `JSONSerialization` cannot fail on dictionaries of strings and parsed JSON.
-        return (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes])) ?? Data("{}".utf8)
+        if let variables {
+            members.append(OrderedJSONMember(key: "variables", value: variables))
+        }
+        return OrderedJSON.object(members).compactText()
     }
 
     private static func fileData(

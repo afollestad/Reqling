@@ -217,6 +217,21 @@ final class HTTPRequestBuilderTests: XCTestCase {
         }
     }
 
+    func testGraphQLVariablesGoOutWithTheirNumbersAndOrderAsTyped() throws {
+        func prepared(_ variables: String) throws -> String? {
+            let graphQL = GraphQLBody(query: "{ a }", variables: variables)
+            let spec = HTTPRequestSpec(method: .post, url: "https://x", body: HTTPBody(mode: .graphQL, graphQL: graphQL))
+            return body(try HTTPRequestBuilder.prepare(spec, context: context()))
+        }
+
+        XCTAssertEqual(
+            try prepared(#"{"price": 19.99, "id": 12345678901234567890, "e": [1.0], "a": "é\/"}"#),
+            #"{"query":"{ a }","variables":{"price":19.99,"id":12345678901234567890,"e":[1.0],"a":"é/"}}"#
+        )
+        XCTAssertEqual(try prepared("\u{FEFF}{\"a\": [1,],}\n"), #"{"query":"{ a }","variables":{"a":[1]}}"#)
+        XCTAssertThrowsError(try prepared(#"{"a": "# + String(repeating: "[", count: 100) + String(repeating: "]", count: 100) + "}"))
+    }
+
     func testTheSummaryMasksSecrets() throws {
         let spec = HTTPRequestSpec(
             method: .post,
