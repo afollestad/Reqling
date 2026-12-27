@@ -32,4 +32,38 @@ extension RequestRunnerTests {
 
         XCTAssertEqual(body(exchange), "GET /default -")
     }
+
+    /// Turned off, behind another value, or both, and as the run that sent it resolved it.
+    func testMaskingCoversSecretsARunNoLongerSees() throws {
+        let project = try makeProject(base: "http://127.0.0.1")
+        try fixture.library.mutateGlobalEnvironment {
+            $0.variables = [Variable(key: "token", value: "global-secret", isSecret: true), Variable(key: "user", value: "ada")]
+        }
+        try fixture.library.mutate(project.id) { document in
+            document.defaultEnvironment.variables = [
+                Variable(key: "token", value: "saved-secret", isSecret: true),
+                Variable(key: "login", value: "{{user}}/{{token}}", isEnabled: false, isSecret: true)
+            ]
+            document.updateEnvironment(project.staging) {
+                $0.variables = [
+                    Variable(key: "key", value: "disabled-secret", isEnabled: false, isSecret: true),
+                    Variable(key: "user", value: "bob"),
+                    Variable(key: "stagingLogin", value: "{{user}}/staging", isSecret: true)
+                ]
+            }
+        }
+        fixture.library.currentValues.apply(
+            ["token": .value(TemplateVariable(value: "current-secret", isSecret: true))],
+            in: .environment(project.id, fixture.library.document(project.id)?.defaultEnvironment.id ?? project.staging)
+        )
+
+        let mask = makeRunner().maskingSecrets(in: project.id, variableOverrides: ["token": "one-run"])
+
+        for secret in ["global-secret", "saved-secret", "current-secret", "disabled-secret", "ada/one-run", "bob/one-run", "bob/staging"] {
+            XCTAssertEqual(mask("<\(secret)>"), "<\(TemplateResolver.mask)>", secret)
+        }
+        for text in ["ada", "ada/staging"] {
+            XCTAssertEqual(mask(text), text)
+        }
+    }
 }

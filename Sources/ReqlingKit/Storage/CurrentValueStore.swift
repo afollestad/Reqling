@@ -37,6 +37,16 @@ public struct CurrentValueSnapshot: Hashable, Sendable {
     public func values(for environment: EnvironmentID) -> [String: CurrentVariable] {
         environments[environment] ?? [:]
     }
+
+    /// The secret ones of Global's and of `environments`'.
+    func secretValues(in environments: some Sequence<EnvironmentID>) -> [String] {
+        ([global] + environments.map(values)).flatMap(\.values).compactMap { value in
+            guard case .value(let variable) = value, variable.isSecret else {
+                return nil
+            }
+            return variable.value
+        }
+    }
 }
 
 /// Values scripts set on this Mac, which override an environment's saved values key by key and never reach a project
