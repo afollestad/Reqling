@@ -39,6 +39,8 @@ final class DocumentDraft<Content: Equatable> {
     /// Set when a save found the project unavailable, so the draft saves once the project loads again rather than
     /// at the next flush. A failed write never sets it: retrying that on every library change would repeat its alert.
     private var isWaitingForProject = false
+    /// Why the last save's write failed.
+    private var refusal: String?
     /// The name as last seen, so the header keeps it while the project is unavailable.
     private var lastKnownName: String
 
@@ -84,9 +86,12 @@ final class DocumentDraft<Content: Equatable> {
         draft != saved
     }
 
-    /// A draft that could not save because its project is unavailable; replacing its editor discards it.
-    func hasStrandedChanges(_ draft: Content) -> Bool {
-        isWaitingForProject && draft != saved
+    /// Why the last save couldn't store `draft`, which replacing its editor discards; `nil` when there's nothing to lose.
+    func saveProblem(_ draft: Content) -> String? {
+        guard draft != saved else {
+            return nil
+        }
+        return isWaitingForProject ? "The project isn't available." : refusal
     }
 
     // MARK: - Saving
@@ -146,10 +151,7 @@ final class DocumentDraft<Content: Equatable> {
         isWaitingForProject = false
         let stored = stored() ?? saved
         saved = stored
-        app.alert = AppAlert(
-            title: "Unsaved Changes Discarded",
-            message: "“\(name)” is now read-only: its project was saved by a newer version of Reqling."
-        )
+        app.sayDiscarded("“\(name)” is now read-only: its project was saved by a newer version of Reqling.")
         return stored
     }
 
@@ -174,6 +176,7 @@ final class DocumentDraft<Content: Equatable> {
     /// A part that no longer exists has nothing to save into and drops the draft silently (its delete is the news);
     /// an unavailable project keeps the draft dirty until it loads again.
     private func save(_ draft: Content) -> Content? {
+        refusal = nil
         guard draft != saved, let project = app.library.project(projectID) else {
             return nil
         }
@@ -190,10 +193,11 @@ final class DocumentDraft<Content: Equatable> {
         }
         let merged = stored == saved ? draft : coding.merge(saved, draft, stored)
         let write = coding.write
-        let written: Void? = app.perform(coding.failureTitle) {
+        do {
             try app.library.mutate(projectID) { try write(&$0, merged) }
-        }
-        guard written != nil else {
+        } catch {
+            refusal = error.localizedDescription
+            app.sayFailed(coding.failureTitle, error)
             return nil
         }
         saved = merged

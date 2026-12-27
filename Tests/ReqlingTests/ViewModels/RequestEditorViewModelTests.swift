@@ -258,6 +258,48 @@ final class RequestEditorViewModelTests: XCTestCase {
         XCTAssertEqual(savedSpec?.method, .post)
     }
 
+    func testLeavingADraftThatCouldNotBeWrittenSaysItWasDiscardedAndWhy() throws {
+        editor.spec.method = .post
+        let folder = try XCTUnwrap(fixture.library.project(project)).url.appendingPathComponent("requests")
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) }
+        editor.flush()
+        let refusal = try XCTUnwrap(fixture.model.alert)
+        XCTAssertEqual(refusal.title, "Couldn't Save the Request")
+
+        fixture.model.selection = .project(project)
+
+        XCTAssertEqual(fixture.model.alert?.title, "Unsaved Changes Discarded")
+        XCTAssertEqual(fixture.model.alert?.message.hasSuffix(refusal.message), true)
+    }
+
+    func testARequestThatCannotBeDeletedEitherStillSaysItsDraftWasDiscarded() throws {
+        editor.spec.method = .post
+        let folder = try XCTUnwrap(fixture.library.project(project)).url.appendingPathComponent("requests")
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) }
+
+        fixture.model.delete(editor.requestID, in: project)
+
+        let alert = try XCTUnwrap(fixture.model.alert)
+        XCTAssertEqual(alert.title, "Couldn't Delete the Item")
+        XCTAssertTrue(alert.message.contains("Unsaved changes were discarded. “"), alert.message)
+    }
+
+    func testDeletingARequestWhoseDraftCouldNotBeWrittenSaysNothing() throws {
+        editor.spec.method = .post
+        let folder = try XCTUnwrap(fixture.library.project(project)).url.appendingPathComponent("requests")
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
+        editor.flush()
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+        fixture.model.alert = nil
+        try fixture.library.mutate(project) { _ = try $0.removeNode(editor.requestID) }
+
+        fixture.model.libraryDidChange()
+
+        XCTAssertNil(fixture.model.alert)
+    }
+
     func testLeavingADraftStrandedByAnUnavailableProjectSaysItWasDiscarded() throws {
         editor.spec.method = .post
         _ = try makeProjectUnavailable()

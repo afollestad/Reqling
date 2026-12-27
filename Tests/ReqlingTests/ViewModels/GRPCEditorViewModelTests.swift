@@ -130,7 +130,7 @@ final class GRPCEditorViewModelTests: XCTestCase {
         XCTAssertNotNil(editor.unavailableNote)
         XCTAssertFalse(fixture.model.confirmTermination())
         XCTAssertEqual(fixture.system.quitConfirmations, 1)
-        XCTAssertTrue(editor.hasStrandedChanges)
+        XCTAssertNotNil(editor.saveProblem)
     }
 
     // MARK: - Schema

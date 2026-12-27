@@ -31,6 +31,8 @@ struct FolderAuthDraft: Equatable {
     let projectID: ProjectID
     let folderID: RequestNodeID
     var auth: HTTPAuth
+    /// What leaving it says is lost, after a save that failed.
+    var lossNote: String?
 }
 
 /// The root coordinator: selection, the settings destination, sheets and alerts, and every command the menus,
@@ -198,7 +200,10 @@ final class AppModel {
     private func selectionDidChange(from oldValue: SidebarItem?) {
         flushPendingEdits()
         // One that couldn't be written goes with its editor, as a request's does.
-        folderAuthDraft = nil
+        if let note = folderAuthDraft?.lossNote {
+            folderAuthDraft = nil
+            sayDiscarded(note)
+        }
         syncEditor()
         syncContainerScripts()
         if selection != nil {
@@ -263,16 +268,10 @@ final class AppModel {
         guard let previous, previous != editor else {
             return
         }
-        if previous.hasStrandedChanges {
-            alert = AppAlert(
-                title: "Unsaved Changes Discarded",
-                message: "“\(previous.name)” couldn't be saved because its project isn't available."
-            )
-        } else if previous.identity == editor?.identity, previous.hasUnsavedChanges {
-            alert = AppAlert(
-                title: "Unsaved Changes Discarded",
-                message: "“\(previous.name)” was changed elsewhere into a different kind of request, so your edits to it couldn't be kept."
-            )
+        if previous.identity == editor?.identity, previous.hasUnsavedChanges {
+            sayDiscarded("“\(previous.name)” was changed elsewhere into a different kind of request, so your edits to it couldn't be kept.")
+        } else if let problem = previous.saveProblem {
+            sayDiscarded("“\(previous.name)” couldn't be saved. \(problem)")
         }
     }
 
@@ -397,31 +396,24 @@ final class AppModel {
             return
         }
         guard let document = project.document else {
-            alert = AppAlert(title: "Unsaved Changes Discarded", message: "The folder's auth couldn't be saved because its project isn't available.")
+            sayDiscarded("The folder's auth couldn't be saved. The project isn't available.")
             return
         }
         guard let folder = document.folder(draft.folderID), folder.auth != draft.auth else {
             return
         }
-        let saved: Void? = perform("Couldn't Save the Folder") {
-            try library.mutate(draft.projectID) { try $0.updateFolder(draft.folderID) { $0.auth = draft.auth } }
-        }
-        // A read-only project never takes it.
-        if saved == nil, !project.isReadOnly {
-            folderAuthDraft = draft
-        }
-    }
-
-    // MARK: - Errors
-
-    /// Runs a library edit, turning failures into an alert.
-    @discardableResult
-    func perform<Result>(_ title: String, _ body: () throws -> Result) -> Result? {
         do {
-            return try body()
+            try library.mutate(draft.projectID) { try $0.updateFolder(draft.folderID) { $0.auth = draft.auth } }
         } catch {
-            alert = AppAlert(title: title, message: error.localizedDescription)
-            return nil
+            let note = "The auth of “\(folder.name)” couldn't be saved. \(error.localizedDescription)"
+            guard !project.isReadOnly else {
+                // It never takes it.
+                sayDiscarded(note)
+                return
+            }
+            sayFailed("Couldn't Save the Folder", error)
+            folderAuthDraft = draft
+            folderAuthDraft?.lossNote = note
         }
     }
 }

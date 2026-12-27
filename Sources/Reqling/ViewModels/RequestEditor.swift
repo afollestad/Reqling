@@ -13,8 +13,8 @@ protocol RequestEditing: AnyObject {
     /// Explains the pause while the project is listed but did not load; `nil` otherwise.
     var unavailableNote: String? { get }
     var isSending: Bool { get }
-    /// A draft that could not save because its project is unavailable; replacing the editor discards it.
-    var hasStrandedChanges: Bool { get }
+    /// Why the last save couldn't store the draft, which replacing the editor discards; `nil` when there's nothing to lose.
+    var saveProblem: String? { get }
     /// The draft differs from the stored request, saved or not yet; after a flush, only an edit that could not save.
     var hasUnsavedChanges: Bool { get }
     /// Saves a dirty draft now, before anything that could change what it applies to.
@@ -135,8 +135,8 @@ enum RequestEditor: Equatable {
         editing.isSending
     }
 
-    var hasStrandedChanges: Bool {
-        editing.hasStrandedChanges
+    var saveProblem: String? {
+        editing.saveProblem
     }
 
     var hasUnsavedChanges: Bool {

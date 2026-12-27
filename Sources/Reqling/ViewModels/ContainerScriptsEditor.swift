@@ -50,8 +50,8 @@ final class ContainerScriptsEditor {
         draft.isReadOnly
     }
 
-    var hasStrandedChanges: Bool {
-        draft.hasStrandedChanges(content)
+    var saveProblem: String? {
+        draft.saveProblem(content)
     }
 
     var hasUnsavedChanges: Bool {

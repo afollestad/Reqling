@@ -26,11 +26,8 @@ extension AppModel {
             current.adoptExternalChange()
             return
         }
-        if let previous = containerScripts, previous.hasStrandedChanges {
-            alert = AppAlert(
-                title: "Unsaved Changes Discarded",
-                message: "The scripts of “\(previous.name)” couldn't be saved because the project isn't available."
-            )
+        if let previous = containerScripts, let problem = previous.saveProblem {
+            sayDiscarded("The scripts of “\(previous.name)” couldn't be saved. \(problem)")
         }
         containerScripts = wanted.map { ContainerScriptsEditor(projectID: $0.project, folderID: $0.folder, app: self) }
     }

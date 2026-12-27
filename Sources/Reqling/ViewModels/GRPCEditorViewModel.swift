@@ -116,8 +116,8 @@ final class GRPCEditorViewModel {
         draft.unavailableNote
     }
 
-    var hasStrandedChanges: Bool {
-        draft.hasStrandedChanges(content)
+    var saveProblem: String? {
+        draft.saveProblem(content)
     }
 
     var hasUnsavedChanges: Bool {
