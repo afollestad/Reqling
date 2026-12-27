@@ -52,6 +52,21 @@ enum HTTPEncoding {
         return result
     }
 
+    /// `request` as URLSession must be given it. It sends each character of a header's value as one byte, and ends the
+    /// value at the first character past Latin-1, so a value holding one goes as UTF-8.
+    static func sendable(_ request: URLRequest) -> URLRequest {
+        var sendable = request
+        for (name, value) in request.allHTTPHeaderFields ?? [:] where value.unicodeScalars.contains(where: { $0.value > 0xFF }) {
+            sendable.setValue(utf8Header(value), forHTTPHeaderField: name)
+        }
+        return sendable
+    }
+
+    /// `value` with each byte of its UTF-8 as the Latin-1 character URLSession sends as that byte.
+    static func utf8Header(_ value: String) -> String {
+        String(String.UnicodeScalarView(value.utf8.map { Unicode.Scalar($0) }))
+    }
+
     /// Whether `text` is a token (RFC 9110 §5.6.2), as a method's and a header's names must be.
     static func isToken(_ text: String) -> Bool {
         !text.isEmpty && text.utf8.allSatisfy { isAlphanumeric($0) || tokenSymbols.contains($0) }

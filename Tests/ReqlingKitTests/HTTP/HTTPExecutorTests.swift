@@ -106,6 +106,18 @@ final class HTTPExecutorTests: XCTestCase {
         XCTAssertEqual(held.header("Location"), "/end")
     }
 
+    func testAHeaderValuePastLatin1GoesOutWholeAsUTF8() async throws {
+        let server = try await start { request in
+            request.uri == "/start" ? .reply(status: .found, headers: [("Location", "/end")]) : .text("arrived")
+        }
+        let headers = [KeyValuePair(key: "X-Note", value: "✓ done, Хор"), KeyValuePair(key: "X-Name", value: "né")]
+
+        _ = try await HTTPExecutor().execute(try prepare(HTTPRequestSpec(url: "\(server.baseURL)/start", headers: headers)), tls: .default)
+
+        XCTAssertEqual(server.requests.map { $0.header("X-Note") }, ["✓ done, Хор", "✓ done, Хор"])
+        XCTAssertEqual(server.requests.map { $0.header("X-Name") }, ["n\u{FFFD}", "n\u{FFFD}"], "Latin-1 stays as it is, not UTF-8")
+    }
+
     func testATimeoutIsReportedAsSuch() async throws {
         let server = try await start { _ in .hang }
 

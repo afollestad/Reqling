@@ -68,6 +68,22 @@ extension RequestRunnerTests {
         XCTAssertNotNil(exchange.response?.timing, "The first connection's metrics complete the head")
     }
 
+    /// Unlike other headers, whose Latin-1 text keeps its bytes.
+    func testAReconnectSendsTheLastEventIDAsUTF8() async throws {
+        let feed = StreamFeed()
+        let server = try await streamServer([.stream(headers: Self.eventStream, feed: feed), .reply(status: .noContent)])
+        let key = try makeStreamProject(url: server.baseURL)
+        let runner = makeRunner(sleep: TestSleeper(returnsAtOnce: true))
+        let run = Task { await runner.run(key.requestID, in: key.projectID) }
+
+        await feed.opened()
+        try await feed.send("id: né\ndata: a\n\n")
+        try await feed.end()
+        _ = await run.value
+
+        XCTAssertEqual(server.requests.map { $0.header("Last-Event-ID") }, [nil, "né"])
+    }
+
     func testAServersLargestRetryIsWaitedAndDescribed() async throws {
         let feed = StreamFeed()
         let server = try await streamServer([.stream(headers: Self.eventStream, feed: feed), .reply(status: .noContent)])

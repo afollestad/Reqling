@@ -109,7 +109,7 @@ extension RequestRunner {
             }
             attempt = run.preparation.prepared
             if !live.lastEventID.isEmpty {
-                attempt.urlRequest.setValue(live.lastEventID, forHTTPHeaderField: "Last-Event-ID")
+                attempt.urlRequest.setValue(HTTPEncoding.utf8Header(live.lastEventID), forHTTPHeaderField: "Last-Event-ID")
             }
         }
     }

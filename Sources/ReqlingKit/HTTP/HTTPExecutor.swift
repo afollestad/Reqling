@@ -282,7 +282,7 @@ public final class HTTPExecutor: Sendable {
                 )
             }
         )
-        let task = session.dataTask(with: request.urlRequest)
+        let task = session.dataTask(with: HTTPEncoding.sendable(request.urlRequest))
         task.delegate = delegate
         // A request that leased its session just before `invalidate()` must not be sent. The pool raises the flag
         // before it cancels the session's tasks, so a task created before this check reads false is cancelled there.
