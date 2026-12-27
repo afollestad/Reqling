@@ -326,6 +326,35 @@ extension ProjectLibraryTests {
         XCTAssertEqual(fixture.projectURL(new).lastPathComponent, "api 2.reqling")
     }
 
+    func testAProjectMissingAtLaunchLoadsOnceItsFolderIsBack() throws {
+        let id = try fixture.library.createProject(named: "Moved")
+        let url = fixture.projectURL(id)
+        let away = fixture.directory.file("Away")
+        for isWatched in [true, false] {
+            try FileManager.default.moveItem(at: url, to: away)
+            let monitors = StubProjectMonitors()
+            let relaunched = fixture.relaunched(monitorFactory: monitors.factory)
+            var late: [ProjectID] = []
+            relaunched.lateLoadObserver = { late.append($0) }
+            relaunched.reloadUnavailableProjects()
+            XCTAssertNil(relaunched.document(id))
+            XCTAssertEqual(late, [])
+
+            try FileManager.default.moveItem(at: away, to: url)
+            monitors.onWatch = { try? self.fixture.write("{}", to: "requests/Late.json", in: id) }
+            if isWatched {
+                monitors.change(url)
+            } else {
+                relaunched.reloadUnavailableProjects()
+            }
+            XCTAssertEqual(relaunched.document(id)?.name, "Moved")
+            XCTAssertEqual(relaunched.project(id)?.issues.isEmpty, false, "Nothing written once it's watched goes unread")
+            relaunched.reload(id)
+            XCTAssertEqual(late, [id])
+            XCTAssertEqual(monitors.watched.filter { !$0.monitor.isStopped }.count, 1)
+        }
+    }
+
     func testAnUnreadableRegistryIsBackedUpBeforeBeingReplaced() throws {
         try fixture.library.createProject(named: "Listed")
         try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: fixture.registryURL.path)

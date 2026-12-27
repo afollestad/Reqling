@@ -6,19 +6,27 @@ import ReqlingKit
 @MainActor
 struct LibraryFixture {
     let directory: TemporaryDirectory
-    let secrets = InMemorySecretStore()
+    let secrets: InMemorySecretStore
     let trash: FailableTrash
     let library: ProjectLibrary
 
     init() throws {
         directory = try TemporaryDirectory()
+        secrets = InMemorySecretStore()
         trash = FailableTrash(wrapping: DirectoryTrash(directory: directory.file("Trash")))
         library = Self.makeLibrary(in: directory, secrets: secrets, trash: trash)
     }
 
+    init(relaunching fixture: LibraryFixture) {
+        directory = fixture.directory
+        secrets = fixture.secrets
+        trash = fixture.trash
+        library = fixture.relaunched()
+    }
+
     /// A second library over the same storage, as a relaunch would build.
-    func relaunched(secretStore: (any SecretStore)? = nil) -> ProjectLibrary {
-        Self.makeLibrary(in: directory, secrets: secretStore ?? secrets, trash: trash)
+    func relaunched(secretStore: (any SecretStore)? = nil, monitorFactory: ProjectChangeMonitorFactory? = nil) -> ProjectLibrary {
+        Self.makeLibrary(in: directory, secrets: secretStore ?? secrets, trash: trash, monitorFactory: monitorFactory)
     }
 
     var registryURL: URL {
@@ -72,7 +80,12 @@ struct LibraryFixture {
         try FileManager.default.moveItem(at: projectURL(project).appendingPathComponent(relativePath), to: target)
     }
 
-    private static func makeLibrary(in directory: TemporaryDirectory, secrets: any SecretStore, trash: FailableTrash) -> ProjectLibrary {
+    private static func makeLibrary(
+        in directory: TemporaryDirectory,
+        secrets: any SecretStore,
+        trash: FailableTrash,
+        monitorFactory: ProjectChangeMonitorFactory? = nil
+    ) -> ProjectLibrary {
         ProjectLibrary(configuration: .init(
             registryURL: directory.file("Support/library.json"),
             defaultProjectsDirectory: directory.file("Projects"),
@@ -80,8 +93,46 @@ struct LibraryFixture {
             currentValuesURL: directory.file("Support/current-values.json"),
             secretStore: secrets,
             trasher: trash,
-            monitorFactory: nil
+            monitorFactory: monitorFactory
         ))
+    }
+}
+
+/// Stands in for file events: says what is watched, and reports a change when a test does.
+@MainActor
+final class StubProjectMonitors {
+    private(set) var watched: [Watch] = []
+    /// Called as each watch starts.
+    var onWatch: () -> Void = {}
+
+    var factory: ProjectChangeMonitorFactory {
+        { [self] url, onChange in
+            let monitor = StubProjectMonitor()
+            watched.append(Watch(monitor: monitor, url: url, onChange: onChange))
+            onWatch()
+            return monitor
+        }
+    }
+
+    /// Reports a change to whatever still watches `url`.
+    func change(_ url: URL) {
+        for watch in watched where watch.url.path == url.path && !watch.monitor.isStopped {
+            watch.onChange()
+        }
+    }
+
+    struct Watch {
+        let monitor: StubProjectMonitor
+        let url: URL
+        let onChange: @MainActor () -> Void
+    }
+}
+
+final class StubProjectMonitor: ProjectChangeMonitor {
+    private(set) var isStopped = false
+
+    func stop() {
+        isStopped = true
     }
 }
 

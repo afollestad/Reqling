@@ -152,6 +152,15 @@ public final class LibrarySync {
         refetchRaised = true
     }
 
+    /// Changes to `id` skipped while its files couldn't all be read arrive with a refetch.
+    func refetchIfUnread(_ id: ProjectID) {
+        guard let store, store.state.unreadProjects.contains(id) else {
+            return
+        }
+        store.update { $0.unreadProjects.remove(id) }
+        requestRefetch()
+    }
+
     // MARK: - Starting and stopping
 
     /// Signs in to the transport's account and syncs everything in scope.

@@ -164,6 +164,13 @@ final class AppModel {
             lifecycle.reconcileFileChoices(in: project.id)
         }
         lifecycle.settleEarlierKeychainIdentities()
+        // A folder being copied back can load before all its files are there, and settling its file choices then would drop
+        // the rest's, so the next launch does that; until then, a file since replaced can still be sent.
+        library.lateLoadObserver = { [weak self] in
+            if let self, let document = self.library.document($0) {
+                lifecycle.markIdentityFiles(of: document)
+            }
+        }
         syncProtoWorkspaces()
         mcpServer.host = self
         runner.trustDecider = self

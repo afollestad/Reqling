@@ -361,7 +361,7 @@ extension LibrarySync {
         guard let local = library.project(project) else {
             return true
         }
-        guard isInScope(local) else {
+        guard mayBeInScope(local) else {
             return false
         }
         if local.isNewerFormat {

@@ -24,6 +24,14 @@ extension ProjectLibrary {
         }
         try configuration.trasher.trash(project.url)
     }
+
+    /// Reads each unavailable project again, as when Reqling becomes active: watching a folder that isn't there, or whose
+    /// disk isn't, may never say that it came back.
+    public func reloadUnavailableProjects() {
+        for project in projects where project.document == nil {
+            reload(project.id)
+        }
+    }
 }
 
 struct Registry: Codable {

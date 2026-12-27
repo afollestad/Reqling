@@ -28,8 +28,12 @@ final class SyncTestMac {
     }
 
     /// `sharingFrom`, another account's cloud, gives this Mac a shared database over the zones it shares with this one.
-    init(cloud: SyncTestCloud, sharingFrom owner: SyncTestCloud? = nil) throws {
-        storage = try LibraryFixture()
+    convenience init(cloud: SyncTestCloud, sharingFrom owner: SyncTestCloud? = nil) throws {
+        try self.init(cloud: cloud, sharingFrom: owner, storage: LibraryFixture())
+    }
+
+    private init(cloud: SyncTestCloud, sharingFrom owner: SyncTestCloud?, storage: LibraryFixture) {
+        self.storage = storage
         workspace = WorkspaceStateStore(fileURL: storage.directory.file("Support/workspace.json"))
         let settings = SettingsStore(preferences: MemoryPreferences())
         runner = RequestRunner(
@@ -63,6 +67,14 @@ final class SyncTestMac {
             now: { now() }
         )
         now = { [unowned self] in clock }
+    }
+
+    /// This Mac with its library read again too, unlike `restart()`, once this one has quit.
+    func relaunched() async -> SyncTestMac {
+        sync.stop()
+        let relaunched = SyncTestMac(cloud: cloud, sharingFrom: sharingOwner, storage: LibraryFixture(relaunching: storage))
+        await relaunched.sync.start()
+        return relaunched
     }
 
     /// Quits Reqling and opens it again: what sync saved survives, and its transport's queue doesn't.

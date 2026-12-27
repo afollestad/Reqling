@@ -52,8 +52,8 @@ final class SyncBaseStore {
         var libraryDeferred = false
         /// `SyncBaseStore.versions` when something was last deferred, so only an update fetches it all again.
         var deferredAt: String?
-        /// Projects whose fetched changes were skipped while a file of theirs couldn't be read here, to fetch again once
-        /// it can: what the copy here lacked would otherwise have read as deleted.
+        /// Projects whose fetched changes were skipped while their files couldn't all be read here, to fetch again once
+        /// they can: what the copy here lacked would otherwise have read as deleted.
         var unreadProjects: Set<ProjectID> = []
         /// Projects another Mac deleted on purpose.
         var tombstones: Set<ProjectID> = []

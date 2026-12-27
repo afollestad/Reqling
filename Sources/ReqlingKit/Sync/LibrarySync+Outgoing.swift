@@ -170,10 +170,17 @@ extension LibrarySync {
         SyncScope.contains(project.url, projectsDirectory: projectsDirectory)
     }
 
+    /// For what arrives: a missing folder is in no scope, yet the changes that come meanwhile are its project's too, and only
+    /// noting them (`unreadProjects`) fetches them again once it's back.
+    func mayBeInScope(_ project: LibraryProject) -> Bool {
+        project.document == nil || isInScope(project)
+    }
+
     /// Whether `project`'s copy here holds what its files do: a file that couldn't be read drops out of the document or
-    /// leaves a stand-in, which would read as a deletion or an edit, going out or coming in.
+    /// leaves a stand-in, which would read as a deletion or an edit, going out or coming in. One that didn't load at
+    /// launch may still be being copied back, so it waits for the next launch, which also dates its edits by its files.
     func isReadFully(_ project: LibraryProject) -> Bool {
-        !project.issues.contains(where: \.losesContent)
+        !library.missedLaunch.contains(project.id) && !project.issues.contains(where: \.losesContent)
     }
 
     func reconcileProject(_ id: ProjectID, editedAt: Date? = nil, valuesEditedAt: Date? = nil) {
@@ -183,6 +190,7 @@ extension LibrarySync {
         if role == .own, project.sharing != nil {
             // Someone else's project: only this person's values for it go up from here, to their own `personal` zone.
             if syncsValues(of: project), isReadFully(project) {
+                refetchIfUnread(id)
                 reconcilePersonal(id, at: editedAt ?? now(), valuesAt: valuesEditedAt)
             }
             return
@@ -192,14 +200,12 @@ extension LibrarySync {
         }
         let zone = SyncZone.project(id)
         guard isReadFully(project) else {
-            report("\(name(of: zone)) has files Reqling couldn't read, so it doesn't sync until they're fixed.")
+            report(library.missedLaunch.contains(id)
+                ? "\(name(of: zone)) couldn't be opened when Reqling started, so it syncs again once Reqling reopens."
+                : "\(name(of: zone)) has files Reqling couldn't read, so it doesn't sync until they're fixed.")
             return
         }
-        if store.state.unreadProjects.contains(id) {
-            // Changes that waited for its files to read again arrive with a refetch.
-            store.update { $0.unreadProjects.remove(id) }
-            requestRefetch()
-        }
+        refetchIfUnread(id)
         if role == .shared {
             reconcileSharedProject(project, editedAt: editedAt)
             return

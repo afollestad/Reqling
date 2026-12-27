@@ -5,7 +5,8 @@ import CloudKit
 final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Starts update checks, the MCP server, and iCloud sync as Settings has them, and prunes the run history to its
     /// limits, which may have passed while Reqling was closed. The root model exists by now, so tools can reach the
-    /// window, and every project's file choices are settled before sync can change one (`ProjectLifecycle`).
+    /// window, and the file choices of every project loaded so far are settled before sync can change one
+    /// (`ProjectLifecycle`).
     func applicationDidFinishLaunching(_ notification: Notification) {
         AppDI.component.appModel.startUpdates()
         AppDI.component.mcpServer.sync()
@@ -23,8 +24,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AppDI.component.appModel.acceptShare(metadata)
     }
 
-    /// Applies what iCloud delivered while Reqling was in the background, and syncs.
+    /// Looks again for projects that weren't there, then applies what iCloud delivered while Reqling was in the
+    /// background, and syncs.
     func applicationDidBecomeActive(_ notification: Notification) {
+        AppDI.component.projectLibrary.reloadUnavailableProjects()
         AppDI.component.appModel.iCloud.setActive(true)
     }
 

@@ -65,6 +65,34 @@ extension AppModelTests {
         XCTAssertEqual(workspace.state.unclaimedKeychainIdentities, [:])
     }
 
+    func testAProjectBackAfterLaunchKeepsTheFilesChosenForWhatHasntArrivedYet() throws {
+        let project = try makeProject()
+        let outside = ProjectPathReference.relative("../upload.bin")
+        var spec = HTTPRequestSpec()
+        spec.body.binary.file = outside
+        let request = RequestItem(name: "Upload", kind: .http(spec))
+        try fixture.library.mutate(project) {
+            $0.items = [.request(request)]
+            $0.tls.clientCertificates = [ClientCertificateEntry(hostPattern: "localhost", source: .pkcs12(.relative("client.p12")))]
+        }
+        let slot = ProjectPathSlot.binaryBody(request.id)
+        fixture.component.workspaceState.addChosenOutsidePath("../upload.bin", for: slot, in: project)
+        let url = try XCTUnwrap(fixture.library.project(project)?.url)
+        let away = url.deletingLastPathComponent().appendingPathComponent("Away")
+        try FileManager.default.moveItem(at: url, to: away)
+        let relaunched = AppFixture(profile: fixture.profile)
+
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
+        for part in ["project.json", "requests"] {
+            try FileManager.default.moveItem(at: away.appendingPathComponent(part), to: url.appendingPathComponent(part))
+            relaunched.library.reload(project)
+        }
+
+        XCTAssertNotNil(relaunched.library.document(project)?.request(request.id))
+        XCTAssertNotNil(relaunched.model.pathResolver(for: project)?.url(for: outside, in: slot))
+        XCTAssertEqual(relaunched.component.workspaceState.identityFiles.map { ($0 as NSString).lastPathComponent }, ["client.p12"])
+    }
+
     /// A duplicate's files are chosen for it as they were for its original, the person's own doing; one another Mac
     /// moved into the original stays missing in the copy too.
     func testADuplicateKeepsTheFilesChosenForItsOriginal() throws {

@@ -25,6 +25,9 @@ public final class ProjectLibrary {
     /// Told about every change to a project, Global, or current values made on this Mac (`LibraryChange`), never about
     /// one a sync applied (`ProjectLibrary+Sync.swift`), so applying a change never sends it back. Set once, by sync.
     @ObservationIgnored public var changeObserver: ((LibraryChange) -> Void)?
+    /// Told when a project in `missedLaunch` loads, which has the work a launch does for the others still to do. Set once,
+    /// by the app.
+    @ObservationIgnored public var lateLoadObserver: ((ProjectID) -> Void)?
     /// Set while a sync entry point writes, so even a reload after its failed save reports nothing back.
     @ObservationIgnored var isApplyingSync = false
 
@@ -36,6 +39,8 @@ public final class ProjectLibrary {
     @ObservationIgnored var projectsWithUnreadSecrets: Set<ProjectID> = []
     @ObservationIgnored private var indexes: [ProjectID: ProjectDiskIndex] = [:]
     @ObservationIgnored private var monitors: [ProjectID: any ProjectChangeMonitor] = [:]
+    /// The projects that couldn't be loaded at launch, whether or not they have since.
+    @ObservationIgnored private(set) var missedLaunch: Set<ProjectID> = []
 
     public struct Configuration {
         /// The list of known project folders, in display order.
@@ -140,6 +145,7 @@ public final class ProjectLibrary {
     private func unregister(_ id: ProjectID) {
         monitors.removeValue(forKey: id)?.stop()
         indexes[id] = nil
+        missedLaunch.remove(id)
         projects.removeAll { $0.id == id }
         saveRegistry()
     }
@@ -389,6 +395,9 @@ public final class ProjectLibrary {
                 // Issues coming or going matter too: sync holds a project back while one loses content.
                 let changed = reloaded.document != projects[position].document || reloaded.issues != projects[position].issues
                 projects[position] = reloaded
+                if wasUnavailable, missedLaunch.contains(id) {
+                    lateLoadObserver?(id)
+                }
                 if changed {
                     notify(.project(id))
                 }
@@ -416,6 +425,7 @@ public final class ProjectLibrary {
             // As any later read, so a folder that now states another project's ID never takes that project's place.
             reload(entry.id)
         }
+        missedLaunch = Set(projects.filter { $0.document == nil }.map(\.id))
     }
 
     static let unreadableSecretsMessage = "Secret values could not be read from the Keychain."

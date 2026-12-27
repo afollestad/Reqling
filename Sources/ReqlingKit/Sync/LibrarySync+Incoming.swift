@@ -113,7 +113,7 @@ extension LibrarySync {
             return true
         }
         // A copy outside Reqling's folder (a repository) is left alone.
-        guard isInScope(local) else {
+        guard mayBeInScope(local) else {
             return false
         }
         // One whose files couldn't all be read waits for them, since what it lacks would merge as deleted here.

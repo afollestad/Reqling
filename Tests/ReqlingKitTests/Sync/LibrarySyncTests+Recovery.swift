@@ -70,6 +70,101 @@ extension LibrarySyncTests {
         XCTAssertEqual(macA.library.document(id)?.name, "Renamed while removed")
     }
 
+    /// Each alone, since either one coming fetches both again.
+    func testAnEditOrAValueThatComesWhileAFolderIsMissingArrivesOnceItsBack() async throws {
+        let id = try await shareProject()
+        let folder = try XCTUnwrap(macB.library.project(id)).url
+        let away = macB.storage.directory.file("Away")
+        let edits: [(inout ProjectDocument) -> Void] = [
+            { $0.name = "Renamed" },
+            { $0.defaultEnvironment.variables[1].value = "rotated" }
+        ]
+        for edit in edits {
+            try FileManager.default.moveItem(at: folder, to: away)
+            macB = await macB.relaunched()
+            try macA.library.mutate(id) { edit(&$0) }
+            await macA.sync.syncNow()
+            await macB.sync.syncNow()
+
+            try FileManager.default.moveItem(at: away, to: folder)
+            macB = await macB.relaunched()
+            await macB.sync.syncNow()
+
+            let sent = try XCTUnwrap(macA.library.document(id))
+            let arrived = try XCTUnwrap(macB.library.document(id))
+            XCTAssertEqual(arrived.name, sent.name)
+            XCTAssertEqual(arrived.defaultEnvironment.variables, sent.defaultEnvironment.variables)
+        }
+    }
+
+    func testAValueYouGaveASharedProjectWhileItsFolderWasMissingArrivesOnceItsBack() async throws {
+        var (mac, home) = try await makeParticipant()
+        let other = try SyncTestMac(cloud: home, sharingFrom: cloud)
+        defer {
+            mac.cleanUp()
+            other.cleanUp()
+        }
+        await other.sync.start()
+        let id = try await share(with: other)
+        await mac.sync.syncNow()
+        let folder = try XCTUnwrap(mac.library.project(id)).url
+        let away = mac.storage.directory.file("Away")
+        for value in ["first", "rotated"] {
+            let isMissing = value == "rotated"
+            if isMissing {
+                try FileManager.default.moveItem(at: folder, to: away)
+                mac = await mac.relaunched()
+            }
+            other.tick(5)
+            try other.library.mutate(id) { $0.defaultEnvironment.variables[1].value = value }
+            await other.sync.syncNow()
+            await mac.sync.syncNow()
+            if isMissing {
+                try FileManager.default.moveItem(at: away, to: folder)
+                mac = await mac.relaunched()
+                await mac.sync.syncNow()
+            }
+
+            XCTAssertEqual(mac.library.document(id)?.defaultEnvironment.variables[1].value, value)
+        }
+    }
+
+    func testAProjectMissingAtLaunchSyncsAgainFromTheNextOne() async throws {
+        let id = try await shareProject()
+        let folder = try XCTUnwrap(macB.library.project(id)).url
+        let away = macB.storage.directory.file("Away")
+        try FileManager.default.moveItem(at: folder, to: away)
+        macB = await macB.relaunched()
+        let shared = try XCTUnwrap(request(in: macA, id))
+
+        // Copied back one item at a time, while the other Mac edits it.
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        for item in ["project.json", "environments", "requests"] {
+            try FileManager.default.moveItem(at: away.appendingPathComponent(item), to: folder.appendingPathComponent(item))
+            macB.library.reload(id)
+            macA.tick(5)
+            try macA.library.mutate(id) { try $0.updateRequest(shared.id) { $0.name = "Edited before \(item)" } }
+            await macA.sync.syncNow()
+            await macB.sync.syncNow()
+        }
+        try macB.library.mutate(id) { try $0.updateRequest(shared.id) { $0.kind = .http(HTTPRequestSpec(url: "https://b")) } }
+        await macB.sync.syncNow()
+        XCTAssertEqual(request(in: macB, id)?.name, "List users")
+        XCTAssertEqual(macB.sync.issues.count, 1, "\(macB.sync.issues)")
+        await macA.sync.syncNow()
+        XCTAssertEqual(request(in: macA, id)?.kind.httpSpec?.url, "{{baseUrl}}/users")
+
+        macB = await macB.relaunched()
+        await macB.sync.syncNow()
+        await macA.sync.syncNow()
+
+        XCTAssertEqual(macB.sync.issues, [])
+        for mac in [macA!, macB!] {
+            XCTAssertEqual(request(in: mac, id)?.name, "Edited before requests")
+            XCTAssertEqual(request(in: mac, id)?.kind.httpSpec?.url, "https://b")
+        }
+    }
+
     func testAProjectRemovedWhileSyncWasOffStaysRemoved() async throws {
         let id = try await shareProject()
 
