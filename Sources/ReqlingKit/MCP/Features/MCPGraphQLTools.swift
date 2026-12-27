@@ -109,8 +109,8 @@ struct MCPGraphQLTools {
             let body = request.kind.httpSpec?.body.graphQL
             let query = try arguments.optionalString("query") ?? body?.query ?? ""
             let operationName = try arguments.optionalString("operationName") ?? body?.operationName
-            let validator = snapshot.validator
-            let diagnostics = await Task.detached { validator.diagnostics(for: query, operationName: operationName) }.value
+            let diagnostics = await snapshot.validator.check(query, operationName: operationName)
+            try Task.checkCancellation()
             return .object([
                 "valid": .bool(!diagnostics.contains { $0.severity == .error }),
                 "diagnostics": .array(diagnostics.map { Self.describe($0, in: query, mask: mask) })

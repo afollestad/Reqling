@@ -1,16 +1,23 @@
 @_implementationOnly import GraphQL
 
 extension GraphQLDocumentChecker {
-    /// `document` without the definitions that make GraphQLSwift's validation trap, and the errors its rules have for
-    /// those: a `schema` block, whose lines it takes for operations, and an operation that repeats an earlier one, since
-    /// it keeps facts about each in a dictionary where equal keys have different hashes.
-    static func withoutTraps(_ document: Document) -> (document: Document, errors: [GraphQLError]) {
+    /// `document` without the definitions that GraphQLSwift's validation can't take, and the errors its rules have for
+    /// those: a schema's, all of which it reports in one step, trapping on a `schema` block, whose lines it takes for
+    /// operations; and an operation that repeats an earlier one, since it keeps facts about each in a dictionary where equal
+    /// keys have different hashes. Those found once `timer` is up have no errors.
+    static func executable(_ document: Document, timer: GraphQLCheckTimer) -> (document: Document, errors: [GraphQLError]) {
         var errors: [GraphQLError] = []
+        func report(_ message: String, _ nodes: [any Node]) {
+            if !timer.check() {
+                errors.append(GraphQLError(message: message, nodes: nodes))
+            }
+        }
         var operations: [[String]: OperationDefinition] = [:]
         var names: [String: Name] = [:]
         let definitions = document.definitions.filter { definition in
-            if definition is SchemaDefinition || definition is SchemaExtensionDefinition {
-                errors.append(GraphQLError(message: "The schema definition is not executable.", nodes: [definition]))
+            if definition is TypeSystemDefinition {
+                let type = definition as? TypeDefinition ?? (definition as? TypeExtensionDefinition)?.definition
+                report("The \(type.map { "\"\($0.name.value)\"" } ?? "schema") definition is not executable.", [definition])
                 return false
             }
             guard let operation = definition as? OperationDefinition else {
@@ -25,10 +32,11 @@ extension GraphQLDocumentChecker {
                 return true
             }
             if let name = operation.name, let firstName = names[name.value] {
-                errors.append(GraphQLError(message: "There can be only one operation named \"\(name.value)\".", nodes: [firstName, name]))
+                report("There can be only one operation named \"\(name.value)\".", [firstName, name])
             } else {
                 let message = "This anonymous operation must be the only defined operation."
-                errors += [first, operation].map { GraphQLError(message: message, nodes: [$0]) }
+                report(message, [first])
+                report(message, [operation])
             }
             return false
         }
@@ -39,20 +47,31 @@ extension GraphQLDocumentChecker {
     /// `"on"` for `on`. Ones that differ only in the operation's own variables or directives, or in a value's kind (`1` and
     /// `"1"`), share a key too: no valid document holds both, and the second's own errors wait until it is gone.
     private static func key(of operation: OperationDefinition) -> [String] {
-        var key = [operation.operation.rawValue, operation.name?.value ?? ""]
-        var token = operation.selectionSet.loc?.startToken
+        let set = operation.selectionSet
+        return [operation.operation.rawValue, operation.name?.value ?? ""]
+            + tokens(from: set.loc?.startToken, toEndOf: set).filter { $0.kind != .comment }.map { $0.value ?? $0.kind.rawValue }
+    }
+
+    /// From `first`, before or at the start of `selectionSet`, to the brace that closes it: GraphQLSwift works out where a
+    /// node ends before it reads the node.
+    static func tokens(from first: Token?, toEndOf selectionSet: SelectionSet) -> [Token] {
+        guard let start = selectionSet.loc?.start else {
+            return []
+        }
+        var tokens: [Token] = []
+        var token = first
         var depth = 0
-        // Up to the brace that closes the set: GraphQLSwift works out a set's `endToken` before it reads the set.
-        repeat {
-            guard let current = token else {
-                break
-            }
-            if current.kind != .comment {
-                key.append(current.value ?? current.kind.rawValue)
+        while let current = token {
+            tokens.append(current)
+            token = current.next
+            guard current.start >= start else {
+                continue
             }
             depth += current.kind == .openingBrace ? 1 : current.kind == .closingBrace ? -1 : 0
-            token = current.next
-        } while depth > 0
-        return key
+            if depth == 0 {
+                break
+            }
+        }
+        return tokens
     }
 }

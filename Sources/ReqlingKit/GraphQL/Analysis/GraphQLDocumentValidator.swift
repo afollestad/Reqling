@@ -6,7 +6,8 @@ import Synchronization
 public struct GraphQLDiagnostic: Hashable, Sendable {
     public enum Severity: Hashable, Sendable {
         case error
-        /// Something deprecated, an operation name the server would not find, or a document too deep, or with a name or string too long, to check.
+        /// Something deprecated, an operation name the server would not find, or that a document can't be checked, or not
+        /// to the end.
         case warning
     }
 
@@ -22,15 +23,15 @@ public struct GraphQLDiagnostic: Hashable, Sendable {
 /// elements as warnings. `{{templates}}` are masked first (`GraphQLTemplateMask`), so a query is checked as it reads
 /// before its variables resolve.
 ///
-/// Building GraphQLSwift's schema is the costly part, so it happens on the first check and is kept; checks are
-/// CPU-bound and run one at a time, so call them off the main actor. A schema GraphQLSwift cannot rebuild still gets
-/// syntax checks.
+/// Building GraphQLSwift's schema is the costly part, so it happens on the first check and is kept. A schema GraphQLSwift
+/// cannot rebuild still gets syntax checks.
 public final class GraphQLDocumentValidator: Sendable {
     /// Syntax checks for a request with no schema.
     public static let syntaxOnly = GraphQLDocumentValidator(typeSystem: nil)
 
     private let typeSystem: GraphQLTypeSystem?
     private let state = Mutex<State>(State())
+    private let queue = CheckQueue()
 
     private struct State {
         var checker: GraphQLDocumentChecker?
@@ -47,8 +48,14 @@ public final class GraphQLDocumentValidator: Sendable {
     }
 
     /// The document's problems, ordered by position. `operationName` is the request's Operation field; with several
-    /// operations in the document it must name one of them.
-    public func diagnostics(for query: String, operationName: String? = nil) -> [GraphQLDiagnostic] {
+    /// operations in the document it must name one of them. Checks run off the caller's actor, one at a time; a cancelled
+    /// one ends early, and what it returns means nothing.
+    public func check(_ query: String, operationName: String? = nil) async -> [GraphQLDiagnostic] {
+        await queue.run { self.diagnostics(for: query, operationName: operationName) }
+    }
+
+    /// `check`, on the calling thread.
+    func diagnostics(for query: String, operationName: String? = nil) -> [GraphQLDiagnostic] {
         let tokens = GraphQLLexer.tokens(in: query)
         guard !tokens.isEmpty else {
             return []
@@ -68,7 +75,7 @@ public final class GraphQLDocumentValidator: Sendable {
         let length = query.utf16.count
         var diagnostics = problems.compactMap { problem -> GraphQLDiagnostic? in
             let range = problem.ranges.first ?? Self.tokenRange(at: problem.positions.first ?? 0, in: tokens, length: length)
-            guard !mask.covers(range.location, syntaxError: problem.kind == .syntax, tokens: tokens) else {
+            guard problem.kind == .unchecked || !mask.covers(range.location, syntaxError: problem.kind == .syntax, tokens: tokens) else {
                 return nil
             }
             let diagnostic = GraphQLDiagnostic(
@@ -163,6 +170,13 @@ public final class GraphQLDocumentValidator: Sendable {
         let location = min(max(0, range.location), max(0, length - 1))
         let end = min(max(location + 1, NSMaxRange(range)), length)
         return NSRange(location: location, length: max(0, end - location))
+    }
+}
+
+/// Runs checks in turn. A lock would hold a thread for each that waits, until none is left for anything asynchronous.
+private actor CheckQueue {
+    func run(_ check: @Sendable () -> [GraphQLDiagnostic]) -> [GraphQLDiagnostic] {
+        Task.isCancelled ? [] : check()
     }
 }
 

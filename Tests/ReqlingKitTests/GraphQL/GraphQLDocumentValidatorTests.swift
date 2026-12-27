@@ -6,7 +6,7 @@ import XCTest
 /// with `{{templates}}` read as what they stand for.
 final class GraphQLDocumentValidatorTests: XCTestCase {
     private var schema: GraphQLTypeSystem!
-    private var validator: GraphQLDocumentValidator!
+    private(set) var validator: GraphQLDocumentValidator!
 
     override func setUp() async throws {
         try await super.setUp()

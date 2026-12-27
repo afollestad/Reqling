@@ -9,7 +9,7 @@ public struct GraphQLEngineProblem: Hashable, Sendable {
         case invalid
         /// The document uses something deprecated (`NoDeprecatedCustomRule`).
         case deprecated
-        /// The document is fine as far as was checked, which was only its syntax.
+        /// Not a problem of the document's: beyond its syntax it wasn't checked, or not to the end.
         case unchecked
     }
 
@@ -44,34 +44,48 @@ public struct GraphQLDocumentChecker: Sendable {
     /// would fail SDL validation, and `assumeValid` also settles `validateSchema`'s cache before any check can race to
     /// fill it.
     public init(sdl: String) throws(GraphQLEngineError) {
+        try self.init(sdl: sdl, startTimer: GraphQLCheckTimer.processorTime)
+    }
+
+    /// `startTimer` runs as each check starts, and what it returns says whether that check's time is up.
+    init(sdl: String, startTimer: @escaping @Sendable () -> @Sendable () -> Bool) throws(GraphQLEngineError) {
         let schema: GraphQLSchema
         do {
             schema = try buildSchema(source: GraphQLEngine.source(sdl), assumeValid: true, assumeValidSDL: true)
+            try GraphQLCheckTimer.limitInputFields(of: schema)
         } catch {
             throw GraphQLEngineError(GraphQLEngine.describe(error, in: sdl))
         }
         Self.acceptAnyValue(forScalarsOf: schema)
         check = { document in
+            let timer = GraphQLCheckTimer(isOutOfTime: startTimer())
             let ast: Document
             var errors: [GraphQLError]
             switch Self.parsed(document) {
-            case .document(let parsed): (ast, errors) = Self.withoutTraps(parsed)
+            case .document(let parsed): (ast, errors) = Self.executable(parsed, timer: timer)
             case .problem(let problem): return [problem]
             }
-            if let fragment = Self.tooDeepFragment(in: ast) {
-                let message = "This document's fragments lead too deep into one another to check."
-                return [Self.problem(GraphQLError(message: message, nodes: [fragment]), kind: .unchecked, in: document)]
+            if let obstacle = Self.obstacle(to: ast, text: document, timer: timer) {
+                return [Self.problem(obstacle, kind: .unchecked, in: document)]
             }
-            errors += validate(schema: schema, ast: ast, rules: Self.rules)
-            let deprecated = validate(schema: schema, ast: ast, rules: [NoDeprecatedCustomRule])
+            errors += timer.validate(ast, against: schema, rules: Self.rules)
+            let deprecated = timer.validate(ast, against: schema, rules: [NoDeprecatedCustomRule])
             return errors.map { Self.problem($0, kind: .invalid, in: document) }
                 + deprecated.map { Self.problem($0, kind: .deprecated, in: document) }
+                + (timer.isUp ? [Self.unfinished] : [])
         }
     }
 
     public func problems(in document: String) -> [GraphQLEngineProblem] {
         check(document)
     }
+
+    private static let unfinished = GraphQLEngineProblem(
+        kind: .unchecked,
+        message: "This document takes too long to check, so it may have other problems.",
+        ranges: [],
+        positions: []
+    )
 
     @_implementationOnly private enum Parsed {
         case document(Document)

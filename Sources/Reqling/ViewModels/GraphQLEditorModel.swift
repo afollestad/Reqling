@@ -70,7 +70,7 @@ final class GraphQLEditorModel {
             guard !Task.isCancelled else {
                 return
             }
-            let found = await Task.detached { validator.diagnostics(for: query, operationName: operationName) }.value
+            let found = await validator.check(query, operationName: operationName)
             guard let self, generation == self.generation else {
                 return
             }
