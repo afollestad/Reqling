@@ -290,6 +290,7 @@ extension LibrarySync {
             } else {
                 try library.applySynced(decoded.document, storingSecrets: decoded.secrets)
             }
+            revokeTrustIfScriptsChanged(in: id, from: previous, to: decoded.document)
             noteChanges(from: previous, to: decoded.document)
             if role == .shared, let previous, let written = library.document(id) {
                 // Another person's edit of a saved value drops this person's current value for it, as their own edit
@@ -309,6 +310,11 @@ extension LibrarySync {
             // The library may have read the project again, with any outside edit.
             encoded[.project(id)] = nil
             settleWritten(merged, in: id)
+            if case ProjectStorageError.changedOnDisk = error {
+                // Refused before any script landed, so one that differs now was edited outside, which asks nothing.
+                throw error
+            }
+            revokeTrustIfScriptsChanged(in: id, from: previous, to: library.document(id))
             throw error
         }
     }
@@ -384,15 +390,20 @@ extension LibrarySync {
         return merged
     }
 
-    /// Asks about trust again when another Mac changed the scripts, and notes requests that left or arrived. A folder
-    /// adopted again may carry trust from before it fell off the list, which covered scripts that may since have changed.
-    private func noteChanges(from previous: ProjectDocument?, to document: ProjectDocument) {
-        let id = document.id
-        let scripts = document.allScripts
-        let changedScripts = previous.map { $0.allScripts != scripts } ?? !scripts.isEmpty
+    /// Asks about trust again when another Mac changed the scripts, even in a save that failed part way: the next one would
+    /// find those it left unchanged. `document` is what's here now, `nil` when it can't be read. A folder adopted again may
+    /// carry trust from before it fell off the list, which covered scripts that may since have changed.
+    private func revokeTrustIfScriptsChanged(in id: ProjectID, from previous: ProjectDocument?, to document: ProjectDocument?) {
+        let scripts = document?.allScripts
+        let changedScripts = previous.map { $0.allScripts != scripts } ?? (scripts?.isEmpty == false)
         if changedScripts, lifecycle.workspace.projectState(id).scriptTrust == .trusted {
             lifecycle.workspace.updateProject(id) { $0.scriptTrust = .unknown }
         }
+    }
+
+    /// Notes the requests that left or arrived.
+    private func noteChanges(from previous: ProjectDocument?, to document: ProjectDocument) {
+        let id = document.id
         let before = Set(previous?.allRequests.map(\.0.id) ?? [])
         let after = Set(document.allRequests.map(\.0.id))
         removedRequests[id, default: []].formUnion(before.subtracting(after))
