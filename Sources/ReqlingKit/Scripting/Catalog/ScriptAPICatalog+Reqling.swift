@@ -225,18 +225,23 @@ extension ScriptAPICatalog {
     private static let expectationMembers: [ScriptMember] = {
         let chain = ["to", "be", "been", "is", "that", "which", "and", "has", "have", "with", "at", "of", "same", "not", "deep", "own"]
         let chainMembers: [ScriptMember] = chain.map { .property($0, .named("Expectation"), "Reads on; `not` negates and `deep` compares deeply.") }
+            + [.property("nested", .named("Expectation"), "Reads on, taking the names that follow as paths, such as `a.b[0]`.")]
         let value = ScriptParameter("expected", .any, "The value to compare with.")
+        let bound = ScriptParameter("bound", .any, "A number, or a date to compare a date with.")
         let type = ScriptParameter(
             "type",
             .string,
-            "`string`, `number`, `boolean`, `object`, `array`, `null`, `undefined`, `function`, `date`, or `regexp`."
+            "`string`, `number`, `boolean`, `object`, `array`, `null`, `undefined`, `function`, `date`, `regexp`, `error`, `map`, or `set`."
         )
-        let low = ScriptParameter("low", .number, "The lowest value allowed.")
-        let high = ScriptParameter("high", .number, "The highest value allowed.")
+        let low = ScriptParameter("low", .any, "The lowest number or date allowed.")
+        let high = ScriptParameter("high", .any, "The highest number or date allowed.")
         let pattern = ScriptParameter("pattern", .any, "A regular expression, such as `/^ok$/`.")
         let length = ScriptParameter("length", .number, "The length or size it must have.")
         let names = ScriptParameter("names", .string, "Every key it must have, or one array of them.", isRest: true)
-        let thrown = ScriptParameter("expected", .any, "Text the error's message includes, a regular expression, or an error type.", isOptional: true)
+        let thrown = ScriptParameter("expected", .any, "Text the error's message includes, a regular expression, an error type, or the error.",
+                                     isOptional: true)
+        let message = ScriptParameter("message", .any, "After an error or its type, text its message includes or a regular expression.",
+                                      isOptional: true)
         let methods: [ScriptMember] = [
             .method("equal", [value], returns: .named("Expectation"), "Strictly equal, or deeply after `.deep`."),
             .method("eql", [value], returns: .named("Expectation"), "Deeply equal."),
@@ -245,10 +250,11 @@ extension ScriptAPICatalog {
                                  ScriptParameter("value", .any, "The value it must have.", isOptional: true)],
                     returns: .named("Expectation"), "Has the property, with the value when given; chains on to it."),
             .method("a", [type], returns: .named("Expectation"), "Is of the type: `string`, `array`, `null`, …"),
-            .method("above", [value], returns: .named("Expectation"), "Greater than."),
-            .method("below", [value], returns: .named("Expectation"), "Less than."),
-            .method("least", [value], returns: .named("Expectation"), "At least."),
-            .method("most", [value], returns: .named("Expectation"), "At most."),
+            .method("an", [type], returns: .named("Expectation"), "As `a`."),
+            .method("above", [bound], returns: .named("Expectation"), "Greater than."),
+            .method("below", [bound], returns: .named("Expectation"), "Less than."),
+            .method("least", [bound], returns: .named("Expectation"), "At least."),
+            .method("most", [bound], returns: .named("Expectation"), "At most."),
             .method("within", [low, high], returns: .named("Expectation"), "In the range."),
             .method("match", [pattern], returns: .named("Expectation"), "Matches the regular expression."),
             .method("lengthOf", [length], returns: .named("Expectation"), "Has the length or size."),
@@ -257,7 +263,7 @@ extension ScriptAPICatalog {
             .method("keys", [names], returns: .named("Expectation"), "Has exactly the keys."),
             .method("members", [ScriptParameter("values", .array(.any), "The members it must have, in any order.")], returns: .named("Expectation"),
                     "Has the same members."),
-            .method("throw", [thrown], returns: .named("Expectation"), "The function throws.")
+            .method("throw", [thrown, message], returns: .named("Expectation"), "The function throws; chains on to the error.")
         ]
         let assertions = ["ok", "true", "false", "null", "undefined", "exist", "empty", "NaN"].map { name in
             ScriptMember.property(name, .named("Expectation"), "Asserts as it's read.")

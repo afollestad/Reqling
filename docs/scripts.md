@@ -494,22 +494,24 @@ A Chai-style assertion: chain words such as `to`, `be`, and `have`, `.not`, `.de
 - `not: Expectation`: Reads on; `not` negates and `deep` compares deeply.
 - `deep: Expectation`: Reads on; `not` negates and `deep` compares deeply.
 - `own: Expectation`: Reads on; `not` negates and `deep` compares deeply.
+- `nested: Expectation`: Reads on, taking the names that follow as paths, such as `a.b[0]`.
 - `equal(expected: any): Expectation`: Strictly equal, or deeply after `.deep`.
 - `eql(expected: any): Expectation`: Deeply equal.
 - `include(expected: any): Expectation`: Contains the value, substring, or subset.
 - `property(name: string, value?: any): Expectation`: Has the property, with the value when given; chains on to it.
 - `a(type: string): Expectation`: Is of the type: `string`, `array`, `null`, …
-- `above(expected: any): Expectation`: Greater than.
-- `below(expected: any): Expectation`: Less than.
-- `least(expected: any): Expectation`: At least.
-- `most(expected: any): Expectation`: At most.
-- `within(low: number, high: number): Expectation`: In the range.
+- `an(type: string): Expectation`: As `a`.
+- `above(bound: any): Expectation`: Greater than.
+- `below(bound: any): Expectation`: Less than.
+- `least(bound: any): Expectation`: At least.
+- `most(bound: any): Expectation`: At most.
+- `within(low: any, high: any): Expectation`: In the range.
 - `match(pattern: any): Expectation`: Matches the regular expression.
 - `lengthOf(length: number): Expectation`: Has the length or size.
 - `oneOf(values: any[]): Expectation`: Is one of the values.
 - `keys(...names: string[]): Expectation`: Has exactly the keys.
 - `members(values: any[]): Expectation`: Has the same members.
-- `throw(expected?: any): Expectation`: The function throws.
+- `throw(expected?: any, message?: any): Expectation`: The function throws; chains on to the error.
 - `ok: Expectation`: Asserts as it's read.
 - `true: Expectation`: Asserts as it's read.
 - `false: Expectation`: Asserts as it's read.

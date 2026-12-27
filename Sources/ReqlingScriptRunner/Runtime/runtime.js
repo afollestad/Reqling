@@ -31,7 +31,8 @@
   // MARK: Console
 
   /// Objects print as indented JSON, with cycles and functions named rather than dropped; strings print as they are.
-  function describe(value) {
+  /// `naming` gives the text for a value inside one that JSON wouldn't show, or `undefined` to leave it to JSON.
+  function describe(value, naming = () => undefined) {
     if (typeof value === 'string') {
       return value;
     }
@@ -47,6 +48,10 @@
     const seen = new WeakSet();
     try {
       const text = JSON.stringify(value, function (key, item) {
+        const named = naming(this[key]);
+        if (named !== undefined) {
+          return named;
+        }
         if (typeof item === 'function') {
           return `[Function ${item.name || 'anonymous'}]`;
         }
@@ -73,7 +78,7 @@
   const consoleObject = {};
   for (const severity of ['log', 'info', 'warn', 'error', 'debug']) {
     consoleObject[severity] = function (...values) {
-      native.log(severity, values.map(describe).join(' '));
+      native.log(severity, values.map((value) => describe(value)).join(' '));
     };
   }
   globalThis.console = Object.freeze(consoleObject);

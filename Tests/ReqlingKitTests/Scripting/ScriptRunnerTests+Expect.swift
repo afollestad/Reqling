@@ -1,0 +1,283 @@
+import Foundation
+@testable import ReqlingKit
+import XCTest
+
+/// `rq.expect`'s assertions. One that can't judge what it's given must fail, even after `not`, since a check that quietly
+/// passes is worse than none.
+extension ScriptRunnerTests {
+    /// Each of `checks` run in a test of its own.
+    private func outcomes(of checks: [String]) async -> [ScriptRun.Test] {
+        let source = checks.enumerated().map { "rq.test(\"\($0.offset)\", () => { \($0.element) })" }.joined(separator: "\n")
+        let run = await fixtures.run(ScriptFixtures.input(.preRequest, [source]))
+        XCTAssertEqual(run.tests.count, checks.count)
+        return run.tests
+    }
+
+    private func assertPass(_ checks: [String], line: UInt = #line) async {
+        for (check, test) in zip(checks, await outcomes(of: checks)) where test.result != .passed {
+            XCTFail("\(check): \(test.message ?? "")", line: line)
+        }
+    }
+
+    private func assertFail(_ checks: [String], line: UInt = #line) async {
+        for (check, test) in zip(checks, await outcomes(of: checks)) where test.result != .failed {
+            XCTFail("\(check) should fail", line: line)
+        }
+    }
+
+    func testExpectFailsPlainMismatches() async {
+        await assertFail([
+            "rq.expect(5).to.be.above(5)",
+            "rq.expect(5).to.be.below(5)",
+            "rq.expect({}).to.be.instanceOf(Array)",
+            "rq.expect({ a: 1 }).to.eql({ a: 1, b: 2 })",
+            "rq.expect([1, 2]).to.have.members([1])",
+            "rq.expect({ a: 1, b: 2 }).to.have.keys('a')"
+        ])
+    }
+
+    func testExpectFailsWhatItCannotCompare() async {
+        await assertFail([
+            "rq.expect(null).to.be.at.least(0)",
+            "rq.expect('10').to.be.above(9)",
+            "rq.expect(5).to.be.below(new Date())",
+            "rq.expect(null).to.be.within(0, 1)",
+            "rq.expect(null).to.be.closeTo(0, 1)",
+            "rq.expect(null).to.have.string('null')",
+            "rq.expect(new Set([1])).to.eql(new Set([2]))",
+            "rq.expect(new Map([['a', 1]])).to.eql(new Map([['a', 2]]))",
+            "rq.expect(new Uint8Array([1]).buffer).to.eql(new Uint8Array([2]).buffer)",
+            "rq.expect(/a/).to.eql(/b/)",
+            "rq.expect(new Error('a')).to.eql(new Error('b'))",
+            "rq.expect(new Number(1)).to.eql(new Number(2))",
+            "rq.expect(new Date(1)).to.eql(new Date(2))",
+            "if (typeof Temporal === 'object') { rq.expect(Temporal.Duration.from('PT1S')).to.eql(Temporal.Duration.from('PT2S')) } else { throw 1 }",
+            "rq.expect([1, 2]).to.have.members([1, 1])",
+            "rq.expect(null).to.have.members([])",
+            "rq.expect({ a: 1, b: 2 }).to.have.keys('a', 'a')",
+            "rq.expect({}).to.have.keys()",
+            "rq.expect(null).to.not.have.keys('a')",
+            "rq.expect({ a: 1 }).to.not.have.keys({ a: 2 })",
+            "rq.expect({ 1: 'a' }).to.not.have.keys(1)",
+            "rq.expect(new Set(['a'])).to.not.have.keys('a')",
+            "rq.expect({ a: 1 }).to.include({ b: undefined })",
+            "rq.expect(new Map([['a', 1]])).to.include('a')",
+            "rq.expect(new Set([[1]])).to.not.deep.include([1])",
+            "rq.expect(new Map()).to.be.an('object')",
+            "rq.expect('x').to.match(undefined)",
+            "rq.expect('x').to.match('')",
+            "rq.expect('x').to.match(new RegExp(undefined))",
+            "rq.expect([1, 2]).to.not.have.lengthOf('2')",
+            "rq.expect([]).to.have.lengthOf(null)",
+            "rq.expect(new Array(3)).to.eql([])",
+            "rq.expect(new Map([['a', 1]]).keys()).to.eql(new Map([['b', 1]]).keys())",
+            "rq.expect('a').to.not.be.a(undefined)",
+            "rq.expect('undefined').to.include(undefined)",
+            "rq.expect('a').to.not.include({})",
+            "rq.expect('null').to.have.string(null)",
+            "rq.expect('a').to.not.be.oneOf('a')",
+            "rq.expect('a').to.not.satisfy(undefined)",
+            "rq.expect('a').to.not.be.instanceOf('String')",
+            "rq.expect('ab').to.not.have.members(['a'])",
+            "rq.expect(new DataView(new Uint8Array([1]).buffer)).to.eql(new DataView(new Uint8Array([2]).buffer))",
+            "const x = { c: 1 }, y = { c: 2 }; rq.expect(new Set([{ p: x }, { p: x }])).to.eql(new Set([{ p: y }, { p: y }]))"
+        ])
+    }
+
+    /// Each of these holds when judged by converting, comparing, or counting what's there.
+    func testExpectRefusesWhatOnlySeemsToHold() async {
+        await assertFail([
+            "rq.expect(new Date(undefined)).to.not.be.below(new Date())",
+            "rq.expect(NaN).to.not.be.within(1, 5)",
+            "rq.expect(5).to.not.be.above(Number(undefined))",
+            "rq.expect(5).to.not.be.closeTo(5, NaN)",
+            "rq.expect(NaN).to.not.equal(NaN)",
+            "rq.expect([NaN]).to.not.include(NaN)",
+            "rq.expect(NaN).to.not.be.oneOf([NaN])",
+            "rq.expect(undefined).to.match(/^\\w+$/)",
+            "rq.expect(undefined).to.not.match(/error/)",
+            "rq.expect(null).to.match(/null/)",
+            "rq.expect({}).to.match(/object/)",
+            "rq.expect('{\"error\":1}').to.not.have.property('error')",
+            "rq.expect('{\"error\":1}').to.not.have.own.property('error')",
+            "rq.expect('{\"error\":{\"code\":1}}').to.not.have.nested.property('error.code')",
+            "rq.expect({ data: '{\"error\":1}' }).to.not.have.nested.property('data.error')",
+            "rq.expect({ id: 1, password: 'p' }).to.have.property('id', 1).and.not.have.property('password')",
+            "rq.expect({ a: 1 }).to.not.have.keys(undefined)",
+            "rq.expect({ a: 1 }).to.not.have.keys(new Set(['a']))",
+            "rq.expect(5).to.not.have.keys('a')",
+            "rq.expect(new ArrayBuffer(8)).to.be.empty",
+            "rq.expect(new Error('x')).to.have.lengthOf(0)",
+            "rq.expect(null).to.not.have.lengthOf(0)",
+            "rq.expect([]).to.not.have.lengthOf(null)",
+            "rq.expect([]).to.have.lengthOf('')",
+            "rq.expect(undefined).to.not.be.empty",
+            "rq.expect({ a: 1 }).to.not.include('b')",
+            "rq.expect({ a: 1 }).to.include(new Map([['b', 2]]))",
+            "rq.expect(() => { throw new Error('bad') }).to.throw(undefined)",
+            "rq.expect(() => { throw new Error('bad') }).to.throw(Error, undefined)",
+            "rq.expect(() => { throw new Error('bad') }).to.throw(new RegExp(undefined))"
+        ])
+    }
+
+    func testExpectRefusesPromisesAndUncalledFunctions() async {
+        await assertFail([
+            "rq.expect(rq.test).to.not.match(/error/)",
+            "rq.expect('a').to.not.include(rq.test)",
+            "rq.expect('a').to.satisfy(async () => false)",
+            "rq.expect(Promise.resolve({ a: 1 })).to.not.have.keys('a')",
+            "rq.expect(Promise.resolve({ a: 1 })).to.not.include({ a: 1 })",
+            "rq.expect(Promise.resolve({ a: 1 })).to.not.have.property('a')",
+            "const response = { json: () => ({ error: 1 }) }; rq.expect(response.json).to.not.have.property('error')",
+            "const response = { json: () => ({ error: 1 }) }; rq.expect(response.json).to.have.property('name')",
+            "rq.expect(rq.test).to.not.have.keys('a')",
+            "rq.expect({ a: Promise.resolve({ b: 1 }) }).to.not.have.nested.property('a.b')",
+            "rq.expect(Promise.resolve([1])).to.be.empty",
+            "rq.expect(Promise.resolve(undefined)).to.exist",
+            "rq.expect(Promise.resolve('a')).to.not.equal('a')",
+            "rq.expect('a').to.not.equal(Promise.resolve('a'))",
+            "rq.expect('a').to.not.eql(Promise.resolve('a'))",
+            "rq.expect(['a'].map(async (item) => item)).to.not.include('a')",
+            "rq.expect([Promise.resolve('a')]).to.not.eql(['a'])",
+            "rq.expect({ a: Promise.resolve(1) }).to.not.have.property('a', 1)",
+            "const response = { text: () => 'a' }; rq.expect(response.text).to.not.equal('a')",
+            "const response = { text: () => 'a' }; rq.expect({ a: response.text }).to.not.eql({ a: 'a' })",
+            "const isExpired = () => true; rq.expect(isExpired).to.not.be.true",
+            "const isExpired = () => false; rq.expect(isExpired).to.not.be.false",
+            "const total = () => NaN; rq.expect(total).to.not.be.NaN",
+            "rq.expect(Promise.resolve([1])).to.not.be.an('array')",
+            "rq.expect(Promise.resolve(new Error('bad'))).to.not.be.instanceOf(Error)",
+            "const response = { json: () => [1] }; rq.expect(response.json).to.not.be.an('array')",
+            "rq.expect(async () => { throw new Error('bad') }).to.not.throw()"
+        ])
+    }
+
+    func testExpectFailsPathsErrorsAndChainsThatDontHold() async {
+        await assertFail([
+            "rq.expect(() => { throw new Error('bad') }).to.throw(Error, 'worse')",
+            "rq.expect(() => { throw new Error('bad') }).to.not.throw(Error, /bad/)",
+            "rq.expect(() => { throw 1 }).to.not.throw({ message: 'bad' })",
+            "rq.expect(() => { throw new Error('bad') }).to.throw(new Error('bad'))",
+            "rq.expect(5).to.throw()",
+            "rq.expect(Object.create({ a: 1 })).to.have.own.property('a')",
+            "rq.expect({ a: { b: [7] } }).to.not.have.nested.property('a.b[0]')",
+            "rq.expect({ a: { b: [7] } }).to.not.nested.include({ 'a.b[0]': 7 })",
+            "rq.expect({ a: 1 }).to.not.have.nested.property('a..b')",
+            "rq.expect({ a: 1 }).to.not.have.own.nested.property('b')",
+            "rq.expect(null).to.not.have.property('a')",
+            "rq.expect(5).to.not.equal(1).and.not.equal(5)",
+            "rq.expect([]).to.be.an.object",
+            "rq.expect({ a: 1 }).to.have.property('a', 1).and.not.equal(1)",
+            "const kept = rq.expect({ a: 1, b: 2 }); kept.to.have.property('a', 1); kept.to.not.have.property('b')",
+            "const kept = rq.expect(5); kept.to.not.equal(1); kept.to.equal(1)",
+            "rq.expect(() => { throw new Error('bad') }).to.not.throw('bad', 'a note')",
+            "rq.expect(() => { throw new Error('bad') }).to.not.throw(/bad/, 'a note')",
+            "rq.expect(() => { throw { message: 'bad' } }).to.not.throw('bad')",
+            "rq.expect(() => { throw Object.assign(new Error(), { code: 1 }) }).to.throw().and.not.have.property('code')",
+            "rq.expect({ a: 1 }).to.have.nested.property('')",
+            "rq.expect({ a: 1 }).to.not.have.property(undefined)",
+            "rq.expect({ a: 1 }).to.not.have.property({ a: 1 })",
+            "rq.expect({ a: 1 }).to.not.have.nested.property(Symbol('a'))"
+        ])
+    }
+
+    func testExpectPassesWhatHolds() async {
+        await assertPass([
+            "rq.expect(new Date(2)).to.be.above(new Date(1))",
+            "rq.expect(2).to.be.at.least(2).and.at.most(2).and.within(2, 3).and.within(1, 2)",
+            "rq.expect(new Set([1, { a: 1 }])).to.eql(new Set([{ a: 1 }, 1]))",
+            "rq.expect(new Set([{ a: { c: 1 } }, { a: { c: 2 } }])).to.eql(new Set([{ a: { c: 2 } }, { a: { c: 1 } }]))",
+            "rq.expect(new Map([['a', [1]], ['b', 2]])).to.eql(new Map([['b', 2], ['a', [1]]]))",
+            "rq.expect(new Uint8Array([1, 2])).to.eql(new Uint8Array([1, 2]))",
+            "rq.expect(/a/g).to.eql(/a/g)",
+            "rq.expect(new Error('a')).to.eql(new Error('a'))",
+            "rq.expect([1, 1, 2]).to.have.members([1, 2, 1])",
+            "rq.expect([{ a: 1 }]).to.have.deep.members([{ a: 1 }])",
+            "rq.expect({ a: 1, b: 2 }).to.have.keys({ a: 0, b: 0 })",
+            "rq.expect(new Map([['a', 1]])).to.have.keys('a')",
+            "rq.expect(() => { throw new TypeError('bad input') }).to.throw(TypeError, /input/)",
+            "rq.expect(() => { throw new Error('bad') }).to.not.throw(Error, 'worse')",
+            "rq.expect({ a: { b: [7] } }).to.have.nested.property('a.b[0]', 7)",
+            "rq.expect({ user: null }).to.not.have.nested.property('user.password')",
+            "rq.expect({ 'x.y': { 'z': 1 } }).to.have.nested.property('x\\\\.y[\"z\"]', 1)",
+            "rq.expect({ a: { b: 7 }, c: 1 }).to.nested.include({ 'a.b': 7 })",
+            "rq.expect(new Map([['a', 1]])).to.include(1)",
+            "rq.expect(new Error('a')).to.be.an('error')",
+            "rq.expect(5).to.not.equal(1).and.not.equal(2)",
+            "rq.expect([]).to.not.be.a('string').and.not.instanceOf(Date).and.not.be.true",
+            "const kept = rq.expect({ a: 1, b: 2 }); kept.to.have.property('a', 1); kept.to.have.property('b', 2)",
+            "const kept = rq.expect(5); kept.to.not.equal(1); kept.to.equal(5)",
+            "rq.expect(() => { throw new Error('bad') }).to.throw('bad', 'a note')",
+            "rq.expect(() => { throw Object.assign(new Error(), { code: 1 }) }).to.throw(Error).with.property('code', 1)",
+            "rq.expect({}).to.not.have.property('a').and.exist",
+            "rq.expect([1, 2]).to.have.lengthOf('2')",
+            "rq.expect('a1'.match(/(?<letter>a)/).groups).to.eql({ letter: 'a' })",
+            "rq.expect('a1'.match(/(a)1/)).to.eql(['a1', 'a'])",
+            "rq.expect(new Set([NaN])).to.include(NaN)",
+            "rq.expect(new Map([['a', NaN]])).to.include(NaN)",
+            "rq.expect('a1').to.include(1)",
+            "rq.expect({ 1: 'a' }).to.have.property(1, 'a')",
+            "rq.expect('abc').to.have.property('length', 3)",
+            "const s = Symbol('a'); rq.expect({ [s]: 1 }).to.have.property(s, 1)",
+            "const late = /late/g; late.test('late'); rq.expect(() => { throw new Error('late') }).to.throw(late)",
+            "const late = /late/g; late.test('late'); rq.expect('late').to.match(late)",
+            "rq.expect(200).to.match(/^2/)",
+            "rq.expect([NaN, 1]).to.include(NaN)",
+            "rq.expect(new Uint8Array(2)).to.have.lengthOf(2)",
+            "rq.expect(new ArrayBuffer(8)).to.have.lengthOf(8)",
+            "const error = new Error('bad'); rq.expect(() => { throw error }).to.throw(error)",
+            "const a = {}, b = {}; a.me = a; b.me = b; rq.expect(a).to.eql(b)",
+            "let reads = 0; rq.expect({ get a() { reads += 1; return 1 } }).to.exist; rq.expect(reads).to.equal(0)"
+        ])
+    }
+
+    func testExpectTakesPromisesAndFunctionsAsWhatTheyAre() async {
+        await assertPass([
+            "rq.expect(Promise.resolve(1)).to.be.a('promise').and.be.instanceOf(Promise)",
+            "const items = [Promise.resolve(1)]; rq.expect(items).to.include(items[0]).and.eql([items[0]])",
+            "rq.expect(rq.test).to.equal(rq.test).and.not.equal(undefined).and.not.eql(null)"
+        ])
+    }
+
+    func testExpectSaysWhatItGotAndKeepsItsLabel() async {
+        let checks = [
+            ("rq.expect(undefined, 'total').to.be.above(0)", "total: expected undefined to be a number or a date"),
+            ("rq.expect({}, 'user').to.have.nested.property('')", "user: expected \"\" to be a path such as \"a.b[0]\""),
+            ("rq.expect(NaN).to.be.above(5)", "expected NaN to be a number or a date"),
+            ("rq.expect(/a/).to.eql(/b/g)", "expected /a/ to deeply equal /b/g"),
+            ("rq.expect(new Set()).to.eql(new Map())", "expected Set [] to deeply equal Map []"),
+            ("rq.expect(new Uint8Array([1, 2])).to.eql(new Uint8Array([3]).buffer)", "expected Uint8Array [1,2] to deeply equal ArrayBuffer [3]"),
+            ("rq.expect(() => { throw 'late' }).to.throw(/bad/)", "expected the function to throw /bad/, but it threw \"late\""),
+            ("rq.expect(() => { throw 'late' }).to.not.throw()", "expected the function to not throw, but it threw \"late\""),
+            ("rq.expect(new Date(NaN)).to.equal(1)", "expected Invalid Date to equal 1"),
+            ("rq.expect([new Set([1]), /a/, NaN, new Error('b')]).to.equal(1)", """
+            expected [
+              "Set [1]",
+              "/a/",
+              "NaN",
+              "Error: b"
+            ] to equal 1
+            """),
+            ("const node = { kids: new Set() }; node.kids.add({ node }); rq.expect(node).to.equal(1)", #"""
+            expected {
+              "kids": "Set [{\"node\": {\"kids\": \"[Circular]\"}}]"
+            } to equal 1
+            """#),
+            ("rq.expect(new Set(['a'.repeat(300)])).to.equal(1)", "expected Set [\"\(String(repeating: "a", count: 194))… to equal 1"),
+            ("rq.expect(Promise.resolve(1)).to.be.empty", "expected a value, but got a promise; await it first"),
+            ("rq.expect(Promise.resolve(1)).to.be.a('string')", "expected Promise to be a string"),
+            ("rq.expect(1, 'count').to.eql(Promise.resolve(1))", "count: expected a value, but got a promise; await it first"),
+            ("rq.expect(1).to.equal(() => 1)", "expected a value, but got a function; call it first"),
+            ("rq.expect({ a: 1 }).to.include('a')", "expected \"a\" to be an object, to look for its properties in {\n  \"a\": 1\n}"),
+            ("rq.expect(1, 'count').to.be.oneOf(1)", "count: expected 1 to be an array"),
+            ("rq.expect(1, 'count').to.be.a(undefined)", "count: expected undefined to be the name of a type, such as \"array\""),
+            ("rq.expect(1, 'count').to.satisfy(1)", "count: expected 1 to be a function"),
+            ("rq.expect(1, 'count').to.be.instanceOf(1)", "count: expected 1 to be a constructor"),
+            ("rq.expect(1, 'count').to.be.teapot", "count: expect(…).teapot is not supported in Reqling scripts."),
+            ("rq.expect(1, 'count').to.be.a.teapot", "count: expect(…).a.teapot is not supported in Reqling scripts.")
+        ]
+        let results = await outcomes(of: checks.map(\.0))
+
+        XCTAssertEqual(results.map(\.message), checks.map(\.1))
+    }
+}
