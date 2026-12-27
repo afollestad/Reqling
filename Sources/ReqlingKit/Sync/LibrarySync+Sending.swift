@@ -180,7 +180,7 @@ extension LibrarySync {
             return
         }
         tombstoneSaved(record.id)
-        store.setBase(from: record)
+        store.setBase(from: record, isSaved: true)
         guard let pending = store.pending(record.id), !pending.isDeletion else {
             return
         }

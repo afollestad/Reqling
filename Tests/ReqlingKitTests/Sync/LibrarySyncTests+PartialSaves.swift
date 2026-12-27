@@ -226,7 +226,7 @@ extension LibrarySyncTests {
         }
     }
 
-    func testARequestThatDidntLandKeepsItsPlace() async throws {
+    func testARequestThatDidntLandKeepsItsPlaceThoughTheProjectIsEditedMeanwhile() async throws {
         let (id, requests) = try await shareTwoRequests()
         try macA.library.mutate(id) { $0.items.append(.request(RequestItem(name: "Last", kind: .http(HTTPRequestSpec())))) }
         await macA.sync.syncNow()
@@ -238,12 +238,18 @@ extension LibrarySyncTests {
         let items = try XCTUnwrap(macA.library.document(id)).items
         await macA.sync.syncNow()
 
-        try await withSecondLocked(in: id) { await macB.sync.syncNow() }
+        try await withSecondLocked(in: id) {
+            await macB.sync.syncNow()
+            try? macB.library.mutate(id) { $0.name = "Renamed" }
+            await macB.sync.syncNow()
+        }
         XCTAssertEqual(macB.library.document(id)?.items.map(\.name), ["First", "Second", "Last"])
+        await macA.sync.syncNow()
         await macB.sync.syncNow(retryingFailures: true)
         await macA.sync.syncNow()
 
         for mac in [macA!, macB!] {
+            XCTAssertEqual(mac.library.document(id)?.name, "Renamed")
             XCTAssertEqual(mac.library.document(id)?.items, items)
         }
     }
@@ -288,6 +294,67 @@ extension LibrarySyncTests {
                 let request = try XCTUnwrap(mac.library.document(id)).allRequests.map(\.0).first { $0.id == ping.id }
                 XCTAssertEqual(request?.kind.httpSpec?.url, "https://ping", name)
             }
+        }
+    }
+
+    func testARequestAddedAfterASaveFailedPartWayKeepsItsPlace() async throws {
+        let (id, requests) = try await shareTwoRequests()
+        try macA.library.mutate(id) { $0.items.append(.request(RequestItem(name: "Last", kind: .http(HTTPRequestSpec())))) }
+        await macA.sync.syncNow()
+        await macB.sync.syncNow()
+        try setURL("https://1", of: [requests[1]], in: id)
+        await macA.sync.syncNow()
+        try await withSecondLocked(in: id) { await macB.sync.syncNow() }
+
+        try macA.library.mutate(id) { $0.items.insert(.request(RequestItem(name: "Third", kind: .http(HTTPRequestSpec()))), at: 2) }
+        await macA.sync.syncNow()
+        try await withSecondLocked(in: id) { await macB.sync.syncNow(retryingFailures: true) }
+        await macB.sync.syncNow(retryingFailures: true)
+
+        XCTAssertEqual(macB.library.document(id)?.items.map(\.name), ["First", "Second", "Third", "Last"])
+    }
+
+    func testAnUnsentEditKeepsItsTimeWhenASaveFailedPartWay() async throws {
+        let (id, requests) = try await shareTwoRequests()
+        cloud.saveFailure = "Offline"
+        macB.tick()
+        try macB.library.mutate(id) { $0.auth = .basic(username: "b", password: "") }
+        await macB.sync.syncNow()
+        let record = SyncRecordID(zone: .project(id), name: SyncRecordID.projectName)
+        let edited = try XCTUnwrap(macB.sync.store?.pendingEdit(record))
+
+        cloud.saveFailure = nil
+        try macA.library.mutate(id) { $0.items.append(.request(RequestItem(name: "Third", kind: .http(HTTPRequestSpec())))) }
+        try setURL("https://1", of: [requests[1]], in: id)
+        await macA.sync.syncNow()
+        cloud.saveFailure = "Offline"
+        macB.tick()
+        try await withSecondLocked(in: id) { await macB.sync.syncNow() }
+        try macB.library.mutate(id) { document in try document.updateRequest(requests[0]) { $0.name = "Renamed" } }
+
+        XCTAssertEqual(macB.sync.store?.pendingEdit(record), edited)
+    }
+
+    func testANameTakenBackAfterSavesThatFailedPartWayDoesntComeBack() async throws {
+        let (id, requests) = try await shareTwoRequests()
+        let third = RequestItem(name: "Third", kind: .http(HTTPRequestSpec()))
+        try macA.library.mutate(id) { $0.items.append(.request(third)) }
+        try setURL("https://1", of: [requests[1]], in: id)
+        await macA.sync.syncNow()
+        try await withSecondLocked(in: id) { await macB.sync.syncNow() }
+        try macA.library.mutate(id) {
+            $0.name = "Two"
+            $0.items.append(.request(RequestItem(name: "Fourth", kind: .http(HTTPRequestSpec()))))
+        }
+        await macA.sync.syncNow()
+        try await withSecondLocked(in: id) { await macB.sync.syncNow(retryingFailures: true) }
+        try macA.library.mutate(id) { $0.name = "API" }
+        await macA.sync.syncNow()
+        await macB.sync.syncNow(retryingFailures: true)
+        await macA.sync.syncNow()
+
+        for mac in [macA!, macB!] {
+            XCTAssertEqual(mac.library.document(id)?.name, "API")
         }
     }
 

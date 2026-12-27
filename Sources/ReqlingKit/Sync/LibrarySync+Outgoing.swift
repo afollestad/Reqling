@@ -267,7 +267,7 @@ extension LibrarySync {
                 let isOthers = store?.base(recordID)?.isOthers == true
                 noteWithheld(recordID, holding: held, expecting: isOthers ? [] : secretVariableKeys(environment))
             }
-            records = built
+            records = listingAwaited(built)
         case .personal:
             return nil
         case .library:
@@ -376,12 +376,11 @@ extension LibrarySync {
         guard let store, ids.count > 1 else {
             return ids
         }
-        let parentKey = store.digester.digest("key:parentID")
         let byDigest = Dictionary(ids.map { (store.digester.tree(.string($0.name)).prettyPrinted(), $0) }) { first, _ in first }
         var parents: [SyncRecordID: SyncRecordID] = [:]
         for id in ids {
-            if case .object(let members)? = store.base(id)?.tree.json, let parent = members.first(where: { $0.key == parentKey }) {
-                parents[id] = byDigest[parent.value.prettyPrinted()]
+            if let parent = store.parentDigest(of: id) {
+                parents[id] = byDigest[parent.prettyPrinted()]
             }
         }
         func depth(_ id: SyncRecordID) -> Int {

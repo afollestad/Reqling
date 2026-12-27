@@ -49,4 +49,53 @@ final class SyncBaseStoreTests: XCTestCase {
             XCTAssertNoThrow(try Data(contentsOf: file), "Written again, so the next launch has both")
         }
     }
+
+    /// Records arrive in any order, and only what's listed ahead of them is waited for.
+    func testAListAwaitsOnlyWhatHasntArrived() throws {
+        let request = RequestItem(name: "Request", kind: .http(HTTPRequestSpec()))
+        let folder = RequestFolder(name: "Folder", children: [.request(request)])
+        let environment = RequestEnvironment(name: "Staging")
+        var document = ProjectDocument(name: "API")
+        document.items = [.folder(folder)]
+        document.environments = [environment]
+        let zone = SyncZone.project(document.id)
+        let records = try ProjectRecordCoder.records(for: document)
+        let header = SyncRecordID(zone: zone, name: SyncRecordID.projectName)
+        let ids = [folder.id.description, request.id.description, environment.id.description].map { SyncRecordID(zone: zone, name: $0) }
+
+        for order in [[header] + ids, ids.reversed() + [header]] {
+            let directory = try TemporaryDirectory()
+            defer { directory.remove() }
+            let store = SyncBaseStore(directory: directory.url, account: "account", key: SymmetricKey(size: .bits256))
+            for id in order {
+                store.setBase(from: try XCTUnwrap(records[id]))
+                if id == header, order.first == header {
+                    XCTAssertEqual(store.base(header)?.awaited, [ids[0].name, ids[2].name])
+                }
+            }
+            XCTAssertNil(store.base(header)?.awaited?.first)
+            XCTAssertNil(store.base(ids[0])?.awaited?.first)
+        }
+    }
+
+    /// Someone who shares the project can list anything.
+    func testAListAwaitsNoMoreThanItsLimitAndOnlyIDsAsReqlingWritesThem() throws {
+        let directory = try TemporaryDirectory()
+        defer { directory.remove() }
+        let store = SyncBaseStore(directory: directory.url, account: "account", key: SymmetricKey(size: .bits256))
+        let document = ProjectDocument(name: "API")
+        let header = SyncRecordID(zone: .project(document.id), name: SyncRecordID.projectName)
+        var record = try XCTUnwrap(try ProjectRecordCoder.records(for: document)[header])
+        let ids = (0...SyncBaseStore.awaitedLimit).map { _ in RequestNodeID().description }
+
+        ProjectRecordCoder.setOrder(["made up", ids[0].uppercased()] + ids.dropLast(), forKey: "itemOrder", in: &record)
+        store.setBase(from: record)
+        let within = store.base(header)?.awaited
+        ProjectRecordCoder.setOrder(ids, forKey: "itemOrder", in: &record)
+        store.setBase(from: record)
+
+        XCTAssertEqual(within?.subtracting(ids), [])
+        XCTAssertEqual(within?.count, SyncBaseStore.awaitedLimit)
+        XCTAssertNil(store.base(header)?.awaited)
+    }
 }

@@ -194,6 +194,49 @@ enum ProjectRecordCoder {
         })
     }
 
+    /// The IDs `record` lists what it holds in, by key, or `nil` for one that lists none.
+    static func orders(in record: SyncRecord) -> [String: [String]]? {
+        let keys = orderKeys(of: record.type)
+        guard !keys.isEmpty, case .object(let members) = record.payload else {
+            return nil
+        }
+        var orders: [String: [String]] = [:]
+        for member in members where keys.contains(member.key) {
+            if case .array(let items) = member.value {
+                orders[member.key] = items.compactMap { item in
+                    if case .string(let id) = item { id } else { nil }
+                }
+            }
+        }
+        return orders
+    }
+
+    /// The record that lists `record`, one of a project's items or environments, in its order.
+    static func parentID(of record: SyncRecord) -> SyncRecordID? {
+        let header = SyncRecordID(zone: record.id.zone, name: SyncRecordID.projectName)
+        switch record.type {
+        case .environment:
+            return header
+        case .folder, .request:
+            guard case .object(let members) = record.payload,
+                  case .string(let folder)? = members.first(where: { $0.key == "parentID" })?.value else {
+                return header
+            }
+            return SyncRecordID(zone: record.id.zone, name: folder)
+        default:
+            return nil
+        }
+    }
+
+    /// `record` listing `order` under `key`, one it has.
+    static func setOrder(_ order: [String], forKey key: String, in record: inout SyncRecord) {
+        guard case .object(var members) = record.payload, let index = members.firstIndex(where: { $0.key == key }) else {
+            return
+        }
+        members[index] = OrderedJSONMember(key: key, value: .array(order.map(OrderedJSON.string)))
+        record.payload = .object(members)
+    }
+
     // MARK: - JSON
 
     static func json(_ value: some Encodable) throws -> OrderedJSON {

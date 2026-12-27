@@ -56,23 +56,17 @@ extension LibrarySync {
         guard store?.hasBases(in: zone) == true, library.project(id).map(isReadFully) == true, let held = localRecords(in: zone) else {
             return
         }
-        let written = merged.changed.compactMap { record -> SyncRecord? in
+        let isHeld = { (name: String) in held[SyncRecordID(zone: zone, name: name)] != nil }
+        let written = merged.changed.filter { record in
             guard let copy = held[record.id], role == .shared || !isLegacyPersonalData(record), let landed = merged.records[record.id] else {
-                return nil
+                return false
             }
-            guard copy.payload != landed.payload else {
-                return record
-            }
-            // Its fields can have landed without all it lists. Agreed on listing only what's here, so the rest arrives as new.
-            let isHeld = { (name: String) in held[SyncRecordID(zone: zone, name: name)] != nil }
-            guard copy.payload == ProjectRecordCoder.payload(of: landed, listing: isHeld) else {
-                return nil
-            }
-            var agreed = record
-            agreed.payload = ProjectRecordCoder.payload(of: record, listing: isHeld)
-            return agreed
+            // Its fields can have landed without all it lists, which is awaited then.
+            return ProjectRecordCoder.payload(of: copy, listing: isHeld) == ProjectRecordCoder.payload(of: landed, listing: isHeld)
         }
         settle(settling(written), deleted: merged.deleted.filter { held[$0] == nil }, outcome: merged.outcome)
-        queue(written.map { .save($0.id) }.filter(merged.outcome.resend.contains), from: held)
+        // What's awaited may be more by now.
+        encoded[zone] = nil
+        queue(written.map { .save($0.id) }.filter(merged.outcome.resend.contains), from: localRecords(in: zone) ?? held)
     }
 }

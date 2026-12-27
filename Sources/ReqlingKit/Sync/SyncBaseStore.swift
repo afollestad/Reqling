@@ -2,8 +2,8 @@ import CryptoKit
 import Foundation
 
 /// What sync remembers on this Mac, per iCloud account: for each record, digests of what it last agreed with the
-/// server on (never content or secret values), and the server's opaque version; which local edits still wait to be
-/// sent; and the projects it holds back.
+/// server on (never content or secret values), the IDs it lists its items by, and the server's opaque version; which
+/// local edits still wait to be sent; and the projects it holds back.
 ///
 /// Kept in `<directory>/<account>/state.json`, whose folder is the account's digest, so one account's bases never meet
 /// another's records. The folder is readable by this user only. The person's choices are also kept apart in
@@ -24,6 +24,12 @@ final class SyncBaseStore {
         var schemaVersion: Int?
         /// `true` when someone else saved the server's version (`isOwn(_:)`); `nil` otherwise.
         var isOthers: Bool?
+        /// The IDs the payload lists its items in, by key, for `LibrarySync.listingAwaited(_:)`. Kept as they are, since
+        /// a digest can't be put back; `nil` where it lists none.
+        var orders: [String: [String]]?
+        /// Those of `orders` whose own records haven't come to be listed there yet. Judged as the list arrives: one gone
+        /// from here later was moved or deleted here.
+        var awaited: Set<String>?
     }
 
     /// An edit not yet confirmed saved: when it was made, and a digest of what it holds, so reconciling an unchanged
@@ -213,6 +219,16 @@ final class SyncBaseStore {
         state.bases[id.description]
     }
 
+    /// The digest tree of the folder ID `id` was last synced under, a null's at the top level; `nil` for an environment, or
+    /// what never synced.
+    func parentDigest(of id: SyncRecordID) -> OrderedJSON? {
+        guard case .object(let members)? = base(id)?.tree.json else {
+            return nil
+        }
+        let key = digester.digest("key:parentID")
+        return members.first { $0.key == key }?.value
+    }
+
     func legacyBase(_ id: SyncRecordID) -> Base? {
         state.legacyBases[id.description]
     }
@@ -260,8 +276,8 @@ final class SyncBaseStore {
         isDirty = true
     }
 
-    /// Records `record` as what this Mac and the server now agree on.
-    func setBase(from record: SyncRecord, keepingSecretsIfUnsent: Bool = true) {
+    /// Records `record` as what this Mac and the server now agree on: one the server sent, or this Mac's own, `isSaved` there.
+    func setBase(from record: SyncRecord, keepingSecretsIfUnsent: Bool = true, isSaved: Bool = false) {
         let key = record.id.description
         let previous = state.bases[key]
         let secrets = record.secrets.map(secretDigests) ?? (keepingSecretsIfUnsent ? previous?.secrets ?? [:] : [:])
@@ -274,10 +290,42 @@ final class SyncBaseStore {
             secrets: secrets,
             systemFields: record.systemFields ?? previous?.systemFields,
             schemaVersion: record.schemaVersion,
-            isOthers: isOwn(record) ? nil : true
+            isOthers: isOwn(record) ? nil : true,
+            orders: ProjectRecordCoder.orders(in: record),
+            awaited: awaited(by: record, isSaved: isSaved)
         )
+        if let parent = ProjectRecordCoder.parentID(of: record) {
+            state.bases[parent.description]?.awaited?.remove(record.id.name)
+        }
         state.tooLarge[key] = nil
         isDirty = true
+    }
+
+    /// More, which someone who shares the project can make up, could fill the record until no edit of it fits iCloud's
+    /// limit, so a list of more awaits none.
+    static let awaitedLimit = 1000
+
+    /// What `record` lists that's still to come. One listed elsewhere until now is, too, since the order can come before
+    /// the moved item's own record; what this Mac's own save lists anew is here.
+    private func awaited(by record: SyncRecord, isSaved: Bool) -> Set<String>? {
+        guard let orders = ProjectRecordCoder.orders(in: record) else {
+            return nil
+        }
+        let previous = base(record.id)
+        let known = Set((previous?.orders ?? [:]).values.joined())
+        let parent = digester.tree(record.type == .project ? .null : .string(record.id.name))
+        let awaited = Set(orders.values.joined().filter { name in
+            // Written any other way, no record's name ever matches it.
+            guard RequestNodeID(string: name)?.description == name else {
+                return false
+            }
+            if known.contains(name) || isSaved {
+                return previous?.awaited?.contains(name) == true
+            }
+            let id = SyncRecordID(zone: record.id.zone, name: name)
+            return base(id) == nil || parentDigest(of: id).map { $0 != parent } == true
+        })
+        return awaited.isEmpty || awaited.count > Self.awaitedLimit ? nil : awaited
     }
 
     func removeBase(_ id: SyncRecordID) {
