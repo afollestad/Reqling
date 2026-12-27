@@ -164,7 +164,7 @@ extension MCPExecutionToolsTests {
             stream: ScriptStreamReport(itemKind: .event, handledCount: 4, skippedCount: 2, failedItem: 9, isInterrupted: true)
         )])
 
-        let described = MCPExecutionTools.scripts(report) { $0 }
+        let described = MCPExecutionTools.scripts(report, mask: SecretMask([]))
 
         let test = try XCTUnwrap(described["tests"]?.arrayValue?.first)
         XCTAssertEqual(test["counts"], ["passed": 3, "failed": 1, "skipped": 0] as Value)

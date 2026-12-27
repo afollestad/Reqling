@@ -463,7 +463,7 @@ extension RequestRunnerTests {
         runner.flushHistory()
         let relaunched = makeRunner()
         let stored = try XCTUnwrap(relaunched.exchange(for: echoID, in: project.id))
-        let description = MCPExecutionTools.describeRecorded(stored, mask: { $0 }, runner: relaunched)
+        let description = MCPExecutionTools.describeRecorded(stored, mask: SecretMask([]), runner: relaunched)
 
         XCTAssertEqual(server.requests.last?.uri, "/echo?sig=s3cret-sig", "The next step resolves it")
         XCTAssertFalse(echo.request?.url.contains("s3cret-sig") ?? true, "Shown masked")

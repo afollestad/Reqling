@@ -120,7 +120,7 @@ struct MCPGraphQLTools {
 
     // MARK: - Support
 
-    private func schema(_ arguments: MCPArguments, refresh: Bool) async throws -> (GraphQLSchemaSnapshot, @Sendable (String) -> String) {
+    private func schema(_ arguments: MCPArguments, refresh: Bool) async throws -> (GraphQLSchemaSnapshot, SecretMask) {
         let (project, document) = try context.document(try arguments.string("project"))
         let request = try context.request(try arguments.string("request"), in: document)
         let mask = context.runner.maskingSecrets(in: project.id)
@@ -137,7 +137,7 @@ struct MCPGraphQLTools {
         }
     }
 
-    private static func describe(_ snapshot: GraphQLSchemaSnapshot, mask: (String) -> String) -> [String: Value] {
+    private static func describe(_ snapshot: GraphQLSchemaSnapshot, mask: SecretMask) -> [String: Value] {
         let source: Value = switch snapshot.source {
         case .introspection(let url, let fetchedAt):
             .object(["introspection": .string(url), "fetchedAt": .string(ISO8601DateFormatter().string(from: fetchedAt))])
@@ -155,7 +155,7 @@ struct MCPGraphQLTools {
         return description
     }
 
-    private static func describe(_ diagnostic: GraphQLDiagnostic, in query: String, mask: (String) -> String) -> Value {
+    private static func describe(_ diagnostic: GraphQLDiagnostic, in query: String, mask: SecretMask) -> Value {
         let units = Array(query.utf16)
         let before = units.prefix(diagnostic.range.location)
         let line = before.filter { $0 == 0x0A }.count + 1

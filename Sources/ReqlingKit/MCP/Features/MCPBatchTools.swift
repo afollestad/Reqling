@@ -134,7 +134,7 @@ struct MCPBatchTools {
 
     /// The run's outcome: totals, then each request's, then every step that didn't pass, each list cut to fit
     /// `resultBudget` with what was left out counted.
-    static func describe(_ run: BatchRun, names: [RequestNodeID: String], mask: (String) -> String) -> [String: Value] {
+    static func describe(_ run: BatchRun, names: [RequestNodeID: String], mask: SecretMask) -> [String: Value] {
         var description: [String: Value] = [
             "scope": .string(mask(run.scopeName)),
             "environment": .string(run.environmentName),
@@ -174,7 +174,7 @@ struct MCPBatchTools {
         return description
     }
 
-    private static func step(described step: BatchRunStep, names: [RequestNodeID: String], mask: (String) -> String) -> Value {
+    private static func step(described step: BatchRunStep, names: [RequestNodeID: String], mask: SecretMask) -> Value {
         var entry = step.summary.flatMap { MCPHistoryTools.describe($0).objectValue } ?? [:]
         // The same for every step; `run`, which get_run reads, is there only for a step that was recorded.
         entry["startedAt"] = nil

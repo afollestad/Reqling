@@ -9,7 +9,7 @@ extension MCPExecutionTools {
     /// Console text kept in tool output: the newest entries within this many bytes.
     static let consoleLimit = 64 * 1_024
 
-    static func scripts(_ report: ScriptReport, mask: (String) -> String) -> [String: Value] {
+    static func scripts(_ report: ScriptReport, mask: SecretMask) -> [String: Value] {
         var description: [String: Value] = [:]
         let counts = report.testCounts
         if counts.total > 0 {
@@ -60,7 +60,7 @@ extension MCPExecutionTools {
     }
 
     /// The variables and cookies the scripts set or removed, named but never with their values.
-    private static func changes(_ report: ScriptReport, mask: (String) -> String) -> [String: Value] {
+    private static func changes(_ report: ScriptReport, mask: SecretMask) -> [String: Value] {
         let variables = report.phases.flatMap { phase in
             phase.variableChanges.map { change -> Value in
                 [
@@ -108,7 +108,7 @@ extension MCPExecutionTools {
     }
 
     /// The newest entries within `consoleLimit`, oldest first, and whether any were left out here or by the history.
-    private static func console(_ report: ScriptReport, mask: (String) -> String) -> (entries: [Value], isCut: Bool) {
+    private static func console(_ report: ScriptReport, mask: SecretMask) -> (entries: [Value], isCut: Bool) {
         var kept: [Value] = []
         var budget = consoleLimit
         var isCut = report.phases.contains(where: \.isConsoleTruncated)
@@ -134,7 +134,7 @@ extension MCPExecutionTools {
     }
 
     /// Each level's error, then the phase's own, with the stream item it happened on and how many calls threw.
-    private static func errors(_ report: ScriptReport, mask: (String) -> String) -> [Value] {
+    private static func errors(_ report: ScriptReport, mask: SecretMask) -> [Value] {
         report.phases.flatMap { phase in
             let levels = phase.levels.compactMap { level in
                 level.error.map { error in
@@ -153,7 +153,7 @@ extension MCPExecutionTools {
         }
     }
 
-    private static func error(error: ScriptError, phase: ScriptPhase, script: String?, mask: (String) -> String) -> [String: Value] {
+    private static func error(error: ScriptError, phase: ScriptPhase, script: String?, mask: SecretMask) -> [String: Value] {
         var described: [String: Value] = ["phase": .string(phase.rawValue), "message": .string(mask(error.message))]
         described["script"] = script.map(Value.string)
         described["name"] = error.name.map(Value.string)
@@ -184,10 +184,9 @@ extension MCPExecutionTools {
     /// secrets, or that held ones an earlier step of its folder or project run made, can't be masked once Reqling no
     /// longer holds them, so its response is withheld instead.
     @MainActor
-    static func describeRecorded(_ exchange: RequestExchange, mask: @escaping (String) -> String, runner: RequestRunner) -> [String: Value] {
+    static func describeRecorded(_ exchange: RequestExchange, mask: SecretMask, runner: RequestRunner) -> [String: Value] {
         if let secrets = runner.scriptSecrets.secrets(of: exchange.id) {
-            let redaction = SecretRedaction(secrets: secrets, coveringBase64: true)
-            return describe(exchange, mask: { mask(redaction.apply($0)) })
+            return describe(exchange, mask: mask.following(SecretRedaction(secrets: secrets, coveringBase64: true)))
         }
         var description = describe(exchange, mask: mask)
         let made = exchange.scriptReport?.madeRunLocalSecrets == true

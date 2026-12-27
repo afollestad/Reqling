@@ -38,7 +38,7 @@ extension MCPExecutionTools {
 
     /// An event stream in place of a body: the newest events that fit `bodyLimit`, masked, and how the stream went.
     /// `end` is `null` while it is still open.
-    static func eventStream(_ stream: EventStreamRecord, cachedCut: Bool, mask: (String) -> String) -> [String: Value] {
+    static func eventStream(_ stream: EventStreamRecord, cachedCut: Bool, mask: SecretMask) -> [String: Value] {
         var kept: [Value] = []
         var budget = bodyLimit
         for entry in stream.entries.reversed() {

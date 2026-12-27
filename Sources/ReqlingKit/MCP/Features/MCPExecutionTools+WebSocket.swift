@@ -6,7 +6,7 @@ import MCP
 extension MCPExecutionTools {
     /// A connection's result: the handshake's answer, the newest entries that fit `bodyLimit`, masked, and how it ended.
     /// `end` is `null` while it is still open.
-    static func webSocket(_ record: WebSocketRecord, cachedCut: Bool, mask: (String) -> String) -> [String: Value] {
+    static func webSocket(_ record: WebSocketRecord, cachedCut: Bool, mask: SecretMask) -> [String: Value] {
         var kept: [Value] = []
         var budget = bodyLimit
         for entry in record.entries.reversed() {
@@ -51,7 +51,7 @@ extension MCPExecutionTools {
     }
 
     /// One timeline entry, and how much of the result's budget its text spends: a message's, masked.
-    private static func describe(_ entry: WebSocketEntry, mask: (String) -> String) -> (entry: [String: Value], size: Int) {
+    private static func describe(_ entry: WebSocketEntry, mask: SecretMask) -> (entry: [String: Value], size: Int) {
         var described: [String: Value] = ["offsetMs": .int(Int((entry.offset * 1_000).rounded()))]
         switch entry.kind {
         case .message(let message):
@@ -71,7 +71,7 @@ extension MCPExecutionTools {
     }
 
     /// The server's answer to the handshake; a refusal's body comes along, which usually says why.
-    private static func answer(_ head: HTTPResponseRecord, mask: (String) -> String) -> [String: Value] {
+    private static func answer(_ head: HTTPResponseRecord, mask: SecretMask) -> [String: Value] {
         var answer: [String: Value] = [
             "status": .int(head.statusCode),
             "headers": .array(head.headers.map { ["key": .string($0.key), "value": .string(mask($0.value))] })
@@ -80,11 +80,7 @@ extension MCPExecutionTools {
             answer["tlsVersion"] = .string(tlsVersion)
         }
         if !head.body.isEmpty {
-            if let text = String(data: head.body, encoding: .utf8) {
-                answer["body"] = .string(mask(text.prefix(utf8Count: bodyLimit)))
-            } else {
-                answer["bodyBase64"] = .string(head.body.prefix(bodyLimit * 3 / 4).base64EncodedString())
-            }
+            answer.merge(describe(body: head.body, mask: mask).entries) { $1 }
         }
         return answer
     }

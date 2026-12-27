@@ -261,7 +261,7 @@ struct MCPExecutionTools {
 
     // MARK: - Output
 
-    static func describe(_ exchange: RequestExchange, mask: (String) -> String) -> [String: Value] {
+    static func describe(_ exchange: RequestExchange, mask: SecretMask) -> [String: Value] {
         var description: [String: Value] = [
             "environment": exchange.environmentName.map(Value.string) ?? .null,
             "startedAt": .string(ISO8601DateFormatter().string(from: exchange.startedAt)),
@@ -286,7 +286,7 @@ struct MCPExecutionTools {
         return description
     }
 
-    private static func http(_ response: HTTPResponseRecord, cachedCut: Bool, mask: (String) -> String) -> [String: Value] {
+    private static func http(_ response: HTTPResponseRecord, cachedCut: Bool, mask: SecretMask) -> [String: Value] {
         var description: [String: Value] = [
             "status": .int(response.statusCode),
             "url": .string(mask(response.url)),
@@ -307,19 +307,12 @@ struct MCPExecutionTools {
         if let stream = response.eventStream {
             return description.merging(eventStream(stream, cachedCut: cachedCut, mask: mask)) { $1 }
         }
-        if let text = String(data: response.body, encoding: .utf8) {
-            let cut = prefix(text, utf8Limit: bodyLimit)
-            description["body"] = .string(mask(cut))
-            description["truncated"] = .bool(cachedCut || cut.utf8.count < text.utf8.count)
-        } else {
-            let cut = response.body.prefix(bodyLimit * 3 / 4)
-            description["bodyBase64"] = .string(cut.base64EncodedString())
-            description["truncated"] = .bool(cachedCut || cut.count < response.body.count)
-        }
-        return description
+        let body = describe(body: response.body, mask: mask)
+        description["truncated"] = .bool(cachedCut || body.isCut)
+        return description.merging(body.entries) { $1 }
     }
 
-    private static func grpc(_ call: GRPCCallRecord, cachedCut: Bool, mask: (String) -> String) -> [String: Value] {
+    private static func grpc(_ call: GRPCCallRecord, cachedCut: Bool, mask: SecretMask) -> [String: Value] {
         var kept: [Value] = []
         var budget = bodyLimit
         for event in call.events.reversed() {
@@ -364,19 +357,7 @@ struct MCPExecutionTools {
         return description
     }
 
-    private static func rows(_ rows: [KeyValuePair], mask: (String) -> String) -> Value {
+    private static func rows(_ rows: [KeyValuePair], mask: SecretMask) -> Value {
         .array(rows.map { ["key": .string($0.key), "value": .string(mask($0.value))] })
-    }
-
-    /// The longest prefix of `text` within `utf8Limit` bytes, cut on a character boundary.
-    private static func prefix(_ text: String, utf8Limit: Int) -> String {
-        guard text.utf8.count > utf8Limit else {
-            return text
-        }
-        var end = text.utf8.index(text.utf8.startIndex, offsetBy: utf8Limit)
-        while end > text.startIndex, String.Index(end, within: text) == nil {
-            end = text.utf8.index(before: end)
-        }
-        return String(text[..<end])
     }
 }
