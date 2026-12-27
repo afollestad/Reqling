@@ -235,8 +235,9 @@ public struct VariableLayers: Hashable, Sendable, Codable {
         return Self.contains(value, anyOf: allSecretValues)
     }
 
-    /// Whether `text` holds any of `secrets` long enough to count, ignoring case as masking does.
+    /// Whether `text` holds any of `secrets` long enough to count, as it is or in a JSON string, ignoring case as masking
+    /// does.
     public static func contains(_ text: String, anyOf secrets: Set<String>) -> Bool {
-        secrets.contains { $0.count >= minimumSecretLength && SecretText.contains(text, $0) }
+        secrets.contains { SecretText.holds(text, $0) }
     }
 }

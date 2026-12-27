@@ -3,15 +3,15 @@ import ReqlingScriptProtocol
 import ReqlingTemplating
 
 /// Masks a run's secret values in text that no masked resolution produced: URLSession and Security error messages,
-/// and the final URL after redirects. It covers each secret as stored and as resolved, in the encodings a URL gives it,
-/// and, for one that reads as a URL or a bare hostname, its host (a TLS error quotes just the host).
+/// and the final URL after redirects. It covers each secret as stored and as resolved, as JSON holds it, in the encodings
+/// a URL gives it, and, for one that reads as a URL or a bare hostname, its host (a TLS error quotes just the host).
 ///
 /// Matching ignores case, since URLs come back with their hosts lower-cased. Values shorter than
 /// `VariableLayers.minimumSecretLength` are left alone, as the scripts' leak guard leaves them.
 struct SecretRedaction: Sendable {
     /// Longest first, so a secret inside another is masked whole.
     let values: [String]
-    /// The secrets as stored and as resolved, unencoded, for matching decoded URL components.
+    /// The secrets as stored, as resolved, and as JSON holds both, for matching decoded URL components.
     let plainValues: [String]
     /// Indexed after `values`; empty unless asked for.
     private let base64Cores: [Base64Core]
@@ -35,12 +35,10 @@ struct SecretRedaction: Sendable {
     /// script made secret, which no scope entry may carry any more. `coveringBase64` masks them inside base64 text too,
     /// as a server echoes a Basic `Authorization` header, whatever they were joined with.
     init(secrets: some Sequence<String>, coveringBase64: Bool = false) {
-        var values: Set<String> = []
-        var plainValues: Set<String> = []
-        // As a header sends it too, since a server echoes that.
-        for value in Set(secrets.flatMap { [$0, HeaderText.trimmed($0)] }) {
-            plainValues.insert(value)
-            values.insert(value)
+        let secrets = Set(secrets)
+        let plainValues = Set(secrets.flatMap(SecretText.forms))
+        var values = plainValues
+        for value in Set(secrets.flatMap(SecretText.plainForms)) {
             values.formUnion(RequestURLText.escapings(of: value))
             values.insert(HTTPEncoding.queryComponent(value))
             values.insert(HTTPEncoding.formComponent(value))
@@ -51,7 +49,7 @@ struct SecretRedaction: Sendable {
         }
         let sorted = values.filter { $0.count >= VariableLayers.minimumSecretLength }.sorted { $0.count > $1.count }
         self.values = sorted
-        self.plainValues = plainValues.filter { $0.count >= VariableLayers.minimumSecretLength }.sorted { $0.count > $1.count }
+        self.plainValues = plainValues.sorted { $0.count > $1.count }
         var asciiStarts: [UInt64: [Int]] = [:]
         var otherValues: [Int] = []
         base64Cores = coveringBase64 ? self.plainValues.flatMap(Base64Core.all(of:)) : []
@@ -151,10 +149,10 @@ struct SecretRedaction: Sendable {
         var read = 0
         for unit in text.utf16 {
             if unit >= 0x80 {
-                guard !base64Cores.isEmpty else {
-                    return Array(values.indices)
-                }
                 isASCII = false
+                guard !base64Cores.isEmpty else {
+                    break
+                }
             }
             if read >= 2, let indices = asciiStarts[Self.startKey(first, second, unit)] {
                 found.formUnion(indices)
@@ -170,7 +168,9 @@ struct SecretRedaction: Sendable {
         if !isASCII {
             found.formUnion(values.indices)
         }
-        return found.sorted()
+        // Most values are escaped ones, and nothing outside ASCII matches the `\` or `%` they were escaped with.
+        let missing = [UInt8(ascii: "\\"), UInt8(ascii: "%")].filter { !text.utf8.contains($0) }
+        return found.filter { $0 >= values.count || !values[$0].utf8.contains(where: missing.contains) }.sorted()
     }
 
     /// Three ASCII characters as one key, lower-cased, so a value's start matches whatever its case in the text.
@@ -212,11 +212,11 @@ private struct Base64Core: Sendable {
     let sharesEnd: Bool
 
     /// What a text can hold for `+` and `/`: as JSON may escape them, plain, percent-encoded, and URL-safe. A query may
-    /// escape only the `+`, and a path only the `/`. The ones with a backslash come before those with a plain `/`, which
-    /// would match from a leading one and leave its backslash.
+    /// escape only the `+`, and a path only the `/`. The ones with `\/` come before those with a plain `/`, which would match
+    /// from a leading one and leave its backslash.
     private static let alphabets = [
         ("+", "\\/"), ("%2B", "\\/"), ("%2b", "\\/"), ("+", "/"), ("%2B", "/"), ("%2b", "/"),
-        ("+", "%2F"), ("+", "%2f"), ("%2B", "%2F"), ("%2b", "%2f"), ("-", "_")
+        ("+", "%2F"), ("+", "%2f"), ("%2B", "%2F"), ("%2b", "%2f"), ("-", "_"), ("\\u002B", "/"), ("\\u002b", "/")
     ]
 
     /// One for each byte `secret` can start at, in each alphabet. In Latin-1 as well as UTF-8, since `btoa` and some
@@ -247,9 +247,9 @@ private struct Base64Core: Sendable {
     }
 
     func mask(in text: String) -> String {
-        let shared = #"(?:[A-Za-z0-9+_-]|\\?/|%2[BbFf])?"#
+        let shared = #"(?:[A-Za-z0-9+_-]|\\?/|%2[BbFf]|\\u002[Bb])?"#
         // The padding goes too, since it tells the secret's length.
-        let end = sharesEnd ? shared + "(?:=|%3[Dd]){0,2}" : ""
+        let end = sharesEnd ? shared + #"(?:=|%3[Dd]|\\u003[Dd]){0,2}"# : ""
         let pattern = (sharesStart ? shared : "") + NSRegularExpression.escapedPattern(for: self.text) + end
         return text.replacingOccurrences(of: pattern, with: TemplateResolver.mask, options: .regularExpression)
     }

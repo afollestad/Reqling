@@ -120,6 +120,21 @@ final class VariableLayersTests: XCTestCase {
         XCTAssertTrue(layers.apply(VariableWrite(scope: .local, key: "marked", value: "s3cr3t\u{301}")).isSecret)
     }
 
+    func testTheLeakGuardMarksJSONAndHeadersHoldingASecret() {
+        var layers = VariableLayers(defaultEnvironment: VariableLayer(saved: ["key": variable("--KEY--\nab/c\n", secret: true)]))
+        func isSecret(_ value: String) -> Bool {
+            layers.apply(VariableWrite(scope: .local, key: "body", value: value)).isSecret
+        }
+
+        XCTAssertFalse(isSecret(#"{"key":"--KEY--\nother"}"#))
+        layers.local = [:]
+        XCTAssertTrue(isSecret(#"{"key":"--KEY--\nab/c\n"}"#))
+        layers.local = [:]
+        XCTAssertTrue(isSecret(#"{"key":"--KEY--\nab\/c"}"#))
+        layers.local = [:]
+        XCTAssertTrue(isSecret("--KEY--\nab/c"), "Trimmed, as a header sends it")
+    }
+
     func testAllSecretValuesCoverSavedCurrentAndLocalSecrets() {
         var layers = VariableLayers(global: VariableLayer(saved: ["a": variable("saved-secret", secret: true), "b": variable("plain")]))
         layers.apply(VariableWrite(scope: .global, key: "c", value: "current-secret", isSecret: true))

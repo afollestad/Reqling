@@ -51,7 +51,7 @@ final class SecretRedactionTests: XCTestCase {
         let texts = [
             "Bearer TOK3N-VALUE and tok3n-value", "a short tok3n", "p%40ss%20word and p@ss+word", "ÜNÏCODE-KEY sent",
             "\u{212A}elvin-key folds with no k typed", "dial API.INTERNAL:8443 then", "xy", "XYZ xyz Xy", "•••MASK", "nothing here",
-            "tok3n-Value tok3n-valuE", "xyz\u{301} tok3n-value\u{301}", ""
+            "tok3n-Value tok3n-valuE", "xyz\u{301} tok3n-value\u{301}", #"\u00FCn\u00efcode-key é p%40ss"#, ""
         ]
 
         for text in texts {
@@ -62,6 +62,38 @@ final class SecretRedactionTests: XCTestCase {
             XCTAssertEqual(coveringBase64.apply(text), searched, text)
         }
         XCTAssertEqual(redaction.apply("Bearer TOK3N-VALUE"), "Bearer \(TemplateResolver.mask)")
+    }
+
+    func testASecretInsideAJSONStringIsMasked() throws {
+        let secret = "--KEY--\n\"a\\b\"\t<c>&'d'+/e==\u{E9}\u{1F511}\u{1}\n"
+        let redaction = SecretRedaction(secrets: [secret], coveringBase64: true)
+        let written = [
+            "JavaScript": #"--KEY--\n\"a\\b\"\t<c>&'d'+/e==é🔑\u0001\n"#,
+            "PHP": #"--KEY--\n\"a\\b\"\t<c>&'d'+\/e==\u00e9\ud83d\udd11\u0001\n"#,
+            "Python": #"--KEY--\n\"a\\b\"\t<c>&'d'+/e==\u00e9\ud83d\udd11\u0001\n"#,
+            "Go": #"--KEY--\n\"a\\b\"\t\u003cc\u003e\u0026'd'+/e==é🔑\u0001\n"#,
+            "Gson": #"--KEY--\n\"a\\b\"\t\u003cc\u003e\u0026\u0027d\u0027+/e\u003d\u003dé🔑\u0001\n"#,
+            ".NET": #"--KEY--\n\u0022a\\b\u0022\t\u003Cc\u003E\u0026\u0027d\u0027\u002B/e==\u00E9\uD83D\uDD11\u0001\n"#
+        ]
+
+        for (writer, text) in written {
+            let decoded = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(#"["\#(text)"]"#.utf8)) as? [String])
+            XCTAssertEqual(decoded, [secret], writer)
+            XCTAssertEqual(redaction.apply(#"{"key":"\#(text)"}"#), #"{"key":"\#(TemplateResolver.mask)"}"#, writer)
+            let trimmed = String(text.dropLast(2))
+            XCTAssertEqual(redaction.apply(#"{"key":"\#(trimmed)"}"#), #"{"key":"\#(TemplateResolver.mask)"}"#, writer)
+        }
+        for options in [JSONSerialization.WritingOptions(), .withoutEscapingSlashes] {
+            let data = try JSONSerialization.data(withJSONObject: ["key": secret], options: options)
+            XCTAssertEqual(redaction.apply(String(bytes: data, encoding: .utf8) ?? ""), #"{"key":"\#(TemplateResolver.mask)"}"#)
+        }
+    }
+
+    /// However long its escaped form is.
+    func testATooShortSecretIsLeftAlone() {
+        let redaction = SecretRedaction(secrets: ["\u{E9}\n", "/"], coveringBase64: true)
+
+        XCTAssertEqual(redaction.apply(#"a%2Fb caf\u00e9\n"#), #"a%2Fb caf\u00e9\n"#)
     }
 
     func testASecretBesideACombiningMarkIsMasked() throws {
@@ -78,6 +110,7 @@ final class SecretRedactionTests: XCTestCase {
     func testASecretInsideBase64TextIsMasked() throws {
         let forms = [
             ["+", "/", "="], ["+", "\\/", "="], ["-", "_", "="], ["%2B", "%2F", "%3D"], ["%2b", "%2f", "%3d"],
+            ["\\u002B", "/", "="], ["\\u002b", "/", "\\u003d"], ["+", "/", "\\u003d"],
             ["%2B", "/", "%3D"], ["%2b", "/", "%3d"], ["%2B", "\\/", "%3D"], ["%2b", "\\/", "%3d"], ["+", "%2F", "="], ["+", "%2f", "%3d"]
         ]
         for secret in ["key", "?secret", "s3cret?>~??", "pässword", "ünïcode", "élan"] {
