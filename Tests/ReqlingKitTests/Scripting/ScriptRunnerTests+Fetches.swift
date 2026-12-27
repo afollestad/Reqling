@@ -87,6 +87,7 @@ extension ScriptRunnerTests {
             """
             pm.sendRequest("https://example.test/a", (error, res) => {
               pm.environment.set("ok", res.json().ok)
+              pm.expect(res).to.have.status(200)
               console.log("callback", error, res.code)
             })
             pm.sendRequest("https://example.test/down", (error, res) => console.log(error.message, res))

@@ -320,12 +320,43 @@ extension ScriptRunnerTests {
             "to.not.be.json", "to.have.status('Created')", "to.have.header('X-No')", "to.have.header('Content-Type', 'text/html')",
             "to.have.body('zz')", "to.have.jsonBody('nope')"
         ]
-        let source = (passing + failing).map { "pm.test(\"\", () => { pm.response.\($0) })" }.joined(separator: "\n")
         let body = Data("{}".utf8)
 
-        let run = await fixtures.run(ScriptFixtures.input(.postResponse, [source], response: httpResponse(body)), blobs: [body])
+        for subject in ["pm.response", "pm.expect(pm.response)"] {
+            let source = (passing + failing).map { "pm.test(\"\", () => { \(subject).\($0) })" }.joined(separator: "\n")
+            let run = await fixtures.run(ScriptFixtures.input(.postResponse, [source], response: httpResponse(body)), blobs: [body])
 
-        XCTAssertEqual(run.tests.map(\.result), passing.map { _ in .passed } + failing.map { _ in .failed })
+            XCTAssertEqual(run.tests.map(\.result), passing.map { _ in .passed } + failing.map { _ in .failed }, subject)
+        }
+    }
+
+    /// As Postman's does, a response is judged by its status rather than for being there.
+    func testExpectingAPostmanResponseJudgesItsStatus() async {
+        let source = """
+        pm.test("", () => { pm.expect(pm.response, "users").to.be.ok })
+        pm.test("", () => { pm.expect(pm.response, "users").to.have.status(undefined) })
+        pm.test("", () => { pm.expect(pm.response, "users").to.have.statusCode(undefined) })
+        pm.test("", () => { pm.expect(pm.response, "users").to.have.header(undefined) })
+        pm.test("", () => { pm.expect(pm.response, "users").to.have.header("X-Id", undefined) })
+        pm.test("", () => { pm.expect(pm.response, "users").to.have.body(undefined) })
+        pm.test("", () => { pm.expect(pm.response).to.be.teapot })
+        pm.test("", () => { pm.expect(pm.response).to.exist })
+        pm.test("", () => { pm.expect(pm.response.code).to.be.ok })
+        """
+
+        let run = await fixtures.run(ScriptFixtures.input(.postResponse, [source], response: httpResponse(Data(), code: 500)), blobs: [Data()])
+
+        XCTAssertEqual(run.tests.map(\.message), [
+            "users: expected a 2xx response but got 500",
+            "users: status takes a status code or a reason phrase, not undefined",
+            "users: statusCode takes a status code, not undefined",
+            "users: header takes a header's name, not undefined",
+            "users: header X-Id has no value to compare with",
+            "users: body has nothing to compare with",
+            "expect(…).teapot is not supported in Reqling scripts.",
+            nil,
+            nil
+        ])
     }
 
     func testPostmansRefusalsNameWhatTheyAreAbout() async {

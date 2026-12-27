@@ -128,7 +128,8 @@ extension ScriptAPICatalog {
 
     private static let postmanMembers: [ScriptMember] = [
         .method("test", testParameters, returns: .void, "Runs a named test.", functionType: "PostmanTestFunction").postman("rq.test"),
-        .method("expect", expectParameters, returns: .named("Expectation"), "Starts an assertion.").postman("rq.expect"),
+        .method("expect", expectParameters, returns: .named("Expectation"), "Starts an assertion; a response also takes what `pm.response.to` does.")
+            .postman("rq.expect"),
         .property("info", .named("PostmanInfo"), "Where this script runs.").postman("rq.info"),
         .property("environment", .named("PostmanEnvironment"), "The active environment's variables.").postman("rq.environment"),
         .property("globals", .named("PostmanGlobals"), "The Global environment's variables.").postman("rq.globals"),

@@ -181,8 +181,8 @@
   }
 
   /// An assertion about `state.actual`, named `subject` in what it refuses. `extend` gives it assertions of its own, as
-  /// `{ methods, properties }`, from its `check`. Each word reads on to a new one, so an expectation a script keeps
-  /// never changes under it.
+  /// `{ methods, properties }`, from its `check` and `refuse`. Each word reads on to a new one, so an expectation a
+  /// script keeps never changes under it.
   function assertion(state, subject, extend) {
     // A property read from the subject is a value like any other, without what `extend` gives.
     const reading = (changes) => ('actual' in changes ? assertion({ ...state, ...changes }, anyValue) : assertion({ ...state, ...changes }, subject, extend));
@@ -475,7 +475,7 @@
       empty: () => check(sizeOf(state.actual) === undefined ? refuse(`expected ${show(state.actual)} to have a length or size`) : sizeOf(state.actual) === 0, () => `expected ${show(state.actual)} to be empty`, () => `expected ${show(state.actual)} to not be empty`),
     };
 
-    const own = extend === undefined ? { methods: {}, properties: {} } : extend(check);
+    const own = extend === undefined ? { methods: {}, properties: {} } : extend(check, refuse);
 
     return new Proxy({}, {
       get(target, name) {
@@ -509,8 +509,8 @@
 
   /// What `assertion` calls a value it's given.
   const anyValue = 'expect(…)';
-  const noFlags = { negate: false, deep: false, own: false, nested: false };
+  const start = (actual, label) => ({ negate: false, deep: false, own: false, nested: false, actual, label: label === undefined ? '' : `${label}: ` });
 
-  globalThis.rq.expect = (actual, label) => assertion({ ...noFlags, actual, label: label === undefined ? '' : `${label}: ` }, anyValue);
-  internals.assertion = (actual, subject, extend) => assertion({ ...noFlags, actual, label: '' }, subject, extend);
+  globalThis.rq.expect = (actual, label) => assertion(start(actual, label), anyValue);
+  internals.assertion = (actual, label, subject, extend) => assertion(start(actual, label), subject || anyValue, extend);
 })(globalThis.__rq);

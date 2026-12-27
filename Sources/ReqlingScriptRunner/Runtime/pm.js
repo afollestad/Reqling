@@ -89,9 +89,9 @@
     notFound: [404], notAcceptable: [406], rateLimited: [429],
   };
 
-  /// `rq.expect`'s assertions about `subject`, Postman's view of `response`, with Postman's own for responses.
-  function responseAssertion(response, subject) {
-    return internals.assertion(subject, 'pm.response.to', (check) => {
+  /// `rq.expect`'s assertions about `view`, Postman's view of `response`, with Postman's own for responses.
+  function responseAssertion(response, view, label, subject) {
+    return internals.assertion(view, label, subject, (check, refuse) => {
       const properties = {
         json() {
           let isJSON = true;
@@ -117,24 +117,24 @@
       const methods = {
         status(expected) {
           if (typeof expected !== 'string' && !(expected > 0)) {
-            fail(`status takes a status code or a reason phrase, not ${expected}`);
+            refuse(`status takes a status code or a reason phrase, not ${expected}`);
           }
           const passed = typeof expected === 'number' ? response.code === expected : response.status === String(expected);
           return check(passed, () => `expected response to have status ${expected} but got ${response.code}`, () => `expected response to not have status ${expected}`);
         },
         statusCode(expected) {
           if (!(Number(expected) > 0)) {
-            fail(`statusCode takes a status code, not ${expected}`);
+            refuse(`statusCode takes a status code, not ${expected}`);
           }
           const passed = response.code === Number(expected);
           return check(passed, () => `expected response to have status code ${expected} but got ${response.code}`, () => `expected response to not have status code ${expected}`);
         },
         header(name, value) {
           if (typeof name !== 'string') {
-            fail(`header takes a header's name, not ${name}`);
+            refuse(`header takes a header's name, not ${name}`);
           }
           if (arguments.length > 1 && value === undefined) {
-            fail(`header ${name} has no value to compare with`);
+            refuse(`header ${name} has no value to compare with`);
           }
           const actual = response.headers.get(name);
           const passed = actual !== undefined && (value === undefined || actual === String(value));
@@ -142,7 +142,7 @@
         },
         body(expected) {
           if (arguments.length > 0 && expected === undefined) {
-            fail('body has nothing to compare with');
+            refuse('body has nothing to compare with');
           }
           const text = response.text();
           const passed = expected === undefined ? text.length > 0
@@ -171,9 +171,12 @@
     });
   }
 
+  /// The response behind each view `buildResponse` made.
+  const viewed = new WeakMap();
+
   /// Postman's view of an HTTP response: `rq.response`, or what `rq.sendRequest` got.
   function buildResponse(response) {
-    return Object.freeze({
+    const view = Object.freeze({
       code: response.code,
       status: response.status,
       responseTime: response.responseTime,
@@ -182,9 +185,18 @@
       text: () => response.text(),
       json: () => response.json(),
       get to() {
-        return responseAssertion(response, this);
+        return responseAssertion(response, view, undefined, 'pm.response.to');
       },
     });
+    viewed.set(view, response);
+    return view;
+  }
+
+  /// `rq.expect`, which for a response also takes what `pm.response.to` does: `ok` is about its status, not whether
+  /// there is one.
+  function expect(actual, label) {
+    const response = viewed.get(actual);
+    return response === undefined ? rq.expect(actual, label) : responseAssertion(response, actual, label);
   }
 
   /// Postman's jar calls back with `(error, result)`; here, before the call returns. A callback that throws is never
@@ -409,7 +421,7 @@
 
   const pm = {
     test,
-    expect: rq.expect,
+    expect,
     info: Object.freeze({
       eventName: { preRequest: 'prerequest', stream: 'stream' }[rq.info.phase] || 'test',
       requestName: rq.info.requestName,
