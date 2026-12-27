@@ -113,7 +113,7 @@ struct SecretRedaction: Sendable {
     }
 
     private func containsSecret(_ text: String) -> Bool {
-        plainValues.contains { text.range(of: $0, options: .caseInsensitive) != nil }
+        plainValues.contains { SecretText.contains(text, $0) }
     }
 
     private static func decoded(_ component: Substring, plusIsSpace: Bool) -> String {
@@ -127,7 +127,9 @@ struct SecretRedaction: Sendable {
         }
         return candidates(in: text).reduce(text) { text, index in
             guard index >= values.count else {
-                return text.replacingOccurrences(of: values[index], with: TemplateResolver.mask, options: .caseInsensitive)
+                return SecretText.searches.reduce(text) {
+                    $0.replacingOccurrences(of: values[index], with: TemplateResolver.mask, options: $1)
+                }
             }
             return base64Cores[index - values.count].mask(in: text)
         }

@@ -117,6 +117,7 @@ final class VariableLayersTests: XCTestCase {
 
         XCTAssertTrue(header.isSecret)
         XCTAssertFalse(short.isSecret, "Values under the minimum length never count as found secrets")
+        XCTAssertTrue(layers.apply(VariableWrite(scope: .local, key: "marked", value: "s3cr3t\u{301}")).isSecret)
     }
 
     func testAllSecretValuesCoverSavedCurrentAndLocalSecrets() {

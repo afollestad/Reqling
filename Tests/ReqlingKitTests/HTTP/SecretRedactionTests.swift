@@ -2,6 +2,7 @@ import Foundation
 import XCTest
 
 @testable import ReqlingKit
+import ReqlingTemplating
 
 final class SecretRedactionTests: XCTestCase {
     private func redaction(_ secrets: [String: String]) -> SecretRedaction {
@@ -43,17 +44,27 @@ final class SecretRedactionTests: XCTestCase {
         let texts = [
             "Bearer TOK3N-VALUE and tok3n-value", "a short tok3n", "p%40ss%20word and p@ss+word", "ÜNÏCODE-KEY sent",
             "\u{212A}elvin-key folds with no k typed", "dial API.INTERNAL:8443 then", "xy", "XYZ xyz Xy", "•••MASK", "nothing here",
-            "tok3n-Value tok3n-valuE", ""
+            "tok3n-Value tok3n-valuE", "xyz\u{301} tok3n-value\u{301}", ""
         ]
 
         for text in texts {
-            let searched = redaction.values.reduce(text) {
-                $0.replacingOccurrences(of: $1, with: TemplateResolver.mask, options: .caseInsensitive)
+            let searched = redaction.values.reduce(text) { text, value in
+                SecretText.searches.reduce(text) { $0.replacingOccurrences(of: value, with: TemplateResolver.mask, options: $1) }
             }
             XCTAssertEqual(redaction.apply(text), searched, text)
             XCTAssertEqual(coveringBase64.apply(text), searched, text)
         }
         XCTAssertEqual(redaction.apply("Bearer TOK3N-VALUE"), "Bearer \(TemplateResolver.mask)")
+    }
+
+    func testASecretBesideACombiningMarkIsMasked() throws {
+        let redaction = SecretRedaction(secrets: ["s3cret", "\u{301}mark", "caf\u{E9}"], coveringBase64: true)
+
+        XCTAssertEqual(redaction.apply("a S3cret\u{301} b s3cret"), "a \(TemplateResolver.mask)\u{301} b \(TemplateResolver.mask)")
+        XCTAssertEqual(redaction.apply("e\u{301}mark"), "e\(TemplateResolver.mask)")
+        XCTAssertEqual(redaction.apply("cafe\u{301}, caf\u{E9}\u{302}"), "\(TemplateResolver.mask), \(TemplateResolver.mask)\u{302}")
+        let url = try XCTUnwrap(URL(string: "https://example.test/s3cret%CC%81"))
+        XCTAssertEqual(redaction.apply(to: url), "https://example.test/\(TemplateResolver.mask)")
     }
 
     /// Whatever it's joined with, and with no character left that holds a bit of it.
