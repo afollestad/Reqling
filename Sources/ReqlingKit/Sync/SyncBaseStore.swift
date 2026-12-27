@@ -52,9 +52,12 @@ final class SyncBaseStore {
         var libraryDeferred = false
         /// `SyncBaseStore.versions` when something was last deferred, so only an update fetches it all again.
         var deferredAt: String?
-        /// Projects whose fetched changes were skipped while their files couldn't all be read here, to fetch again once
-        /// they can: what the copy here lacked would otherwise have read as deleted.
+        /// Projects whose fetched changes were skipped while they were out of scope, or their files couldn't all be read, to
+        /// fetch again once they can be taken (`LibrarySync.skip`).
         var unreadProjects: Set<ProjectID> = []
+        /// The names of the zones with a fetched change this Mac couldn't take, until each arrives whole again
+        /// (`LibrarySync.noteSkipped`).
+        var skippedZones: Set<String> = []
         /// Projects another Mac deleted on purpose.
         var tombstones: Set<ProjectID> = []
         /// Projects deleted here whose tombstone must be saved before their zone is deleted.
@@ -110,6 +113,7 @@ final class SyncBaseStore {
             libraryDeferred = field(.libraryDeferred, false)
             deferredAt = field(.deferredAt, nil)
             unreadProjects = field(.unreadProjects, [])
+            skippedZones = field(.skippedZones, [])
             tombstones = field(.tombstones, [])
             outgoingTombstones = field(.outgoingTombstones, [])
             outgoingZoneDeletions = field(.outgoingZoneDeletions, [])
@@ -272,6 +276,7 @@ final class SyncBaseStore {
         state.pending = state.pending.filter { !$0.key.hasPrefix(prefix) }
         state.tooLarge = state.tooLarge.filter { !$0.key.hasPrefix(prefix) }
         state.legacyBases = state.legacyBases.filter { !$0.key.hasPrefix(prefix) }
+        state.skippedZones.remove(zone.name)
         isDirty = true
     }
 

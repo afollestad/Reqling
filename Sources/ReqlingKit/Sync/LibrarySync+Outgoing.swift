@@ -114,6 +114,7 @@ extension LibrarySync {
             state.outgoingTombstones.remove(id)
             state.outgoingZoneDeletions.remove(id)
         }
+        [zone, .personal(id)].forEach(noteSkipped)
         requestRefetch()
         if wasDeleted {
             // Pending, so the refetch doesn't learn the tombstone again before its deletion goes out; and replacing any

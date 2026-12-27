@@ -109,6 +109,8 @@ extension LibrarySync {
         } else {
             store.update { $0.needsRefetch = false }
         }
+        // One that's gone holds nothing a deletion could erase.
+        store.update { $0.skippedZones.formIntersection(delivered.map(\.name)) }
         let missing = synced.subtracting(delivered).subtracting(judged).filter { $0 != .library }
         guard role == .own else {
             // No word on why, so nothing goes to the Trash on it (`lostTrackOf`).
@@ -192,7 +194,8 @@ extension LibrarySync: SyncTransportDelegate {
 
     /// Nothing goes out in the background, while fetched changes wait, or while sync is paused. A deletion also waits for
     /// a fetch made since it and within `deletionFetchWindow`, which brings any edit another Mac made meanwhile to beat
-    /// it, since the server deletes whatever version it holds; and nothing recreates a project another Mac deleted.
+    /// it, since the server deletes whatever version it holds, and for an edit fetched but not taken (`noteSkipped`); and
+    /// nothing recreates a project another Mac deleted.
     func shouldSend(_ change: SyncPendingChange) -> Bool {
         guard let store, isActive, canSync, !isHoldingFetchedChanges else {
             return false
@@ -216,7 +219,8 @@ extension LibrarySync: SyncTransportDelegate {
                pending.editedAt > lastFetchFinished || now().timeIntervalSince(lastFetchFinished) > Self.deletionFetchWindow {
                 return false
             }
-            return !isHeldBackFromSending(id) && !mayLackFiles(id.zone)
+            let mayBeatIt = store.state.skippedZones.contains(id.zone.name) && LibraryRecordCoder.tombstonedProject(id) == nil
+            return !mayBeatIt && !isHeldBackFromSending(id) && !mayLackFiles(id.zone)
         case .deleteZone:
             return true
         }

@@ -78,9 +78,10 @@ final class SyncTestMac {
     }
 
     /// Quits Reqling and opens it again: what sync saved survives, and its transport's queue doesn't.
-    func restart() async {
+    func restart(fallingShort: Bool = false) async {
         sync.stop()
         transport = SyncTestTransport(cloud: cloud)
+        transport.fallsShort = fallingShort
         sharedTransport = sharingOwner.map { SyncTestSharedTransport(owner: $0, home: cloud) }
         sync = LibrarySync(
             library: storage.library,

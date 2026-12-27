@@ -6,24 +6,27 @@ import XCTest
 /// Another Mac's changes that were only partly saved here, since a folder refused the rest.
 @MainActor
 extension LibrarySyncTests {
+    /// The refused folder holds the other request, then the deleted one, whose edit then arrives only later.
     func testAnEditThatBeatsADeletionHereDoesSoThoughItsSaveFailedPartWay() async throws {
         for isOutside in [false, true] {
-            let (id, requests) = try await shareTwoRequests()
-            if isOutside {
-                try FileManager.default.removeItem(at: macB.storage.projectURL(id).appendingPathComponent("requests/first/first.json"))
-            } else {
-                try macB.library.mutate(id) { _ = try $0.removeNode(requests[0]) }
-            }
-            macA.tick(5)
-            try setURL("https://edited", of: requests, in: id)
-            await macA.sync.syncNow()
+            for (deleted, file) in ["first/first.json", "second/second.json"].enumerated() {
+                let (id, requests) = try await shareTwoRequests()
+                if isOutside {
+                    try FileManager.default.removeItem(at: macB.storage.projectURL(id).appendingPathComponent("requests/" + file))
+                } else {
+                    try macB.library.mutate(id) { _ = try $0.removeNode(requests[deleted]) }
+                }
+                macA.tick(5)
+                try setURL("https://edited", of: requests, in: id)
+                await macA.sync.syncNow()
 
-            try await withSecondLocked(in: id) { await macB.sync.syncNow() }
-            await macB.sync.syncNow(retryingFailures: true)
-            await macA.sync.syncNow()
+                try await withSecondLocked(in: id) { await macB.sync.syncNow() }
+                await macB.sync.syncNow(retryingFailures: true)
+                await macA.sync.syncNow()
 
-            for mac in [macA!, macB!] {
-                XCTAssertEqual(try urls(in: mac, id), ["https://edited", "https://edited"], "Outside: \(isOutside)")
+                for mac in [macA!, macB!] {
+                    XCTAssertEqual(try urls(in: mac, id), ["https://edited", "https://edited"], "Outside: \(isOutside), \(file)")
+                }
             }
         }
     }

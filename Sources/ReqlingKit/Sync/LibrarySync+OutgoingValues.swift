@@ -23,6 +23,10 @@ extension LibrarySync {
         // Every project's, shared ones' included: this person's values are theirs, in their own database.
         zones += library.projects.filter { syncsValues(of: $0) && isReadFully($0) }.map { .personal($0.id) }
         for zone in zones {
+            if case .personal(let id) = zone, store.state.unreadProjects.contains(id) {
+                // Back in scope, and nothing said so: what was edited here meanwhile is queued before the refetch it asks for.
+                reconcileProject(id)
+            }
             let records = currentValuesRecords(in: zone)
             if case .personal = zone, !records.isEmpty, !store.hasBases(in: zone) {
                 transport.enqueue([.saveZone(zone)])

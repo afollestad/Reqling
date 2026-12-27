@@ -362,6 +362,7 @@ extension LibrarySync {
             return true
         }
         guard mayBeInScope(local) else {
+            skip(.personal(project), of: project)
             return false
         }
         if local.isNewerFormat {
@@ -369,7 +370,7 @@ extension LibrarySync {
             return false
         }
         guard local.document != nil, isReadFully(local) else {
-            store.update { $0.unreadProjects.insert(project) }
+            skip(.personal(project), of: project)
             return false
         }
         return true
@@ -391,6 +392,7 @@ extension LibrarySync {
             try library.applySyncedSecrets(secrets, in: project)
         } catch {
             refetchAfterFailure()
+            noteSkipped(.personal(project))
             report("Secret values for \(name(of: .project(project))) from another Mac couldn't be saved here: \(error.localizedDescription)")
             return false
         }

@@ -19,6 +19,8 @@ extension LibrarySync {
             // A whole fetch reports no deletions: what synced before and is missing from it is gone.
             let present = Set(fetched.changed.map(\.id))
             fetched.deleted = store.baseIDs(in: fetched.zone).filter { !present.contains($0) }
+            // Again only if this one isn't taken either.
+            store.update { $0.skippedZones.remove(fetched.zone.name) }
         }
         switch fetched.zone {
         case .library:
@@ -112,13 +114,10 @@ extension LibrarySync {
             }
             return true
         }
-        // A copy outside Reqling's folder (a repository) is left alone.
-        guard mayBeInScope(local) else {
-            return false
-        }
-        // One whose files couldn't all be read waits for them, since what it lacks would merge as deleted here.
-        guard local.document != nil, isReadFully(local) else {
-            store.update { $0.unreadProjects.insert(id) }
+        // A copy outside Reqling's folder (a repository) is left alone, though it may come back. One whose files couldn't
+        // all be read waits for them, since what it lacks would merge as deleted here.
+        guard mayBeInScope(local), local.document != nil, isReadFully(local) else {
+            skip(.project(id), of: id)
             return false
         }
         return true
@@ -175,6 +174,7 @@ extension LibrarySync {
         let fenced = isFenced(id) || changed.contains { $0.type == .project && $0.schemaVersion >= Self.personalSchemaVersion }
         let merged = MergedProject(records: working, changed: changed, deleted: fetched.deleted, outcome: outcome)
         guard try write(merged, to: id, replacing: local?.document), mergeLegacy(legacy, of: id, fenced: fenced) else {
+            noteSkipped(zone)
             return
         }
         encoded[zone] = nil
@@ -310,6 +310,7 @@ extension LibrarySync {
     /// Nothing refused is lost: it's all fetched again later.
     private func writeFailed(_ id: ProjectID, _ error: any Error) {
         refetchAfterFailure()
+        noteSkipped(.project(id))
         report("Changes to \(name(of: .project(id))) from another Mac couldn't be saved here: \(error.localizedDescription)")
     }
 

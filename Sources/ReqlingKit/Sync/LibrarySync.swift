@@ -152,7 +152,7 @@ public final class LibrarySync {
         refetchRaised = true
     }
 
-    /// Changes to `id` skipped while its files couldn't all be read arrive with a refetch.
+    /// Changes to `id` this Mac couldn't take before arrive with a refetch.
     func refetchIfUnread(_ id: ProjectID) {
         guard let store, store.state.unreadProjects.contains(id) else {
             return
@@ -305,10 +305,7 @@ public final class LibrarySync {
     func resume(_ store: SyncBaseStore) {
         let isDeferring = !store.state.deferred.isEmpty || store.state.libraryDeferred
         if isDeferring, store.state.deferredAt != SyncBaseStore.versions {
-            store.update { state in
-                state.deferred = []
-                state.libraryDeferred = false
-            }
+            liftDeferrals(in: store)
             requestRefetch()
         }
         transport.enqueue(store.state.outgoingTombstones.map { .save(LibraryRecordCoder.tombstoneRecordID($0)) })
