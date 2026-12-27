@@ -30,13 +30,7 @@ extension LibrarySync {
             guard role == .own || holdsCopy(of: id) else {
                 break
             }
-            let zones = [SyncZone.project(id), .personal(id)]
-            store.update { state in
-                state.excluded.insert(id)
-                state.detached.remove(id)
-                state.pending = state.pending.filter { entry in !zones.contains { entry.key.hasPrefix($0.name + "/") } }
-            }
-            zones.forEach(transport.cancelPending)
+            keepOut(id)
             store.save()
         case .deleted(let id):
             encoded[.project(id)] = nil
@@ -81,13 +75,13 @@ extension LibrarySync {
             || store.base(LibraryRecordCoder.tombstoneRecordID(id)) != nil
     }
 
-    /// A project added back after leaving. Changes made elsewhere meanwhile were skipped, so everything is fetched
-    /// again whole, which merges them over the bases kept from before, deletions included. Only the bases of records
-    /// its folder holds as last synced stay: a record an older copy lacks arrives as new rather than going out as
-    /// deleted, and one it holds differently merges as with no base, the server's values winning, rather than going out
-    /// as an edit. A record another Mac deleted before the project left, which an older copy still holds, comes back:
-    /// restoring a copy keeps what it holds rather than trashing it. A deletion of the project, here or by another Mac,
-    /// is withdrawn, so it isn't trashed anywhere again.
+    /// A project added back after leaving. Changes made elsewhere meanwhile were skipped, so everything is fetched again
+    /// whole, which merges them over the bases kept from before, deletions included. Only these bases stay: those of records
+    /// its folder holds as last synced or with an edit queued before it left, and those of current values reset before it
+    /// left. A record an older copy lacks arrives as new rather than going out as deleted, and one it holds otherwise merges
+    /// as with no base, the server's values winning, rather than going out as an edit. A record another Mac deleted before
+    /// the project left, which an older copy still holds, comes back: restoring a copy keeps what it holds rather than
+    /// trashing it. A deletion of the project, here or by another Mac, is withdrawn, so it isn't trashed anywhere again.
     func readd(_ id: ProjectID) {
         guard let store else {
             return
@@ -99,9 +93,17 @@ extension LibrarySync {
         let zone = SyncZone.project(id)
         encoded[zone] = nil
         let here = (localRecords(in: zone) ?? [:]).merging(personalRecords(of: id) ?? [:]) { first, _ in first }
-        for recordID in store.baseIDs(in: zone) + store.baseIDs(in: .personal(id))
-        where here[recordID].map({ differs(sendable($0), from: store.base(recordID)) }) ?? true {
-            store.removeBase(recordID)
+        for recordID in store.baseIDs(in: zone) + store.baseIDs(in: .personal(id)) {
+            let pending = store.pending(recordID)
+            let isKept = if let held = here[recordID].map(sendable) {
+                !differs(held, from: store.base(recordID)) || pending?.fingerprint == contentFingerprint(held)
+            } else {
+                // Not those of an environment the folder lacks, which comes back.
+                pending?.isDeletion == true && LibraryRecordCoder.scope(of: recordID).map(isLiveScope) == true
+            }
+            if !isKept {
+                store.removeBase(recordID)
+            }
         }
         // A deletion of its zones still queued.
         transport.cancelPending(in: zone)

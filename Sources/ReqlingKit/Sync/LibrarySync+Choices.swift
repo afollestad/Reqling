@@ -154,6 +154,22 @@ extension LibrarySync {
         }
     }
 
+    /// Stops syncing `id`, which was removed from Reqling on this Mac alone. For adding it back (`readd`), its bases stay,
+    /// and so do edits still unsent, as those made just before its folder was renamed. Not deletions, since the folder added
+    /// back may be an older copy that never held the record, but for those of current values, which no folder holds.
+    func keepOut(_ id: ProjectID) {
+        let zones = [SyncZone.project(id), .personal(id)]
+        let currentValues = SyncZone.personal(id).name + "/" + SyncRecordID.currentValuesPrefix
+        store?.update { state in
+            state.excluded.insert(id)
+            state.detached.remove(id)
+            state.pending = state.pending.filter { key, pending in
+                !pending.isDeletion || key.hasPrefix(currentValues) || !zones.contains { key.hasPrefix($0.name + "/") }
+            }
+        }
+        zones.forEach(transport.cancelPending)
+    }
+
     /// Whether the library's list was set aside since this coordinator last squared its projects with it. The own
     /// coordinator takes the library's word, and passes it on to the shared one, which squares its projects after.
     private func takeRegistrySetAside() -> Bool {
