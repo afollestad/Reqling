@@ -29,7 +29,7 @@ public struct SecretRedaction: Sendable {
         let secrets = Set(secrets)
         let plainValues = Set(secrets.flatMap(SecretText.forms))
         var values = plainValues
-        for value in Set(secrets.flatMap(SecretText.plainForms)) {
+        for value in Set(secrets.flatMap(SecretText.plainForms)) where value.utf8.count <= Self.encodedLimit {
             values.formUnion(RequestURLText.escapings(of: value))
             values.insert(URLEncoding.queryComponent(value))
             values.insert(URLEncoding.formComponent(value))
@@ -41,13 +41,17 @@ public struct SecretRedaction: Sendable {
         let sorted = values.filter { $0.count >= VariableLayers.minimumSecretLength }.sorted { $0.count > $1.count }
         self.values = sorted
         self.plainValues = plainValues.sorted { $0.count > $1.count }
-        base64Cores = coveringBase64 ? self.plainValues.flatMap(Base64Core.all(of:)) : []
+        base64Cores = coveringBase64 ? self.plainValues.filter { $0.utf8.count <= Self.encodedLimit }.flatMap(Base64Core.all(of:)) : []
         coreScan = SecretScan(base64Cores.map { Array($0.text.utf8) })
         let isASCII = sorted.map { $0.utf8.allSatisfy { $0 < 0x80 } }
         asciiScan = SecretScan(zip(sorted, isASCII).map { $1 ? $0.utf8.map(Self.lowered) : [] })
         otherValues = isASCII.indices.filter { !isASCII[$0] }
         reach = 4 * ((sorted + base64Cores.map(\.text)).map(\.utf16.count).max() ?? 0) + 16
     }
+
+    /// The longest secret, in bytes, looked for in URL encodings and base64 too. Writing all of those out takes seconds for
+    /// a megabyte, as a script can save a response body, and the longest keys take a few thousand.
+    public static let encodedLimit = 16 * 1_024
 
     /// What `encodeURIComponent` leaves as it is.
     private static let keptByJavaScript = unreserved.union(CharacterSet(charactersIn: "!'()*"))

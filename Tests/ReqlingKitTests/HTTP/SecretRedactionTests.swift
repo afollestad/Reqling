@@ -122,6 +122,22 @@ final class SecretRedactionTests: XCTestCase {
         XCTAssertEqual(redaction.trimmed("s3cret or so", to: 9), "s3cret o…", "Only the start of one")
     }
 
+    func testAVeryLongSecretIsFoundAsItIsAndAsJSONHoldsIt() throws {
+        let longest = String(repeating: "\"a/ ", count: SecretRedaction.encodedLimit / 4)
+        let cases: [(String, Bool)] = [(longest + "\"", false), (longest.trimmingCharacters(in: .whitespaces), true)]
+        for (secret, coversEncodings) in cases {
+            let redaction = SecretRedaction(secrets: [secret], coveringBase64: true)
+            let json = try XCTUnwrap(String(bytes: try JSONEncoder().encode([secret]), encoding: .utf8))
+            let escaped = try XCTUnwrap(secret.addingPercentEncoding(withAllowedCharacters: .alphanumerics))
+            let base64 = Data(secret.utf8).base64EncodedString()
+
+            XCTAssertEqual(redaction.apply("a: \(secret)."), "a: \(TemplateResolver.mask).")
+            XCTAssertEqual(redaction.apply(json), "[\"\(TemplateResolver.mask)\"]")
+            XCTAssertEqual(redaction.apply(escaped) == TemplateResolver.mask, coversEncodings)
+            XCTAssertEqual(redaction.apply(base64) == TemplateResolver.mask, coversEncodings)
+        }
+    }
+
     /// However long its escaped form is.
     func testATooShortSecretIsLeftAlone() {
         let redaction = SecretRedaction(secrets: ["\u{E9}\n", "/"], coveringBase64: true)
